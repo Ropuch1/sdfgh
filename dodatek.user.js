@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Margonem Mobile FPS Boost (Firefox Android)
 // @namespace    http://tampermonkey.net/
-// @version      2.0.0
-// @description  Kompleksowy booster FPS dla Margonem NI na Firefox Android (zwlaszcza pod zolte/tloczne mapy): limit FPS (30/40/Max), DPR 1.0/0.75, cache ctx.font, eliminacja shadowBlur/DataDrawer/CharacterBlur/WhoIsHereGlow2/WarShadow/pogody, wylaczenie animacji jQuery/CSS i throttling minimapy/LagMeter.
+// @version      2.1.0
+// @description  Kompleksowy booster FPS dla Margonem NI na Firefox Android (pod zolte mapy): limit FPS (30/40/Max), DPR 1.0/0.75, brak Reflow z LagMeter, blokada CharacterBlur u zrodla (npcGroupColoring), tryby DataDrawer (Brak/Tylko NPC/Auto/Wszystkie), cache ctx.font i document.title, brak shadowBlur i animacji UI.
 // @author       Antigravity
 // @match        *://*.margonem.pl/*
 // @match        *://margonem.pl/*
@@ -20,18 +20,17 @@
     window.__MARGO_MOBILE_BOOST__ = true;
 
     const STORAGE_KEY = 'margo_mobile_boost_cfg_v2';
-    const NOOP = function () {};
     const EMPTY_ARR = [];
 
     const DEFAULT_CFG = {
-        fpsCap: 30,               // 30 | 40 | 0 (0 = bez limitu). Na 120Hz telefonach 30 FPS odtyka CanvasRenderer/GPU
-        dpr: 1.0,                 // 1.0 | 0.75 (0.75 = jeszcze mniej pikseli dla GPU)
-        nicksMode: 'auto',        // 'auto' (>12 graczy ukrywa nicki innych) | 'off' (zawsze ukryte) | 'on' (zawsze widoczne)
-        autoNicksThreshold: 12,
-        hidePlayers: false,       // true = calkowicie ukrywa innych graczy (tryb tlum/obstawy)
-        hideGlowAndPets: true,    // wylacza CharacterBlur NPC (-417ms), WhoIsHereGlow2 i pety innych graczy
-        disableEnvEffects: true,  // wylacza WarShadow (-18% CPU), pogode, noc, efekty ekranowe i ColorInterfaceNotification
-        staticGifs: false,        // true = zamraza animacje GIF (Character/NPC/Other), klatki chodzenia dalej dzialaja
+        fpsCap: 30,               // 30 | 40 | 0 (0 = bez limitu)
+        dpr: 1.0,                 // 1.0 | 0.75
+        nicksMode: 'players_off', // 'all_off' (Brak - max FPS) | 'players_off' (Tylko NPC) | 'auto' (>5 graczy ukrywa) | 'on' (Wszystkie)
+        autoNicksThreshold: 5,
+        hidePlayers: false,       // true = ukrywa innych graczy (tryb tlum)
+        hideGlowAndPets: true,    // wylacza CharacterBlur u zrodla, WhoIsHereGlow2 i pety innych graczy
+        disableEnvEffects: true,  // wylacza WarShadow, pogode, noc, efekty ekranowe i ColorInterfaceNotification
+        staticGifs: false,        // true = zamraza animacje GIF (klatki chodzenia dalej dzialaja)
         noShadowsAndAnim: true,   // wylacza shadowBlur, shadowOffset, jQuery.fx, CSS transitions/cienie + cache ctx.font
         minimapIntervalMs: 300,   // odswiezanie minimapy max co 300ms (~3.3 FPS)
         showFpsBadge: true
@@ -45,6 +44,8 @@
                 const parsed = JSON.parse(raw);
                 if (parsed && typeof parsed === 'object') {
                     Object.assign(cfg, parsed);
+                    // Migracja ze starszej opcji 'off' z v2.0.0
+                    if (cfg.nicksMode === 'off') cfg.nicksMode = 'players_off';
                 }
             }
         } catch (_) {}
@@ -71,9 +72,28 @@
     } catch (_) {}
 
     // =========================================================================
-    // 2. Poprawione willReadFrequently dla offscreen canvasow (przed ustawieniem width!)
-    //    Duze widoczne warstwy zostaja na GPU; robocze (GifReader, DataDrawer,
-    //    WhoIsHereGlow2, CharacterBlur, CanvasFilter) dostaja software 2D.
+    // 2. Cache document.title (ogranicza zbedne IPC DOMTitleChanged na Androidzie)
+    // =========================================================================
+    try {
+        const docProto = Document && Document.prototype;
+        const titleDesc = docProto && Object.getOwnPropertyDescriptor(docProto, 'title');
+        if (titleDesc && titleDesc.set && titleDesc.get) {
+            let lastTitle = null;
+            Object.defineProperty(document, 'title', {
+                configurable: true,
+                get: () => titleDesc.get.call(document),
+                set: (val) => {
+                    const s = String(val);
+                    if (lastTitle === s) return;
+                    lastTitle = s;
+                    titleDesc.set.call(document, s);
+                }
+            });
+        }
+    } catch (_) {}
+
+    // =========================================================================
+    // 3. Poprawione willReadFrequently dla roboczych offscreen canvasow
     // =========================================================================
     try {
         const origGetContext = HTMLCanvasElement.prototype.getContext;
@@ -101,12 +121,11 @@
     } catch (_) {}
 
     // =========================================================================
-    // 3. Cache ctx.font (eliminuje GetComputedStyle w Firefox) + blokada shadowBlur
+    // 4. Cache ctx.font (eliminuje GetComputedStyle w Firefox) + blokada shadowBlur
     // =========================================================================
     try {
         const ctxProto = CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
         if (ctxProto) {
-            // 3a. Cache ctx.font
             const fontDesc = Object.getOwnPropertyDescriptor(ctxProto, 'font');
             if (fontDesc && fontDesc.set && fontDesc.get) {
                 const lastFont = new WeakMap();
@@ -143,7 +162,6 @@
                 }
             }
 
-            // 3b. Blokada shadowBlur (drawCrownAt, CharacterBlur, CanvasFocus, ColorInterfaceNotification)
             const shadowBlurDesc = Object.getOwnPropertyDescriptor(ctxProto, 'shadowBlur');
             if (shadowBlurDesc && shadowBlurDesc.set) {
                 Object.defineProperty(ctxProto, 'shadowBlur', {
@@ -158,7 +176,6 @@
                 });
             }
 
-            // 3c. Blokada shadowOffsetX/Y na malym tekscie (TextObject i tak ma czarny strokeText!)
             for (const prop of ['shadowOffsetX', 'shadowOffsetY']) {
                 const d = Object.getOwnPropertyDescriptor(ctxProto, prop);
                 if (d && d.set) {
@@ -178,7 +195,7 @@
     } catch (_) {}
 
     // =========================================================================
-    // 4. CSS Boost (odciaza Paint / ViewManagerFlush / CSS transition / GPU layers)
+    // 5. CSS Boost (odciaza Paint / ViewManagerFlush / Reflow / touch-action)
     // =========================================================================
     function syncBoostCss() {
         const existing = document.getElementById('margo-mobile-boost-css');
@@ -188,7 +205,7 @@
             if (!pixelOnly) {
                 const pStyle = document.createElement('style');
                 pStyle.id = 'margo-mobile-pixel-css';
-                pStyle.textContent = '#GAME_CANVAS, canvas.handheld-mini-map-canvas { image-rendering: pixelated !important; touch-action: manipulation !important; }';
+                pStyle.textContent = '#GAME_CANVAS { image-rendering: pixelated !important; touch-action: none !important; } canvas.handheld-mini-map-canvas { image-rendering: pixelated !important; touch-action: manipulation !important; }';
                 (document.head || document.documentElement).appendChild(pStyle);
             }
             return;
@@ -198,7 +215,11 @@
         const style = document.createElement('style');
         style.id = 'margo-mobile-boost-css';
         style.textContent = `
-            #GAME_CANVAS, canvas.handheld-mini-map-canvas {
+            #GAME_CANVAS {
+                image-rendering: pixelated !important;
+                touch-action: none !important;
+            }
+            canvas.handheld-mini-map-canvas {
                 image-rendering: pixelated !important;
                 touch-action: manipulation !important;
             }
@@ -216,6 +237,9 @@
                 transition: none !important;
                 animation: none !important;
             }
+            .gained-exp-indicator, .gained-exp-indicator-light-mode, .lag-meter-content {
+                contain: layout style paint !important;
+            }
         `;
         (document.head || document.documentElement).appendChild(style);
     }
@@ -226,7 +250,7 @@
     }
 
     // =========================================================================
-    // 5. Plynny Limit FPS dla glownej petli gry (odtyka CanvasRenderer i dotyk)
+    // 6. Plynny Limit FPS dla glownej petli gry (odtyka CanvasRenderer i dotyk)
     // =========================================================================
     const origRAF = window.requestAnimationFrame.bind(window);
     const origCancelRAF = window.cancelAnimationFrame.bind(window);
@@ -286,7 +310,7 @@
     };
 
     // =========================================================================
-    // 6. Wylaczenie jQuery.fx (koniec z mieleniem DOM przy expie/tooltipach)
+    // 7. Wylaczenie jQuery.fx (koniec z mieleniem DOM przy expie/tooltipach)
     // =========================================================================
     function applyJqueryFxSetting() {
         const jq = window.jQuery || window.$;
@@ -298,8 +322,7 @@
     }
 
     // =========================================================================
-    // 7. Hooki na Engine (zolte mapy: DataDrawer, CharacterBlur, Glow, Pety,
-    //    WarShadow, Weather/Night, Minimapa, LagMeter, staticGifs)
+    // 8. Hooki na Engine (zolte mapy)
     // =========================================================================
     const otherDrawOut = [];
     const npcDrawOut = [];
@@ -324,7 +347,7 @@
         const E = window.Engine;
         if (!E) return false;
 
-        // 7a. WarShadow (-18% CPU)
+        // 8a. WarShadow (-18% CPU)
         if (E.warShadow && !E.warShadow._mbHooked) {
             const origDraw = E.warShadow.draw;
             const origGetWS = E.warShadow.getWarShadow;
@@ -343,7 +366,7 @@
             E.warShadow._mbHooked = true;
         }
 
-        // 7b. Pogoda, Noc, Efekty ekranowe, Paski powiadomien (ColorInterfaceNotification = 20 canvasow)
+        // 8b. Pogoda, Noc, Efekty ekranowe, Paski powiadomien
         if (E.weather && typeof E.weather.getDrawableList === 'function' && !E.weather._mbHooked) {
             const orig = E.weather.getDrawableList;
             E.weather.getDrawableList = function () {
@@ -388,7 +411,17 @@
             E.colorInterfaceNotificationManager._mbHooked = true;
         }
 
-        // 7c. OthersManager: na zoltych/tlocznych mapach filtruje Pety, WhoIsHereGlow2, DataDrawer i opcjonalnie graczy
+        // 8c. Blokada CharacterBlur u zrodla (Engine.npcGroupColoring.isTurnOn) -> zero alokacji 8x canvasow przy pojawieniu sie NPC!
+        if (E.npcGroupColoring && typeof E.npcGroupColoring.isTurnOn === 'function' && !E.npcGroupColoring._mbHooked) {
+            const origIsTurnOn = E.npcGroupColoring.isTurnOn;
+            E.npcGroupColoring.isTurnOn = function () {
+                if (CFG.hideGlowAndPets) return false;
+                return origIsTurnOn.apply(this, arguments);
+            };
+            E.npcGroupColoring._mbHooked = true;
+        }
+
+        // 8d. OthersManager: filtruje DataDrawer, Pety, WhoIsHereGlow2 i opcjonalnie graczy
         if (E.others && typeof E.others.getDrawableList === 'function' && !E.others._mbHooked) {
             const origGetOthers = E.others.getDrawableList;
             E.others.getDrawableList = function () {
@@ -401,10 +434,9 @@
                 const hidePetsGlow = CFG.hideGlowAndPets;
                 let hideNicks = false;
 
-                if (CFG.nicksMode === 'off') {
+                if (CFG.nicksMode === 'all_off' || CFG.nicksMode === 'players_off') {
                     hideNicks = true;
                 } else if (CFG.nicksMode === 'auto') {
-                    // Szybkie sprawdzenie liczby graczy (Other ma isPlayer === true)
                     let players = 0;
                     for (let i = 0; i < list.length; i++) {
                         if (list[i] && list[i].isPlayer) {
@@ -426,7 +458,7 @@
                     if (hideNicks && typeof obj.clearDataToDraw === 'function') continue;
                     if (hidePetsGlow) {
                         if (obj.canvasObjectType === 'PET' || typeof obj.isPetMine === 'function') continue;
-                        if (typeof obj.createMaskColor === 'function' && typeof obj.setAlpha === 'function') continue; // WhoIsHereGlow2 (zostawia FollowGlow!)
+                        if (typeof obj.createMaskColor === 'function' && typeof obj.setAlpha === 'function') continue;
                     }
                     otherDrawOut.push(obj);
                 }
@@ -435,30 +467,23 @@
             E.others._mbHooked = true;
         }
 
-        // 7d. NpcsManager: wycina CharacterBlur (-417ms) i WhoIsHereGlow2 na NPC
+        // 8e. NpcsManager: filtruje CharacterBlur, WhoIsHereGlow2 i opcjonalnie DataDrawer NPCow ('all_off')
         if (E.npcs && typeof E.npcs.getDrawableList === 'function' && !E.npcs._mbHooked) {
             const origGetNpcs = E.npcs.getDrawableList;
             E.npcs.getDrawableList = function () {
                 const list = origGetNpcs.apply(this, arguments);
-                if (!CFG.hideGlowAndPets) return list;
+                const hideNicksNpc = (CFG.nicksMode === 'all_off');
+                if (!CFG.hideGlowAndPets && !hideNicksNpc) return list;
 
                 npcDrawOut.length = 0;
                 for (let i = 0; i < list.length; i++) {
                     const obj = list[i];
                     if (!obj) continue;
-                    if (typeof obj.resetDirCanvas === 'function') {
-                        // Zatrzymaj tez CharacterBlur.update() zeby nie tworzyl 8 canvasow w tle
-                        if (!obj._mbBlurPatched && typeof obj.update === 'function') {
-                            const origBlurUpd = obj.update;
-                            obj.update = function () {
-                                if (CFG.hideGlowAndPets) return;
-                                return origBlurUpd.apply(this, arguments);
-                            };
-                            obj._mbBlurPatched = true;
-                        }
-                        continue;
+                    if (hideNicksNpc && typeof obj.clearDataToDraw === 'function') continue;
+                    if (CFG.hideGlowAndPets) {
+                        if (typeof obj.resetDirCanvas === 'function') continue;
+                        if (typeof obj.createMaskColor === 'function' && typeof obj.setAlpha === 'function') continue;
                     }
-                    if (typeof obj.createMaskColor === 'function' && typeof obj.setAlpha === 'function') continue; // WhoIsHereGlow2
                     npcDrawOut.push(obj);
                 }
                 return npcDrawOut;
@@ -466,7 +491,7 @@
             E.npcs._mbHooked = true;
         }
 
-        // 7e. LagMeter (60x32 canvas odswiezany co klatke nawet gdy okno zamkniete)
+        // 8f. LagMeter: throttling do 3s BEZ sprawdzania offsetParent (zero wymuszonego Reflow!)
         if (E.canvasElementsManager && typeof E.canvasElementsManager.getById === 'function') {
             const lm = E.canvasElementsManager.getById('LAG_METER_LIGHT_MODE');
             if (lm && !lm._mbHooked && typeof lm.draw === 'function') {
@@ -474,9 +499,7 @@
                 let lastLmTs = 0;
                 lm.draw = function () {
                     const now = performance.now();
-                    if (now - lastLmTs < 1000) return;
-                    const cvs = lm.getCanvas && lm.getCanvas();
-                    if (cvs && cvs.offsetParent === null) return; // okno pingu zamkniete -> nie rysuj!
+                    if (now - lastLmTs < 3000) return;
                     lastLmTs = now;
                     return origDraw.apply(this, arguments);
                 };
@@ -484,7 +507,7 @@
             }
         }
 
-        // 7f. Throttling minimapy (zostawia rzabboardowe hooki nienaruszone, tylko ogranicza do ~3.3 FPS)
+        // 8g. Throttling minimapy (zachowuje hooki rzabboarda, ogranicza do ~3.3 FPS)
         const mm = E.miniMapController && E.miniMapController.handHeldMiniMapController;
         if (mm && typeof mm.updateAndDraw === 'function' && !mm._mbThrottled) {
             if (mm._rzabSyncHooked || initChecks >= 6) {
@@ -506,12 +529,11 @@
             }
         }
 
-        // 7g. Opcjonalne zamrozenie animacji GIF
         if (CFG.staticGifs) {
             applyStaticGifsIfNeeded();
         }
 
-        return !!(E.warShadow?._mbHooked && E.others?._mbHooked && E.npcs?._mbHooked && mm?._mbThrottled);
+        return !!(E.warShadow?._mbHooked && E.npcGroupColoring?._mbHooked && E.others?._mbHooked && E.npcs?._mbHooked && mm?._mbThrottled);
     }
 
     let initChecks = 0;
@@ -527,7 +549,7 @@
     }, 500);
 
     // =========================================================================
-    // 8. Minimalny licznik FPS + Szybkie menu pod palec na telefon
+    // 9. Minimalny licznik FPS + Szybkie menu pod palec na telefon
     // =========================================================================
     let badge = null;
     let panel = null;
@@ -554,7 +576,7 @@
             'display:none !important',
             'flex-direction:column !important',
             'gap:6px !important',
-            'width:225px !important',
+            'width:230px !important',
             'padding:8px !important',
             'background:rgba(15,23,42,0.95) !important',
             'border:1px solid #334155 !important',
@@ -563,7 +585,8 @@
             'font-family:sans-serif !important',
             'font-size:12px !important',
             'pointer-events:auto !important',
-            'touch-action:manipulation !important'
+            'touch-action:manipulation !important',
+            'contain:layout style !important'
         ].join(';');
 
         const mkRow = (labelText) => {
@@ -590,7 +613,6 @@
             return b;
         };
 
-        // FPS Cap
         const rFps = mkRow('Limit FPS:');
         const grpFps = document.createElement('div');
         grpFps.style.cssText = 'display:flex;gap:4px;';
@@ -607,7 +629,6 @@
         }
         rFps.appendChild(grpFps);
 
-        // DPR
         const rDpr = mkRow('Skala (DPR):');
         const grpDpr = document.createElement('div');
         grpDpr.style.cssText = 'display:flex;gap:4px;';
@@ -622,17 +643,16 @@
         }
         rDpr.appendChild(grpDpr);
 
-        // Nicki graczy
-        const rNicks = mkRow('Nicki graczy:');
+        const rNicks = mkRow('Nicki (DataDrawer):');
         const btnNicks = mkBtn('', () => {
-            const order = ['auto', 'off', 'on'];
-            CFG.nicksMode = order[(order.indexOf(CFG.nicksMode) + 1) % order.length];
+            const order = ['players_off', 'all_off', 'auto', 'on'];
+            const idx = order.indexOf(CFG.nicksMode);
+            CFG.nicksMode = order[(idx + 1) % order.length];
             saveCfg();
             refreshMenuState();
         });
         rNicks.appendChild(btnNicks);
 
-        // Ukryj tlum (innych graczy)
         const rPlayers = mkRow('Ukryj graczy:');
         const btnPlayers = mkBtn('', () => {
             CFG.hidePlayers = !CFG.hidePlayers;
@@ -641,7 +661,6 @@
         });
         rPlayers.appendChild(btnPlayers);
 
-        // Pety + Glow + Blur
         const rGlow = mkRow('Ukryj pety/blur:');
         const btnGlow = mkBtn('', () => {
             CFG.hideGlowAndPets = !CFG.hideGlowAndPets;
@@ -650,7 +669,6 @@
         });
         rGlow.appendChild(btnGlow);
 
-        // Pogoda/Noc/Mgla
         const rEnv = mkRow('Bez mgly/pogody:');
         const btnEnv = mkBtn('', () => {
             CFG.disableEnvEffects = !CFG.disableEnvEffects;
@@ -659,7 +677,6 @@
         });
         rEnv.appendChild(btnEnv);
 
-        // Statyczne GIFy
         const rGif = mkRow('Zamroz GIFy:');
         const btnGif = mkBtn('', () => {
             CFG.staticGifs = !CFG.staticGifs;
@@ -669,7 +686,6 @@
         });
         rGif.appendChild(btnGif);
 
-        // Cienie / animacje UI
         const rUi = mkRow('Lekkie UI/cienie:');
         const btnUi = mkBtn('', () => {
             CFG.noShadowsAndAnim = !CFG.noShadowsAndAnim;
@@ -700,8 +716,13 @@
                 dprBtns[val].style.borderColor = act ? '#38bdf8' : '#475569';
                 dprBtns[val].style.color = act ? '#ffffff' : '#94a3b8';
             }
-            const nickMap = { auto: 'Auto (>12)', off: 'Ukryte', on: 'Widoczne' };
-            paintToggle(btnNicks, CFG.nicksMode !== 'on', nickMap[CFG.nicksMode] || 'Auto', 'Widoczne');
+            const nickMap = {
+                all_off: 'Brak (FPS++)',
+                players_off: 'Tylko NPC',
+                auto: 'Auto (>5)',
+                on: 'Wszystkie'
+            };
+            paintToggle(btnNicks, CFG.nicksMode !== 'on', nickMap[CFG.nicksMode] || 'Tylko NPC', 'Wszystkie');
             paintToggle(btnPlayers, CFG.hidePlayers, 'UKRYCI', 'Widoczni');
             paintToggle(btnGlow, CFG.hideGlowAndPets);
             paintToggle(btnEnv, CFG.disableEnvEffects);
@@ -737,7 +758,8 @@
                 'border-radius:12px !important',
                 'cursor:pointer !important',
                 'user-select:none !important',
-                'touch-action:manipulation !important'
+                'touch-action:manipulation !important',
+                'contain:layout style paint !important'
             ].join(';');
             badge.addEventListener('click', (e) => {
                 e.preventDefault();
@@ -759,7 +781,6 @@
             vsyncFrames++;
             const diff = now - lastFpsTs;
             if (diff >= 1000) {
-                // Pokazuj realne FPS petli gry jesli juz ruszyla, w przeciwnym razie FPS przegladarki
                 const counted = gameFramesCount > 0 ? gameFramesCount : vsyncFrames;
                 const fps = Math.round((counted * 1000) / diff);
                 gameFramesCount = 0;
