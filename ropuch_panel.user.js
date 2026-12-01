@@ -5777,7 +5777,7 @@
     let lastRefreshRequestAt = 0;
     let autoScanTimer = null;
     let autoLoginMonitorTimer = null;
-    let autoRefreshAttemptedCharacter = '';
+    let autoRefreshAttemptedKey = '';
     let observedLoginKey = '';
     let lastAutoLoginTriggerAt = 0;
 
@@ -5929,6 +5929,19 @@
         }
     }
 
+    function getCharactersForWorld(engine, world) {
+        const characterList = engine?.characterList;
+        const byWorld = characterList?.getCharactersByWorld?.(world);
+        if (Array.isArray(byWorld) && byWorld.length) return byWorld;
+
+        const allCharacters = characterList?.getList?.();
+        if (!Array.isArray(allCharacters)) return [];
+        const worldKey = normalizeText(world).trim();
+        return allCharacters.filter(character =>
+            normalizeText(character?.world).trim() === worldKey
+        );
+    }
+
     function refreshCurrentCharacter() {
         if (activeScan || backgroundRefreshId) return false;
         const engine = W.Engine;
@@ -6023,13 +6036,13 @@
             updatePane();
             return;
         }
-        if (!world || !engine?.characterList?.getCharactersByWorld) {
+        if (!world || !engine?.characterList) {
             lastScanStatus = 'Lista postaci lub świat nie są jeszcze dostępne.';
             updatePane();
             return;
         }
 
-        const targets = engine.characterList.getCharactersByWorld(world)
+        const targets = getCharactersForWorld(engine, world)
             .slice()
             .sort((a, b) => String(a.nick).localeCompare(String(b.nick), 'pl'));
         if (!targets.length) {
@@ -6066,10 +6079,8 @@
             const world = currentWorld();
             const accountId = getAccountId();
             const characterId = engine?.hero?.d?.id;
-            const characters = world && engine?.characterList?.getCharactersByWorld
-                ? engine.characterList.getCharactersByWorld(world)
-                : [];
-            if (!accountId || !characterId || !characters.some(character => String(character.id) === String(characterId))) {
+            const characters = world ? getCharactersForWorld(engine, world) : [];
+            if (!accountId || !world || !characters.length) {
                 scheduleFirstWorldScan();
                 return;
             }
@@ -6080,17 +6091,22 @@
             }
 
             const worldKey = world.toLowerCase();
-            const characterKey = `${worldKey}:${characterId}`;
-            if (autoRefreshAttemptedCharacter === characterKey) return;
-            autoRefreshAttemptedCharacter = characterKey;
+            const attemptKey = `${accountId}:${worldKey}:${characterId || 'world'}`;
+            if (autoRefreshAttemptedKey === attemptKey) return;
+            autoRefreshAttemptedKey = attemptKey;
 
             try {
                 if (getScannedWorlds()[worldKey]) {
-                    const currentCharacter = characters.find(character => String(character.id) === String(characterId));
-                    lastScanStatus = `Sprawdzam statusy postaci ${currentCharacter?.nick || characterId} po zalogowaniu.`;
-                    if (!refreshCurrentCharacter()) {
-                        autoRefreshAttemptedCharacter = '';
-                        scheduleFirstWorldScan();
+                    if (characterId) {
+                        const currentCharacter = characters.find(character => String(character.id) === String(characterId));
+                        lastScanStatus = `Sprawdzam statusy postaci ${currentCharacter?.nick || characterId} po zalogowaniu.`;
+                        if (!refreshCurrentCharacter()) {
+                            autoRefreshAttemptedKey = '';
+                            scheduleFirstWorldScan();
+                        }
+                    } else {
+                        lastScanStatus = `Świat ${world} jest już zczytany; odświeżę postać po zalogowaniu.`;
+                        updatePane();
                     }
                     return;
                 }
@@ -6101,7 +6117,7 @@
                 return;
             }
 
-            lastScanStatus = `Pierwsze logowanie na świecie ${world}: rozpoczynam automatyczny odczyt.`;
+            lastScanStatus = `Wykryto nowy świat ${world}: rozpoczynam automatyczny odczyt.`;
             updatePane();
             startWorldScan(true);
         }, 1000);
@@ -6116,7 +6132,7 @@
         const now = Date.now();
         if (now - lastAutoLoginTriggerAt < 3000) return;
         lastAutoLoginTriggerAt = now;
-        autoRefreshAttemptedCharacter = '';
+        autoRefreshAttemptedKey = '';
         scheduleFirstWorldScan();
     }
 
@@ -6498,7 +6514,7 @@
                     <strong>Aktywności postaci</strong>
                     <button type="button" class="rp-btn" data-rp-scan ${activeScan ? 'disabled' : ''}>${activeScan ? 'Zczytywanie...' : 'Zczytaj ten świat'}</button>
                 </div>
-                <div style="color:#aaa;font-size:11px;">Przy pierwszym logowaniu na świat postacie zczytają się automatycznie. Wyniki są wspólne dla wszystkich światów; przycisk pozwala odświeżyć je ponownie.</div>
+                <div style="color:#aaa;font-size:11px;">Na nowym świecie postacie zczytają się automatycznie, gdy dostępne będą konto i lista postaci. Przy kolejnych logowaniach odświeżana jest aktywna postać; przycisk pozwala ponowić skan świata.</div>
                 <div style="color:#888;font-size:10px;">Relog: mały lewy kafelek oznacza kalendarz, prawy dobry uczynek (zielony = zrobione, czerwony = do zrobienia, szary = brak danych).</div>
                 <div class="rp-row" style="margin-top:7px;">
                     <span>Postacie: <b>${records.length}</b></span>
