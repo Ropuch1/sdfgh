@@ -1,0 +1,6518 @@
+// ==UserScript==
+// @name         [Ropuch] Panel Dodatków
+// @namespace    http://tampermonkey.net/
+// @version      1.2.4
+// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
+// @author       KMWTW
+// @downloadURL  https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/main/ropuch_panel.user.js
+// @updateURL    https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/main/ropuch_panel.user.js
+// @match        http*://*.margonem.pl/*
+// @match        http*://*.margonem.com/*
+// @exclude      http*://margonem.*/*
+// @exclude      http*://www.margonem.*/*
+// @exclude      http*://forum.margonem.*/*
+// @exclude      http*://commons.margonem.*/*
+// @exclude      http*://dev-commons.margonem.*/*
+// @exclude      http*://public-api.margonem.*/*
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        unsafeWindow
+// @run-at       document-start
+// ==/UserScript==
+
+// =============================================================================
+// WSPÓLNA SEKCJA "DODATKI" W NATYWNYM OKNIE USTAWIEŃ MARGONEM NI
+// =============================================================================
+(function () {
+    'use strict';
+
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
+    W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
+
+    const addons = [];
+    const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
+    let injected = false;
+    let activeAddonId = null;
+    let refs = null; // { itemsList, rightScrollPane, heroOpts, customGroup, amtEl }
+
+    function injectUnifiedThemeStyles() {
+        if (document.getElementById('rp-unified-settings-css')) return;
+        const st = document.createElement('style');
+        st.id = 'rp-unified-settings-css';
+        st.textContent = `
+            /* Wspólny, natywny styl Margonem NI dla wszystkich zakładek w sekcji Dodatki */
+            .rp-addon-pane {
+                padding: 6px 10px 18px 10px;
+                color: #dcdcdc;
+                font-family: Arial, Tahoma, sans-serif;
+                font-size: 12px;
+                line-height: 1.4;
+                box-sizing: border-box;
+            }
+            .rp-addon-pane * {
+                box-sizing: border-box;
+            }
+            .rp-addon-pane .rp-card {
+                background: rgba(0, 0, 0, 0.28);
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 4px;
+                padding: 8px 10px;
+                margin: 6px 0 12px 0;
+            }
+            .rp-addon-pane .rp-sep {
+                height: 1px;
+                background: rgba(255, 255, 255, 0.08);
+                margin: 6px 0;
+            }
+            .rp-addon-pane .rp-row {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                flex-wrap: wrap;
+                margin-bottom: 6px;
+            }
+            .rp-addon-pane .rp-row:last-child {
+                margin-bottom: 0;
+            }
+
+            /* Natywne checkboxy Margonem NI (ciemny kwadrat + jasnozielony ptaszek) */
+            .rp-addon-pane input[type="checkbox"] {
+                -webkit-appearance: none !important;
+                appearance: none !important;
+                width: 15px !important;
+                height: 15px !important;
+                min-width: 15px !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                background: linear-gradient(180deg, #2d2d2d 0%, #1d1d1d 100%) !important;
+                border: 1px solid #666666 !important;
+                border-radius: 2px !important;
+                box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65) !important;
+                cursor: pointer !important;
+                position: relative !important;
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                flex-shrink: 0 !important;
+                vertical-align: middle !important;
+            }
+            .rp-addon-pane input[type="checkbox"]:hover {
+                border-color: #8c8c8c !important;
+            }
+            .rp-addon-pane input[type="checkbox"]:checked::after {
+                content: '' !important;
+                position: absolute !important;
+                left: 4px !important;
+                top: 1px !important;
+                width: 4px !important;
+                height: 8px !important;
+                border: solid #24f024 !important;
+                border-width: 0 2.2px 2.2px 0 !important;
+                transform: rotate(42deg) !important;
+                filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9)) !important;
+            }
+
+            /* Wspólne wiersze checkboxów */
+            .rp-addon-pane .rp-check-row,
+            .rp-addon-pane label.lls-row,
+            .rp-addon-pane .tpbi-check-row {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 3px 0;
+                cursor: pointer;
+                user-select: none;
+                color: #dcdcdc !important;
+            }
+            .rp-addon-pane .rp-check-row:hover,
+            .rp-addon-pane label.lls-row:hover,
+            .rp-addon-pane .tpbi-check-row:hover {
+                color: #ffffff !important;
+            }
+
+            /* Wspólne pola tekstowe, liczbowe, selecty, suwaki i kolory */
+            .rp-addon-pane input[type="text"],
+            .rp-addon-pane input[type="number"],
+            .rp-addon-pane select,
+            .rp-addon-pane .rp-input,
+            .rp-addon-pane .rp-select {
+                background: #141414 !important;
+                border: 1px solid #525252 !important;
+                color: #f0f0f0 !important;
+                border-radius: 3px !important;
+                padding: 4px 7px !important;
+                font-family: Arial, Tahoma, sans-serif !important;
+                font-size: 12px !important;
+                outline: none !important;
+            }
+            .rp-addon-pane input[type="text"]:focus,
+            .rp-addon-pane input[type="number"]:focus,
+            .rp-addon-pane select:focus,
+            .rp-addon-pane .rp-input:focus,
+            .rp-addon-pane .rp-select:focus {
+                border-color: #6abf59 !important;
+            }
+            .rp-addon-pane input[type="color"],
+            .rp-addon-pane .rp-color {
+                width: 28px !important;
+                height: 24px !important;
+                padding: 1px 2px !important;
+                background: #141414 !important;
+                border: 1px solid #525252 !important;
+                border-radius: 3px !important;
+                cursor: pointer !important;
+            }
+            .rp-addon-pane input[type="range"] {
+                accent-color: #3ca832 !important;
+                cursor: pointer !important;
+                margin: 0 !important;
+            }
+
+            /* Wspólne przyciski (identyczne jak w Kamykach TP) */
+            .rp-addon-pane .rp-btn {
+                cursor: pointer;
+                background: linear-gradient(180deg, #2f5e27 0%, #1e3f19 100%);
+                border: 1px solid #4e8c42;
+                color: #e9f7e6;
+                border-radius: 3px;
+                padding: 4px 9px;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            .rp-addon-pane .rp-btn:hover { filter: brightness(1.15); }
+            .rp-addon-pane .rp-btn.secondary {
+                background: linear-gradient(180deg, #3a3a3a 0%, #242424 100%);
+                border-color: #666;
+                color: #ddd;
+            }
+            .rp-addon-pane .rp-btn.danger {
+                background: linear-gradient(180deg, #6d2222 0%, #461414 100%);
+                border-color: #a33a3a;
+                color: #ffdada;
+            }
+
+            /* Układ specyficzny dla zakładki LL na czacie */
+            .rp-pane-ll .lls-grid {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                column-gap: 8px;
+            }
+            .rp-pane-ll .lls-field {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                padding: 3px 0;
+                color: #dcdcdc;
+            }
+            .rp-pane-ll input[type="text"] { width: 120px; }
+            .rp-pane-ll input[type="number"] { width: 58px; }
+            .rp-pane-ll select { max-width: 170px; }
+            .rp-pane-ll .lls-rng {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .rp-pane-ll input[type="range"] { width: 115px; }
+            .rp-pane-ll .lls-rng b {
+                width: 34px;
+                text-align: right;
+                color: #d4d4d8;
+                font-weight: 600;
+                font-size: 11px;
+            }
+            .rp-pane-ll .lls-hint {
+                color: #9a9a9a;
+                font-size: 10.5px;
+                margin-top: 6px;
+                line-height: 1.35;
+            }
+
+            /* Układ specyficzny dla zakładki Ramka NPC */
+            .rp-pane-npc .rp-list {
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .rp-pane-npc .rp-rule-box {
+                background: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 3px;
+                padding: 7px 8px;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .rp-pane-npc .rp-rule-top {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .rp-pane-npc .rp-rule-name {
+                font-weight: 600;
+                color: #f1f1f1;
+                flex: 1;
+                word-break: break-word;
+            }
+            .rp-pane-npc .rp-rule-controls {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                flex-wrap: wrap;
+                font-size: 11px;
+                color: #cccccc;
+            }
+            .rp-pane-npc .rp-inline-lbl {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                color: #c8c8c8;
+            }
+            .rp-pane-npc .rp-num {
+                width: 48px !important;
+                text-align: center;
+                padding: 3px 4px !important;
+            }
+        `;
+        (document.head || document.documentElement).appendChild(st);
+    }
+
+    function notifyScroll() {
+        try {
+            const settingsContent = W.Engine?.settings?.getContent?.()?.[0] || document.querySelector('.settings-window');
+            if (!settingsContent || !W.$) return;
+            const rightScroll = settingsContent.querySelector('.hero-options-config .right-scroll');
+            if (rightScroll) W.$(rightScroll).trigger('update');
+            const leftScroll = settingsContent.querySelector('.hero-options-config .left-scroll');
+            if (leftScroll) W.$(leftScroll).trigger('update');
+        } catch (_) {}
+    }
+
+    function deactivateAllCustomTabs() {
+        activeAddonId = null;
+        if (!refs) return;
+        for (const ent of entryById.values()) {
+            ent.menuItem.classList.remove('active');
+            if (ent.paneEl.isConnected) ent.paneEl.style.display = 'none';
+        }
+        refs.rightScrollPane.querySelectorAll(':scope > .subgroup-content:not(.rp-addon-pane)').forEach(el => {
+            el.style.display = '';
+        });
+    }
+
+    function activateCustomTab(id) {
+        if (!refs) return;
+        const ent = entryById.get(id);
+        if (!ent) return;
+
+        injectUnifiedThemeStyles();
+        refs.itemsList.querySelectorAll('.one-item-on-divide-list').forEach(el => el.classList.remove('active'));
+        ent.menuItem.classList.add('active');
+        refs.customGroup.classList.add('active');
+
+        refs.rightScrollPane.querySelectorAll(':scope > .subgroup-content').forEach(el => {
+            if (el !== ent.paneEl) el.style.display = 'none';
+        });
+
+        if (!ent.paneEl.isConnected) refs.rightScrollPane.appendChild(ent.paneEl);
+        ent.paneEl.style.display = 'block';
+        activeAddonId = id;
+
+        if (!ent.mounted && typeof ent.addon.mount === 'function') {
+            ent.mounted = true;
+            try { ent.addon.mount(ent.paneEl); } catch (e) { console.error('[RopuchAddons] mount error:', id, e); }
+        } else if (typeof ent.addon.onOpen === 'function') {
+            try { ent.addon.onOpen(ent.paneEl); } catch (e) { console.error('[RopuchAddons] onOpen error:', id, e); }
+        }
+
+        try {
+            const rightScroll = refs.heroOpts.querySelector('.right-scroll');
+            if (rightScroll && W.$) {
+                W.$(rightScroll).trigger('update');
+                W.$(rightScroll).trigger('scrollTop');
+            }
+        } catch (_) {}
+    }
+
+    function tryInjectIntoSettingsWindow() {
+        if (injected) return true;
+        const eng = W.Engine;
+        if (!eng || !eng.settings || typeof eng.settings.getContent !== 'function') return false;
+
+        const $content = eng.settings.getContent();
+        const rootEl = $content && $content[0] ? $content[0] : null;
+        if (!rootEl) return false;
+
+        const heroOpts = rootEl.querySelector('.hero-options-config');
+        if (!heroOpts) return false;
+
+        const itemsList = heroOpts.querySelector('.left-column .items-list');
+        const rightScrollPane = heroOpts.querySelector('.right-column .right-scroll .scroll-pane');
+        const sampleGroup = itemsList ? itemsList.querySelector('.divide-list-group') : null;
+        const sampleItem = itemsList ? itemsList.querySelector('.one-item-on-divide-list') : null;
+
+        if (!itemsList || !rightScrollPane || !sampleGroup || !sampleItem) return false;
+
+        injectUnifiedThemeStyles();
+
+        const groupTitle = 'Dodatki';
+
+        const customGroup = sampleGroup.cloneNode(false);
+        customGroup.className = 'divide-list-group group-id-ROPUCH_ADDONS active';
+        customGroup.setAttribute('group-id', 'ROPUCH_ADDONS');
+
+        const customHeader = sampleGroup.querySelector('.group-header').cloneNode(true);
+        const lbl = customHeader.querySelector('.label');
+        if (lbl) lbl.textContent = groupTitle;
+        const amtEl = customHeader.querySelector('.amount');
+        if (amtEl) amtEl.textContent = String(addons.length);
+
+        const customList = document.createElement('div');
+        customList.className = 'group-list';
+
+        refs = { itemsList, rightScrollPane, heroOpts, customGroup, customList, sampleItem, amtEl };
+
+        function appendAddonItem(addon) {
+            if (entryById.has(addon.id)) return;
+            const menuItem = sampleItem.cloneNode(true);
+            menuItem.classList.remove('active', 'hide');
+            menuItem.dataset.tabId = addon.id;
+            menuItem.setAttribute('subgroup-id', addon.id);
+            const itemNameEl = menuItem.querySelector('.name');
+            if (itemNameEl) itemNameEl.textContent = addon.titlePl;
+
+            const paneEl = document.createElement('div');
+            paneEl.className = `subgroup-content subgroup-${addon.id} rp-addon-pane ${addon.paneClass || ''}`.trim();
+            paneEl.style.display = 'none';
+
+            entryById.set(addon.id, { addon, menuItem, paneEl, mounted: false });
+            customList.appendChild(menuItem);
+
+            menuItem.addEventListener('click', (e) => {
+                e.stopPropagation();
+                activateCustomTab(addon.id);
+            });
+            if (amtEl) amtEl.textContent = String(entryById.size);
+        }
+
+        refs.appendAddonItem = appendAddonItem;
+        addons.forEach(appendAddonItem);
+
+        customGroup.appendChild(customHeader);
+        customGroup.appendChild(customList);
+        itemsList.appendChild(customGroup);
+        setTimeout(notifyScroll, 0);
+        setTimeout(notifyScroll, 120);
+
+        customHeader.addEventListener('click', () => {
+            customGroup.classList.toggle('active');
+            notifyScroll();
+        });
+
+        itemsList.addEventListener('click', (e) => {
+            const clickedItem = e.target.closest('.one-item-on-divide-list');
+            if (!clickedItem) return;
+            const isOurs = Array.from(entryById.values()).some(ent => ent.menuItem === clickedItem);
+            if (!isOurs) {
+                deactivateAllCustomTabs();
+                setTimeout(notifyScroll, 0);
+            }
+        }, true);
+
+        const searchInput = heroOpts.querySelector('.search-in-left-column input');
+        if (searchInput) {
+            const filterOurMenu = () => {
+                const q = (searchInput.value || '').trim().toLowerCase();
+                let visibleCount = 0;
+                for (const ent of entryById.values()) {
+                    const kw = ent.addon.keywords || [];
+                    const titleL = (ent.addon.titlePl + ' ' + (ent.addon.titleEn || '')).toLowerCase();
+                    const match = !q || titleL.includes(q) || kw.some(k => k.includes(q) || q.includes(k));
+                    ent.menuItem.classList.toggle('hide', !match);
+                    if (match) visibleCount++;
+                }
+                customGroup.classList.toggle('hide', visibleCount === 0);
+                if (amtEl) amtEl.textContent = String(visibleCount);
+            };
+            searchInput.addEventListener('keyup', filterOurMenu);
+            const clearBtn = heroOpts.querySelector('.search-in-left-column .clear-btn, .search-in-left-column .x-btn');
+            if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(filterOurMenu, 20));
+        }
+
+        if (typeof eng.settings.open === 'function' && !eng.settings.open.__rpWrapped) {
+            const origOpen = eng.settings.open.bind(eng.settings);
+            const wrappedOpen = function (...args) {
+                const res = origOpen(...args);
+                setTimeout(notifyScroll, 40);
+                if (activeAddonId) {
+                    const ent = entryById.get(activeAddonId);
+                    if (ent && ent.menuItem.classList.contains('active') && typeof ent.addon.onOpen === 'function') {
+                        try { ent.addon.onOpen(ent.paneEl); } catch (_) {}
+                    }
+                }
+                return res;
+            };
+            wrappedOpen.__rpWrapped = true;
+            eng.settings.open = wrappedOpen;
+        }
+
+        injected = true;
+        return true;
+    }
+
+    function openTab(id) {
+        const eng = W.Engine;
+        if (!eng || !eng.settings) return;
+        try {
+            const isOpen = typeof eng.settings.isShow === 'function'
+                ? eng.settings.isShow()
+                : Boolean(document.querySelector('.settings-window')?.offsetParent);
+            if (!isOpen && typeof eng.settings.open === 'function') {
+                eng.settings.open();
+            }
+        } catch (_) {
+            try { eng.settings.open?.(); } catch (__) {}
+        }
+        if (tryInjectIntoSettingsWindow()) {
+            activateCustomTab(id);
+        } else {
+            setTimeout(() => {
+                if (tryInjectIntoSettingsWindow()) activateCustomTab(id);
+            }, 100);
+        }
+    }
+
+    W.__ROPUCH_SETTINGS_HOST__ = {
+        registerAddon(addon) {
+            addons.push(addon);
+            if (injected && refs && typeof refs.appendAddonItem === 'function') {
+                refs.appendAddonItem(addon);
+                notifyScroll();
+            }
+        },
+        openTab,
+        notifyScroll
+    };
+
+    const hostBootTimer = setInterval(() => {
+        const eng = W.Engine;
+        if (!eng || !eng.settings || !eng.allInit) return;
+        clearInterval(hostBootTimer);
+        if (!tryInjectIntoSettingsWindow() && typeof eng.settings.open === 'function' && !eng.settings.open.__rpLazyInit) {
+            const origOpen = eng.settings.open.bind(eng.settings);
+            const lazyOpen = function (...args) {
+                const r = origOpen(...args);
+                tryInjectIntoSettingsWindow();
+                return r;
+            };
+            lazyOpen.__rpLazyInit = true;
+            eng.settings.open = lazyOpen;
+        }
+    }, 350);
+})();
+
+// =============================================================================
+// MODUŁ 1: [Ropuch] LL na czacie (v7.5.2)
+// =============================================================================
+(function () {
+    'use strict';
+
+    // Natychmiastowe ukrycie pływającego okna Lootloga (brak mignięcia na starcie i po relogu)
+    try {
+        const earlyStyle = document.createElement('style');
+        earlyStyle.id = 'll-early-dock-protection';
+        earlyStyle.textContent = `
+            html:not(.ll-undocked) #ll-chat:not(.ll-docked-active),
+            html:not(.ll-undocked) [data-ll-draggable-window="chat"]:not(.ll-docked-active),
+            html:not(.ll-undocked) .ll-docked-offscreen {
+                position: fixed !important;
+                left: -9999px !important;
+                top: -9999px !important;
+                opacity: 0 !important;
+                visibility: hidden !important;
+                pointer-events: none !important;
+                z-index: -100 !important;
+            }
+        `;
+        (document.head || document.documentElement).appendChild(earlyStyle);
+    } catch (e) {}
+
+    // =========================================================================
+    // 0. STAŁE I USTAWIENIA
+    // =========================================================================
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+
+    const STORAGE_KEY = 'll_in_game_chat_settings_v59';
+    const STORAGE_CHAT_KEY = 'll_chat_history_cache_v701';
+    const CHANNEL_LL = 'LOOTLOG';
+    const MAX_ENTRIES = 150;            // Limit wpisów w pamięci / na czacie gry
+    const PERSIST_ENTRIES = 100;        // Ile wpisów zapisujemy na relog
+    const PERSIST_MAX_AGE_MS = 2 * 3600 * 1000;
+    const SCAN_DELAY_MS = 250;          // Debounce skanowania okna Lootloga
+    const NPC_GROUP_WINDOW_MS = 60000;  // Jak w Lootlogu (fallback DOM)
+    const NPC_CDN = 'https://micc.garmory-cdn.cloud/obrazki/npc/';
+
+    // 1:1 z @lootlog/schema/npc-appearance (DEFAULT_NPC_TYPE_COLORS)
+    const DEFAULT_NPC_COLORS = {
+        ELITE: '#84CC16',
+        ELITE2: '#DB5ABA',
+        ELITE3: '#A855F7',
+        HERO: '#F98948',
+        EVENT_HERO: '#EAB308',
+        COLOSSUS: '#218380',
+        TITAN: '#194894',
+        HERO_TRACKER: '#10B981'
+    };
+    const ELITE_TYPES = new Set(['ELITE', 'ELITE2', 'ELITE3', 'COMMON', 'NPC']);
+    const TYPE_LABELS = [
+        ['TITAN', 'Tytan'], ['COLOSSUS', 'Kolos'], ['HERO', 'Heros'], ['EVENT_HERO', 'Heros eventowy'],
+        ['ELITE3', 'Elita III'], ['ELITE2', 'Elita II'], ['ELITE', 'Elita'], ['HERO_TRACKER', 'Tropiciel herosów']
+    ];
+    const HIGHLIGHT_MINUTES_OPTIONS = [1, 2, 3, 5, 10, 15, 30];
+    const HL_STYLES = [['pulse', 'Pulsująca poświata'], ['frame', 'Stała ramka'], ['fill', 'Wypełnienie + ramka']];
+    const HL_COLORS = [['type', 'kolor typu potwora'], ['#EF4444', 'czerwony'], ['#FACC15', 'żółty'], ['#22C55E', 'zielony'], ['#38BDF8', 'niebieski'], ['#FFFFFF', 'biały']];
+    const HL_SPEEDS = [['slow', 'wolne', '2.4s'], ['normal', 'normalne', '1.4s'], ['fast', 'szybkie', '0.8s']];
+    const HL_SCOPES = [['card', 'tylko karta potwora'], ['message', 'cała wiadomość']];
+
+    const defaultSettings = {
+        enabled: true,               // Główny przełącznik modułu LL na czacie
+        dockWindowInTab: true,       // Okno czatu Lootloga w zakładce [LL]
+        mirrorToClan: true,          // Pokazuj na czacie Klanowym
+        mirrorToGeneral: true,       // Pokazuj na czacie Ogólnym
+        mirrorToLocal: true,         // Pokazuj na czacie Lokalnym
+        defaultChannel: 'LAST',      // Domyślny kanał przy powrocie z [LL] (LAST = ostatni)
+        redirectSlashFromLootlog: true, // Przekieruj komendy /... z okna Lootloga na czat gry
+        filterCurrentWorld: true,    // Filtruj wiadomości po aktualnym świecie gry
+        hiddenGuilds: [],            // Ukryte gildie / serwery Lootloga
+        mirrorHeroes: true,          // Herosi, tytani, kolosi, tropiciele
+        mirrorE2: true,              // Elity / E2 / E3
+        mirrorLocations: true,       // Udostępnione lokacje
+        mirrorConversations: true,   // Zwykłe wiadomości
+        showCharacter: true,         // Pokazuj postać autora (nick + lvl/prof)
+        highlightMentions: true,     // Wyróżniaj wiadomości z moją wzmianką (@nick / @rola)
+        quickGoButton: true,         // Przycisk „idę” przy potworach
+        quickGoText: 'ide',          // Treść szybkiej odpowiedzi
+        highlightTypes: ['TITAN', 'COLOSSUS', 'HERO', 'EVENT_HERO'], // Podświetlane typy potworów
+        highlightMinutes: 3,         // Jak długo podświetlać od zgłoszenia
+        hlStyle: 'pulse',            // pulse | frame | fill
+        hlColor: 'type',             // 'type' = kolor typu potwora albo #RRGGBB
+        hlSpeed: 'normal',           // slow | normal | fast
+        hlScope: 'card',             // card = tylko karta | message = cała wiadomość
+        hlBlur: 10,                  // Rozmycie poświaty (px)
+        hlSpread: 1,                 // Rozlanie poświaty (px)
+        hlOpacity: 100,              // Siła poświaty / wypełnienia (%)
+        hlBorder: 1,                 // Grubość ramki (px)
+        hlGlowOut: false             // Poświata na zewnątrz karty
+    };
+
+    let settings = loadSettings();
+    if (!settings.enabled || !settings.dockWindowInTab) {
+        try { document.documentElement.classList.add('ll-undocked'); } catch (e) {}
+    }
+
+    function loadSettings() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) return Object.assign({}, defaultSettings, JSON.parse(raw));
+        } catch (e) {}
+        return Object.assign({}, defaultSettings);
+    }
+
+    function saveSettings() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch (e) {}
+    }
+
+    function getEng() {
+        return W.Engine || (typeof W.getEngine === 'function' ? W.getEngine() : null);
+    }
+
+    function gameMessage(txt) {
+        try { if (typeof W.message === 'function') W.message(txt); } catch (e) {}
+    }
+
+    function escapeHtml(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+    function hexToRgba(hex, alpha) {
+        let c = String(hex || '').replace('#', '').trim();
+        if (c.length === 3) c = c[0] + c[0] + c[1] + c[1] + c[2] + c[2];
+        if (!/^[0-9a-f]{6}$/i.test(c)) return `rgba(255,255,255,${alpha})`;
+        return `rgba(${parseInt(c.slice(0, 2), 16)},${parseInt(c.slice(2, 4), 16)},${parseInt(c.slice(4, 6), 16)},${alpha})`;
+    }
+
+    function normKey(s) {
+        return String(s || '').toLowerCase().normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]/g, '');
+    }
+
+    // =========================================================================
+    // 1. STYLE
+    // =========================================================================
+    function injectStyles() {
+        if (document.getElementById('ll-chat-integrator-styles')) return;
+        const style = document.createElement('style');
+        style.id = 'll-chat-integrator-styles';
+        style.textContent = `
+            .ll-options-popup { z-index: 99999 !important; }
+            .new-chat-window { max-width: 100% !important; overflow: hidden !important; box-sizing: border-box !important; }
+            .new-chat-window > .chat-message-wrapper { max-width: 100% !important; min-width: 0 !important; }
+            .new-chat-window > .border { pointer-events: none !important; }
+
+            .new-chat-window .chat-channel-card-wrapper.tabs-nav {
+                display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important;
+                align-items: center !important; justify-content: space-between !important;
+                width: 100% !important; max-width: 100% !important; height: 26px !important; min-height: 26px !important;
+                box-sizing: border-box !important; overflow: visible !important; padding: 1px 2px !important; gap: 1px !important;
+                background: #18181b !important; border-bottom: 1px solid #27272a !important;
+                position: relative !important; z-index: 10000 !important;
+            }
+            .new-chat-window .chat-channel-card-wrapper.tabs-nav > .chat-channel-card.card {
+                flex: 1 1 0px !important; width: auto !important; min-width: 0px !important;
+                max-width: calc((100% - 8px) / 9) !important; height: 24px !important; margin: 0 !important; padding: 0 !important;
+                box-sizing: border-box !important; display: flex !important; align-items: center !important; justify-content: center !important;
+                position: relative !important; cursor: pointer !important; z-index: 10001 !important; pointer-events: auto !important;
+            }
+            .new-chat-window .chat-channel-card-wrapper.tabs-nav > .chat-channel-card.card > .chat-channel-card-icon {
+                transform: scale(0.85) !important; transform-origin: center center !important; flex-shrink: 0 !important; pointer-events: none !important;
+            }
+            .chat-channel-card-wrapper .chat-channel-card.LOOTLOG-channel {
+                cursor: pointer !important; user-select: none; background: #27272a !important; border: 1px solid #3f3f46 !important;
+                border-radius: 2px !important; transition: background 0.15s ease, border-color 0.15s ease;
+                position: relative !important; z-index: 10002 !important; pointer-events: auto !important;
+            }
+            .chat-channel-card.LOOTLOG-channel * { pointer-events: none !important; }
+            .chat-channel-card.LOOTLOG-channel .chat-channel-not-read-counter { display: none !important; }
+            .chat-channel-card-wrapper .chat-channel-card.LOOTLOG-channel:hover { background: #3f3f46 !important; border-color: #52525b !important; }
+            .chat-channel-card-wrapper .chat-channel-card.LOOTLOG-channel.active { background: #52525b !important; border-color: #71717a !important; }
+            .chat-channel-card.LOOTLOG-channel .ll-tab-label {
+                font-family: inherit; font-size: 10px; font-weight: 700; color: #d4d4d8; text-shadow: 0 1px 1px #000; line-height: 1;
+            }
+            .chat-channel-card.LOOTLOG-channel.active .ll-tab-label { color: #fff; }
+
+            .new-chat-window.ll-tab-mode-active > .chat-message-wrapper,
+            .new-chat-window.ll-tab-mode-active > .chat-input-wrapper { visibility: hidden !important; pointer-events: none !important; }
+
+            .ll-box-docked-style {
+                border-radius: 0 !important; border: none !important; background: rgba(14,14,16,0.98) !important; box-shadow: none !important;
+                width: 100% !important; height: 100% !important; max-height: 100% !important; box-sizing: border-box !important;
+            }
+
+            html:not(.ll-undocked) #ll-chat:not(.ll-docked-active),
+            html:not(.ll-undocked) [data-ll-draggable-window="chat"]:not(.ll-docked-active),
+            .ll-docked-offscreen {
+                position: fixed !important; left: -9999px !important; top: -9999px !important; opacity: 0 !important;
+                visibility: hidden !important; pointer-events: none !important; z-index: -100 !important;
+            }
+            .ll-root-passthru {
+                z-index: auto !important;
+            }
+            .ll-docked-active {
+                position: fixed !important; display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;
+                transform: none !important;
+                left: var(--ll-dock-left, 0px) !important;
+                top: var(--ll-dock-top, 0px) !important;
+                width: var(--ll-dock-w, 260px) !important;
+                height: var(--ll-dock-h, 300px) !important;
+                min-width: 0px !important;
+                max-width: var(--ll-dock-w, 260px) !important;
+                max-height: var(--ll-dock-h, 300px) !important;
+                z-index: var(--ll-dock-z, 1) !important;
+            }
+
+            .new-chat-message.ll-mirrored-message {
+                display: block !important; margin-top: 2px !important; margin-bottom: 2px !important; margin-right: 4px !important; background: transparent !important;
+                border: none !important; box-sizing: border-box !important; width: auto !important; max-width: calc(100% - 4px) !important; min-width: 0 !important;
+                padding-right: 0 !important; color: #e4e4e7 !important; line-height: 1.3 !important;
+                position: relative !important; font-family: inherit !important;
+                contain: content;
+            }
+            .ll-msg-header-line { font-size: inherit; line-height: 1.25; margin-bottom: 2px; word-break: break-word; }
+            .ll-msg-time { color: #d4d4d8 !important; font-weight: 600; margin-right: 3px; }
+            .ll-msg-subtle-badge { color: #a1a1aa !important; font-size: inherit; font-weight: 700; margin-right: 4px; cursor: pointer; }
+            .ll-msg-subtle-badge:hover { color: #e4e4e7 !important; }
+            .ll-msg-author { font-weight: 700 !important; cursor: pointer; }
+            .ll-msg-author:hover { text-decoration: underline; }
+            .ll-msg-char { color: #a1a1aa !important; font-size: 10px; font-weight: 400; }
+            .ll-msg-char b { color: #d4d4d8 !important; font-weight: 600; }
+            .ll-msg-colon { margin-right: 4px; font-weight: 700; }
+            .ll-msg-body-text { color: #f4f4f5 !important; font-size: inherit; word-break: break-word; }
+            .ll-msg-notif { color: #f472b6 !important; font-weight: 700; }
+            .ll-msg-mention { font-weight: 700; background: rgba(255,255,255,0.10); border-radius: 2px; padding: 0 2px; }
+            .ll-msg-mention.ll-me { background: rgba(255,255,255,0.16); box-shadow: 0 0 0 1px rgba(255,255,255,0.25); }
+            .new-chat-message.ll-mirrored-message.ll-mention-me { background: rgba(250,204,21,0.10) !important; box-shadow: inset 2px 0 0 #facc15 !important; }
+            .ll-msg-guild { color: #a1a1aa !important; font-weight: 700; margin-right: 3px; }
+
+            .ll-event-npc-strip {
+                display: flex !important; align-items: center !important; gap: 6px !important;
+                margin: 2px 0 3px 0 !important; padding: 5px 6px !important; border-radius: 6px !important; box-sizing: border-box !important;
+                width: 100% !important; max-width: 100% !important; min-width: 0 !important; overflow: hidden !important;
+                border: 1px solid transparent;
+            }
+            .ll-event-npc-strip img { width: 28px !important; height: 28px !important; border-radius: 4px !important; object-fit: contain !important; flex-shrink: 0 !important; }
+            .ll-event-npc-details { flex: 1 !important; min-width: 0 !important; overflow: hidden !important; display: flex !important; flex-direction: column !important; gap: 1px !important; }
+            .ll-event-npc-title-row { display: block !important; line-height: 1.25 !important; min-width: 0 !important; }
+            .ll-nw { white-space: nowrap !important; }
+            .ll-event-npc-title-row, .ll-event-npc-location { overflow-wrap: anywhere !important; }
+            .ll-event-npc-strip.ll-hl {
+                position: relative !important; outline: var(--ll-hl-bw, 1px) solid var(--ll-hl) !important;
+                outline-offset: calc(-1 * var(--ll-hl-bw, 1px)) !important;
+            }
+            .ll-event-npc-strip.ll-hl::after {
+                content: ''; position: absolute; inset: 0; border-radius: 6px; pointer-events: none;
+                box-shadow: inset 0 0 var(--ll-hl-blur, 10px) var(--ll-hl-spread, 1px) var(--ll-hl);
+                opacity: var(--ll-hl-op, 1);
+            }
+            .ll-event-npc-strip.ll-hl-pulse::after { will-change: opacity; animation: ll-hl-pulse var(--ll-hl-dur, 1.4s) ease-in-out infinite; }
+            .ll-event-npc-strip.ll-hl-fill::after { background: var(--ll-hl-fillbg); }
+            .ll-event-npc-strip.ll-hl-out::after { box-shadow: 0 0 var(--ll-hl-blur, 10px) var(--ll-hl-spread, 1px) var(--ll-hl); }
+            .ll-event-npc-strip.ll-hl-out { overflow: visible !important; }
+            .new-chat-message.ll-mirrored-message.ll-hl-outmsg { contain: none !important; }
+            .new-chat-message.ll-mirrored-message.ll-hl-msg { background: var(--ll-hl-bg) !important; border-radius: 4px !important; }
+            @keyframes ll-hl-pulse { 0%, 100% { opacity: calc(var(--ll-hl-op, 1) * 0.15); } 50% { opacity: var(--ll-hl-op, 1); } }
+            .ll-event-npc-name { font-weight: 700 !important; font-size: 11.5px !important; word-break: normal !important; overflow-wrap: break-word !important; }
+            .ll-event-npc-side { display: flex !important; flex-direction: column !important; align-items: flex-end !important; gap: 3px !important; flex-shrink: 0 !important; max-width: 56px !important; }
+            .ll-event-npc-lvl { color: #9ca3af !important; font-size: 10.5px !important; white-space: nowrap !important; flex-shrink: 0 !important; }
+            .ll-event-npc-location { color: #9ca3af !important; font-size: 10px !important; line-height: 1.25 !important; }
+            .ll-event-npc-pill {
+                background: #ef4444 !important; color: #fff !important; font-family: inherit !important; font-size: 9.5px !important;
+                font-weight: 700 !important; padding: 1px 6px !important; border-radius: 9999px !important; line-height: 1.2 !important; flex-shrink: 0 !important;
+            }
+            .ll-go-btn {
+                flex-shrink: 0 !important; cursor: pointer !important; font-family: inherit !important; font-size: 10px !important;
+                font-weight: 700 !important; line-height: 1 !important; padding: 4px 6px !important; border-radius: 4px !important;
+                color: #e4e4e7 !important; background: rgba(39,39,42,0.9) !important; border: 1px solid #52525b !important;
+                user-select: none !important; pointer-events: auto !important;
+                max-width: 56px !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important;
+                box-sizing: border-box !important;
+            }
+            .ll-go-btn:hover { background: #3f3f46 !important; color: #fff !important; border-color: #71717a !important; }
+            .ll-go-btn.ll-go-busy { opacity: 0.6 !important; cursor: wait !important; }
+            .ll-go-btn.ll-go-ok { background: rgba(22,101,52,0.9) !important; border-color: #22c55e !important; color: #fff !important; }
+            .ll-go-btn.ll-go-err { background: rgba(127,29,29,0.9) !important; border-color: #ef4444 !important; color: #fff !important; }
+            #ll-char-tooltip {
+                position: fixed; z-index: 99999; pointer-events: none; display: none; align-items: center; gap: 6px;
+                background: #09090b; border: 1px solid #3f3f46; border-radius: 6px; padding: 4px 8px;
+                box-shadow: 0 6px 18px rgba(0,0,0,0.75); color: #f4f4f5; font-family: inherit; font-size: 11px; font-weight: 700;
+                white-space: nowrap; line-height: 1.2;
+            }
+            #ll-char-tooltip .ll-char-sprite {
+                width: 20px; height: 20px; flex-shrink: 0; border-radius: 3px;
+                background-size: 600% auto; background-position: -5px -2px; background-repeat: no-repeat;
+                image-rendering: pixelated;
+            }
+        `;
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    // =========================================================================
+    // 2. MOST DO REACTA LOOTLOGA (dane wiadomości bez zgadywania z DOM)
+    // =========================================================================
+    let reactPropsKey = null;
+
+    function getReactProps(el) {
+        if (!el) return null;
+        if (reactPropsKey && el[reactPropsKey]) return el[reactPropsKey];
+        for (const k in el) {
+            if (k.startsWith('__reactProps$')) {
+                reactPropsKey = k;
+                return el[k];
+            }
+        }
+        return null;
+    }
+
+    function findElementInChildren(children, test, depth) {
+        if (!children || depth > 6) return null;
+        if (Array.isArray(children)) {
+            for (let i = 0; i < children.length; i++) {
+                const r = findElementInChildren(children[i], test, depth + 1);
+                if (r) return r;
+            }
+            return null;
+        }
+        if (typeof children !== 'object' || !children.props) return null;
+        if (test(children.props)) return children.props;
+        return findElementInChildren(children.props.children, test, depth + 1);
+    }
+
+    const isMessageProps = p => p && p.message && typeof p.message === 'object' && typeof p.message.id === 'string' && p.message.timestamp;
+
+    function readRowProps(row) {
+        const props = getReactProps(row);
+        if (!props) return null;
+        return findElementInChildren(props.children, isMessageProps, 0);
+    }
+
+    // --- Klasyfikacja NPC: 1:1 z @lootlog/domain/npc-type (getNpcType) ---
+    function normalizeNpcIcon(icon) {
+        const rel = String(icon || '').replace(/^(?:(?:(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#]*)?\/obrazki\/npc\/)+/i, '');
+        return rel.startsWith('/') ? rel.slice(1) : rel;
+    }
+
+    function npcIconUrl(icon) {
+        if (!icon) return '';
+        if (/^(?:https?:)?\/\//i.test(icon)) return icon;
+        return NPC_CDN + normalizeNpcIcon(icon);
+    }
+
+    function getNpcType(npc) {
+        const wt = +npc.wt || 0;
+        const type = npc.type;
+        if (npc.name && /(?:^|\s)(?:Tropiciel Herosów|Hero Hunter)$/u.test(String(npc.name).trim())) return 'HERO_TRACKER';
+        if (type === 0 && wt > 29 && wt < 80) return 'ELITE3';
+        if ((type === 5 || type === 0) && !npc.prof) return 'NPC';
+        if (wt > 99) return 'TITAN';
+        if (wt > 89) return 'COLOSSUS';
+        if (wt > 79 && wt < 90) {
+            const ev = npc.isHeroFromEvent === true || (npc.icon && normalizeNpcIcon(npc.icon).startsWith('hev/'));
+            return ev ? 'EVENT_HERO' : 'HERO';
+        }
+        if (wt > 29) return 'ELITE3';
+        if (wt >= 20) return 'ELITE2';
+        if (wt > 9) return 'ELITE';
+        return 'COMMON';
+    }
+
+    let npcColors = Object.assign({}, DEFAULT_NPC_COLORS);
+    let npcColorsSig = '';
+
+    function absorbNpcColors(c) {
+        if (!c || typeof c !== 'object') return false;
+        const sig = Object.keys(DEFAULT_NPC_COLORS).map(k => c[k] || '').join('|');
+        if (sig === npcColorsSig) return false;
+        npcColorsSig = sig;
+        const next = Object.assign({}, DEFAULT_NPC_COLORS);
+        for (const k of Object.keys(DEFAULT_NPC_COLORS)) {
+            if (typeof c[k] === 'string' && /^#[0-9a-f]{6}$/i.test(c[k])) next[k] = c[k].toUpperCase();
+        }
+        npcColors = next;
+        return true;
+    }
+
+    function colorForType(t) {
+        return npcColors[t] || DEFAULT_NPC_COLORS[t] || '#DB5ABA';
+    }
+
+    // =========================================================================
+    // 3. MODEL WPISU
+    // =========================================================================
+    function timeFromEpoch(ms) {
+        const d = new Date(ms);
+        const h = d.getHours(), m = d.getMinutes(), s = d.getSeconds();
+        return { timeStr: pad2(h) + ':' + pad2(m) + ':' + pad2(s), timeSec: h * 3600 + m * 60 + s };
+    }
+
+    const LOCATION_RE = /\(\s*\d+\s*,\s*\d+\s*\)/;
+
+    const knownGuilds = new Map(); // guildName -> Set(worlds)
+
+    function scanLootlogServers() {
+        const ll = findLL();
+        if (!ll || !ll.box) return;
+        const imgs = ll.box.querySelectorAll('button img[alt], [role="tab"] img[alt], [role="button"] img[alt]');
+        for (let i = 0; i < imgs.length; i++) {
+            const alt = (imgs[i].getAttribute('alt') || '').trim();
+            if (alt && !/^(wszystkie|all|\*)$/i.test(alt) && !knownGuilds.has(alt)) {
+                knownGuilds.set(alt, new Set());
+            }
+        }
+        const btns = ll.box.querySelectorAll('button, [role="tab"]');
+        for (let i = 0; i < btns.length; i++) {
+            const p = getReactProps(btns[i]);
+            if (p) {
+                const gName = (p.guild && p.guild.name) || p.guildName || '';
+                if (gName && !knownGuilds.has(gName)) knownGuilds.set(gName, new Set());
+            }
+            const lbl = (btns[i].getAttribute('aria-label') || btns[i].getAttribute('title') || '').trim();
+            if (lbl && btns[i].querySelector('img') && !/^(wszystkie|all|\*|czat|chat)$/i.test(lbl) && !knownGuilds.has(lbl)) {
+                knownGuilds.set(lbl, new Set());
+            }
+        }
+    }
+
+    function getCurrentWorld() {
+        try {
+            const eng = getEng();
+            const w = eng && eng.worldConfig && typeof eng.worldConfig.getWorldName === 'function'
+                ? eng.worldConfig.getWorldName() : '';
+            return String(w || '').trim().toLowerCase();
+        } catch (e) { return ''; }
+    }
+
+    function entryFromReact(p) {
+        const msg = p.message;
+        const epochMs = Date.parse(msg.timestamp) || Date.now();
+        const t = timeFromEpoch(epochMs);
+        const cd = msg.characterData || null;
+        const member = p.member || null;
+        const author = (member && member.name) || (cd && cd.nick) || '?';
+        const authorColor = member && member.color ? '#' + Number(member.color).toString(16).padStart(6, '0') : '#FFFFFF';
+        const guildName = p.guildName || '';
+        const world = String((cd && cd.world) || msg.world || p.world || '').trim().toLowerCase();
+
+        if (guildName) {
+            let ws = knownGuilds.get(guildName);
+            if (!ws) { ws = new Set(); knownGuilds.set(guildName, ws); }
+            if (world) ws.add(world);
+        }
+
+        if (p.npcTypeColors) absorbNpcColors(p.npcTypeColors);
+
+        const e = {
+            id: msg.id,
+            epochMs,
+            timeSec: t.timeSec,
+            timeStr: t.timeStr,
+            author,
+            authorColor,
+            guild: p.all ? guildName : '',
+            guildName,
+            guildId: msg.guildId || p.guildId || '',
+            world,
+            char: cd ? {
+                nick: cd.nick,
+                lvl: cd.lvl,
+                prof: cd.prof,
+                icon: cd.icon ? (/^(?:https?:)?\/\//i.test(cd.icon) ? cd.icon : 'https://micc.garmory-cdn.cloud/obrazki/postacie/' + String(cd.icon).replace(/^\/+/, '').replace(/^obrazki\/postacie\//i, '')) : ''
+            } : null,
+            text: '',
+            notif: false,
+            npc: null,
+            count: 1,
+            kind: 'text',
+            src: 'react'
+        };
+
+        if (msg.type === 'NPC' && msg.npc) {
+            const n = msg.npc;
+            e.kind = 'npc';
+            e.count = +p.count || 1;
+            const coords = (n.x !== undefined && n.y !== undefined) ? `(${n.x}, ${n.y})` : '';
+            e.npc = {
+                name: n.name,
+                lvl: n.lvl,
+                prof: n.prof || '',
+                loc: [String(n.location || '').trim(), coords].filter(Boolean).join(' '),
+                type: getNpcType(n),
+                icon: n.icon ? npcIconUrl(n.icon) : ''
+            };
+        } else {
+            e.text = String(msg.message || '');
+            e.notif = msg.type === 'NOTIFICATION';
+            e.mentions = findMentions(e.text, p.mentionContext);
+            e.mentionsMe = e.mentions.some(m => m.me);
+            if (!e.notif && LOCATION_RE.test(e.text)) e.kind = 'location';
+        }
+        return e;
+    }
+
+    function computeEpochFromClock(hh, mm, ss) {
+        const now = new Date();
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, ss || 0, 0);
+        if (d.getTime() > now.getTime() + 120000) d.setDate(d.getDate() - 1);
+        return d.getTime();
+    }
+
+    function guessTypeFromImg(src) {
+        const s = String(src || '').toLowerCase();
+        if (s.includes('/tyt/')) return 'TITAN';
+        if (s.includes('/kol/')) return 'COLOSSUS';
+        if (s.includes('/hev/')) return 'EVENT_HERO';
+        if (s.includes('/her/')) return 'HERO';
+        if (s.includes('/e3/')) return 'ELITE3';
+        return 'ELITE2';
+    }
+
+    function entryFromDom(row) {
+        const raw = (row.textContent || '').replace(/\s+/g, ' ').trim();
+        const hm = raw.match(/^\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s*(?:\[[^\]]+\]\s*)?([^:]{1,40}?):\s*([\s\S]*)$/);
+        if (!hm) return null;
+        const epochMs = computeEpochFromClock(+hm[1], +hm[2], hm[3] ? +hm[3] : 0);
+        const t = timeFromEpoch(epochMs);
+        const author = hm[4].trim();
+        let rest = hm[5].trim();
+        const img = row.querySelector('img');
+        const e = {
+            id: '', epochMs, timeSec: t.timeSec, timeStr: t.timeStr, author, authorColor: '#FFFFFF',
+            guild: '', char: null, text: '', notif: false, npc: null, count: 1, kind: 'text', src: 'dom'
+        };
+        const colored = row.querySelector('[style*="color"]');
+        if (colored && colored.style && colored.style.color) e.authorColor = colored.style.color;
+
+        const badge = rest.match(/\bx(\d+)\b/i);
+        if (badge) { e.count = +badge[1]; rest = rest.replace(badge[0], ' ').replace(/\s+/g, ' ').trim(); }
+
+        const lvl = rest.match(/\(\s*(\d+)\s*([a-z]*)\s*\)/i);
+        if (img && lvl) {
+            e.kind = 'npc';
+            e.npc = {
+                name: rest.slice(0, lvl.index).trim(),
+                lvl: +lvl[1],
+                prof: lvl[2] || '',
+                loc: rest.slice(lvl.index + lvl[0].length).trim(),
+                type: guessTypeFromImg(img.src),
+                icon: img.src
+            };
+        } else {
+            e.text = rest;
+            if (/^\[P\]/.test(rest)) { e.notif = true; e.text = rest.replace(/^\[P\]\s*/, ''); }
+            else if (LOCATION_RE.test(rest)) e.kind = 'location';
+        }
+        e.id = 'dom:' + normKey(author) + ':' + Math.floor(epochMs / 60000) + ':' +
+            (e.npc ? normKey(e.npc.name) + ':' + normKey(e.npc.loc) : normKey(e.text.slice(0, 40)));
+        return e;
+    }
+
+    // =========================================================================
+    // 4. RENDEROWANIE WPISÓW W CZACIE GRY
+    // =========================================================================
+    function formatCharacter(e) {
+        if (!settings.showCharacter || !e.char || !e.char.nick) return '';
+        const c = e.char;
+        const lvlProf = (c.lvl ? String(c.lvl) : '') + (c.prof || '');
+        const same = normKey(c.nick) === normKey(e.author);
+        const title = `Postać: ${c.nick}${lvlProf ? ' (' + lvlProf + ')' : ''}`;
+        const inner = same
+            ? (lvlProf ? `(${escapeHtml(lvlProf)})` : '')
+            : `(<b>${escapeHtml(c.nick)}</b>${lvlProf ? ' ' + escapeHtml(lvlProf) : ''})`;
+        if (!inner) return '';
+        return ` <span class="ll-msg-char" title="${escapeHtml(title)}">${inner}</span>`;
+    }
+
+    const MENTION_BOUNDARY = /[\s.,!?;:()[\]{}"'`<>/\\|]/;
+    const isBoundary = c => c === undefined || MENTION_BOUNDARY.test(c);
+    const normMention = v => String(v || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+    const mentionEntityCache = new WeakMap();
+
+    function mentionEntities(ctx) {
+        if (!ctx || typeof ctx !== 'object') return [];
+        const cached = mentionEntityCache.get(ctx);
+        if (cached) return cached;
+        const map = new Map();
+        const add = (names, me, colors) => (Array.isArray(names) ? names : []).forEach(name => {
+            const n = normMention(name);
+            if (!n) return;
+            const color = colors && colors[n] ? '#' + colors[n] : null;
+            const ex = map.get(n);
+            if (ex) { ex.me = ex.me || me; ex.color = ex.color || color; return; }
+            map.set(n, { name: String(name), norm: n, me, color });
+        });
+        add(ctx.memberNames, false, ctx.memberColorsByName);
+        add(ctx.roleNames, false, ctx.roleColorsByName);
+        add(ctx.currentUserNames, true, ctx.memberColorsByName);
+        add(ctx.currentUserRoleNames, true, ctx.roleColorsByName);
+        const list = Array.from(map.values()).sort((a, b) => b.name.length - a.name.length);
+        mentionEntityCache.set(ctx, list);
+        return list;
+    }
+
+    function findMentions(text, ctx) {
+        if (!text || text.indexOf('@') === -1) return [];
+        const ents = mentionEntities(ctx);
+        if (!ents.length) return [];
+        const lower = text.toLocaleLowerCase();
+        const out = [];
+        let i = text.indexOf('@');
+        while (i !== -1) {
+            let next = i + 1;
+            if (i === 0 || isBoundary(text[i - 1])) {
+                for (const en of ents) {
+                    const end = i + 1 + en.name.length;
+                    if (lower.slice(i + 1, end) !== en.norm || !isBoundary(text[end])) continue;
+                    out.push({ s: i, e: end, c: en.color, me: en.me });
+                    next = end;
+                    break;
+                }
+            }
+            i = text.indexOf('@', next);
+        }
+        return out;
+    }
+
+    function formatText(txt, mentions) {
+        if (!mentions || !mentions.length) return escapeHtml(txt);
+        let html = '', cur = 0;
+        for (const m of mentions) {
+            if (m.s < cur) continue;
+            html += escapeHtml(txt.slice(cur, m.s));
+            const style = m.c ? ` style="color:${escapeHtml(m.c)} !important;"` : '';
+            html += `<span class="ll-msg-mention${m.me ? ' ll-me' : ''}"${style}>${escapeHtml(txt.slice(m.s, m.e))}</span>`;
+            cur = m.e;
+        }
+        return html + escapeHtml(txt.slice(cur));
+    }
+
+    function buildHtml(e) {
+        const charTip = (e.char && e.char.nick)
+            ? `${e.char.nick}${(e.char.lvl || e.char.prof) ? ' (' + (e.char.lvl || '') + (e.char.prof || '') + ')' : ''}`
+            : '';
+        const charIcon = (e.char && e.char.icon) ? e.char.icon : '';
+        const head =
+            `<span class="ll-msg-time">[${escapeHtml(e.timeStr)}]</span>` +
+            `<span class="ll-msg-subtle-badge" data-ll-act="open" title="Otwórz czat Lootloga">[LL]</span>` +
+            (e.guild ? `<span class="ll-msg-guild">[${escapeHtml(e.guild)}]</span>` : '') +
+            `<span class="ll-msg-author" data-ll-act="open"${charTip ? ` data-ll-char="${escapeHtml(charTip)}"` : ''}${charIcon ? ` data-ll-char-icon="${escapeHtml(charIcon)}"` : ''} style="color:${escapeHtml(e.authorColor)} !important;">${escapeHtml(e.author)}</span>` +
+            formatCharacter(e) +
+            `<span class="ll-msg-colon" style="color:${escapeHtml(e.authorColor)} !important;">:</span>`;
+
+        if (e.kind === 'npc' && e.npc) {
+            const n = e.npc;
+            const color = colorForType(n.type);
+            const lvl = (n.lvl ? `(${escapeHtml(String(n.lvl) + (n.prof || ''))})` : '');
+            const go = settings.quickGoButton
+                ? `<span class="ll-go-btn" data-ll-act="go" title="Wyślij „${escapeHtml(settings.quickGoText)}” na czat Lootloga">${escapeHtml(settings.quickGoText)}</span>`
+                : '';
+            return `<div class="ll-msg-header-line">${head}</div>` +
+                `<div class="ll-event-npc-strip" style="background:${hexToRgba(color, 0.14)} !important;border-color:${hexToRgba(color, 0.4)} !important;">` +
+                (n.icon ? `<img src="${escapeHtml(n.icon)}" alt="" loading="lazy" decoding="async">` : '') +
+                `<div class="ll-event-npc-details"><div class="ll-event-npc-title-row">` +
+                nameWithLevel(n.name, lvl, color) +
+                `</div>` +
+                (n.loc ? `<span class="ll-event-npc-location">${escapeHtml(n.loc)}</span>` : '') +
+                `</div>` +
+                ((e.count > 1 || go) ? `<div class="ll-event-npc-side">` +
+                    (e.count > 1 ? `<span class="ll-event-npc-pill">x${e.count}</span>` : '') + go + `</div>` : '') +
+                `</div>`;
+        }
+
+        const body = (e.notif ? '<span class="ll-msg-notif">[P]</span> ' : '') + formatText(e.text, e.mentions);
+        return `<div class="ll-msg-header-line">${head}<span class="ll-msg-body-text">${body}</span></div>`;
+    }
+
+    function nameWithLevel(name, lvlHtml, color) {
+        const str = String(name || '');
+        const i = str.lastIndexOf(' ');
+        const head = i >= 0 ? str.slice(0, i + 1) : '';
+        const last = i >= 0 ? str.slice(i + 1) : str;
+        const style = `style="color:${color} !important;"`;
+        return (head ? `<span class="ll-event-npc-name" ${style}>${escapeHtml(head)}</span>` : '') +
+            `<span class="ll-nw"><span class="ll-event-npc-name" ${style}>${escapeHtml(last)}</span>` +
+            (lvlHtml ? ` <span class="ll-event-npc-lvl">${lvlHtml}</span>` : '') + `</span>`;
+    }
+
+    const hlActive = new Map();
+    let hlTimer = null;
+
+    function highlightUntil(e) {
+        if (!e || e.kind !== 'npc' || !e.npc) return 0;
+        const types = Array.isArray(settings.highlightTypes) ? settings.highlightTypes : [];
+        if (!types.includes(e.npc.type)) return 0;
+        const until = e.epochMs + (+settings.highlightMinutes || 3) * 60000;
+        return until > Date.now() ? until : 0;
+    }
+
+    function clearHighlight(el) {
+        const strip = el.querySelector('.ll-event-npc-strip');
+        if (strip) strip.classList.remove('ll-hl', 'll-hl-pulse', 'll-hl-frame', 'll-hl-fill', 'll-hl-out');
+        el.classList.remove('ll-hl-msg', 'll-hl-outmsg');
+        hlActive.delete(el);
+    }
+
+    function applyHighlight(el, e, forceUntil) {
+        const strip = el.querySelector('.ll-event-npc-strip');
+        if (!strip) return;
+        const until = forceUntil || highlightUntil(e);
+        clearHighlight(el);
+        if (!until) return;
+
+        const color = (settings.hlColor && settings.hlColor !== 'type') ? settings.hlColor : colorForType(e.npc.type);
+        const style = HL_STYLES.some(x => x[0] === settings.hlStyle) ? settings.hlStyle : 'pulse';
+        const speed = (HL_SPEEDS.find(x => x[0] === settings.hlSpeed) || HL_SPEEDS[1])[2];
+        strip.classList.add('ll-hl', 'll-hl-' + style);
+        const num = (v, d, lo, hi) => Math.max(lo, Math.min(hi, isFinite(+v) ? +v : d));
+        const op = num(settings.hlOpacity, 100, 0, 100) / 100;
+        strip.style.setProperty('--ll-hl', color);
+        strip.style.setProperty('--ll-hl-dur', speed);
+        strip.style.setProperty('--ll-hl-blur', num(settings.hlBlur, 10, 0, 40) + 'px');
+        strip.style.setProperty('--ll-hl-spread', num(settings.hlSpread, 1, 0, 10) + 'px');
+        strip.style.setProperty('--ll-hl-bw', num(settings.hlBorder, 1, 0, 4) + 'px');
+        strip.style.setProperty('--ll-hl-op', String(op));
+        strip.style.setProperty('--ll-hl-fillbg', hexToRgba(color, 0.3));
+        if (settings.hlGlowOut) { strip.classList.add('ll-hl-out'); el.classList.add('ll-hl-outmsg'); }
+        if (settings.hlScope === 'message') {
+            el.classList.add('ll-hl-msg');
+            el.style.setProperty('--ll-hl-bg', hexToRgba(color, 0.16));
+        }
+        hlActive.set(el, until);
+        if (!hlTimer) hlTimer = setInterval(expireHighlights, 1000);
+    }
+
+    function expireHighlights() {
+        const now = Date.now();
+        for (const [el, until] of hlActive) {
+            if (now >= until) clearHighlight(el);
+        }
+        if (!hlActive.size) { clearInterval(hlTimer); hlTimer = null; }
+    }
+
+    let previewUntil = 0;
+    function previewActive() {
+        if (Date.now() >= previewUntil) return false;
+        previewHighlight(previewUntil);
+        return true;
+    }
+
+    function previewHighlight(keepUntil) {
+        const items = sortedItems().filter(i => i.e.kind === 'npc' && Object.keys(i.els).length);
+        const item = items[items.length - 1];
+        if (!item) { gameMessage('[LL] Brak potwora na czacie do podglądu.'); return; }
+        const until = (typeof keepUntil === 'number' && keepUntil) || (Date.now() + 10000);
+        previewUntil = until;
+        for (const ch in item.els) applyHighlight(item.els[ch], item.e, until);
+        refreshGameScroll();
+    }
+
+    function refreshHighlights() {
+        for (const item of entries.values()) {
+            for (const ch in item.els) applyHighlight(item.els[ch], item.e);
+        }
+    }
+
+    function createMirrorEl(e) {
+        const el = document.createElement('div');
+        el.className = 'new-chat-message ll-mirrored-message' + (e.kind === 'npc' ? ' ll-mirrored-event' : '');
+        el.dataset.llTimeSec = String(e.timeSec);
+        el.dataset.llId = e.id;
+        el._llHtml = buildHtml(e);
+        el.innerHTML = el._llHtml;
+        if (e.kind === 'npc') applyHighlight(el, e);
+        el.classList.toggle('ll-mention-me', !!(e.mentionsMe && settings.highlightMentions));
+        return el;
+    }
+
+    function updateMirrorEl(el, e) {
+        const html = buildHtml(e);
+        if (el._llHtml === html) return false;
+        el._llHtml = html;
+        el.innerHTML = html;
+        el.dataset.llTimeSec = String(e.timeSec);
+        if (e.kind === 'npc') applyHighlight(el, e);
+        el.classList.toggle('ll-mention-me', !!(e.mentionsMe && settings.highlightMentions));
+        return true;
+    }
+
+    let charTooltipEl = null;
+    function getCharTooltip() {
+        if (charTooltipEl && charTooltipEl.isConnected) return charTooltipEl;
+        charTooltipEl = document.createElement('div');
+        charTooltipEl.id = 'll-char-tooltip';
+        document.body.appendChild(charTooltipEl);
+        return charTooltipEl;
+    }
+
+    function onMirrorOver(ev) {
+        const t = ev.target;
+        const auth = t && t.closest ? t.closest('.ll-msg-author[data-ll-char]') : null;
+        if (!auth) return;
+        const tip = getCharTooltip();
+        const txt = auth.getAttribute('data-ll-char') || '';
+        const icon = auth.getAttribute('data-ll-char-icon') || '';
+        tip.innerHTML = (icon ? `<span class="ll-char-sprite" style="background-image:url('${escapeHtml(icon)}')"></span>` : '') + `<span>${escapeHtml(txt)}</span>`;
+        tip.style.display = 'flex';
+        const r = auth.getBoundingClientRect();
+        const top = Math.max(4, r.top - tip.offsetHeight - 6);
+        const left = Math.max(4, Math.min(window.innerWidth - tip.offsetWidth - 8, r.left));
+        tip.style.top = top + 'px';
+        tip.style.left = left + 'px';
+    }
+
+    function onMirrorOut(ev) {
+        const t = ev.target;
+        const auth = t && t.closest ? t.closest('.ll-msg-author[data-ll-char]') : null;
+        if (!auth) return;
+        if (charTooltipEl) charTooltipEl.style.display = 'none';
+    }
+
+    function onMirrorClick(ev) {
+        const t = ev.target;
+        if (!t || !t.closest) return;
+        const actEl = t.closest('[data-ll-act]');
+        if (!actEl || !actEl.closest('.ll-mirrored-message')) return;
+        const act = actEl.getAttribute('data-ll-act');
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (act === 'open') {
+            activateLootlogTab();
+        } else if (act === 'go') {
+            quickGo(actEl);
+        }
+    }
+
+    // =========================================================================
+    // 5. WYSYŁANIE NA CZAT LOOTLOGA (/x tekst, przycisk „idę”)
+    // =========================================================================
+    const sendQueue = [];
+    let sendBusy = false;
+
+    const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    function getLootlogEditor() {
+        const ll = findLL();
+        const root = (ll && ll.floatingRoot) || document;
+        return root.querySelector('[data-slot="chat-input"][contenteditable="true"]') ||
+            document.querySelector('[data-ll-draggable-window="chat"] [data-slot="chat-input"]');
+    }
+
+    const isEditorProps = p => p && typeof p.onChange === 'function' && typeof p.onKeyDown === 'function' && typeof p.message === 'string';
+
+    function getEditorProps(editorEl) {
+        let el = editorEl;
+        for (let i = 0; el && i < 10; i++, el = el.parentElement) {
+            const props = getReactProps(el);
+            if (!props) continue;
+            if (isEditorProps(props)) return props;
+            const found = findElementInChildren(props.children, isEditorProps, 0);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    function fakeEnter() {
+        return {
+            key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+            shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+            nativeEvent: { isComposing: false },
+            preventDefault() {}, stopPropagation() {}, isDefaultPrevented() { return true; }
+        };
+    }
+
+    async function waitFor(fn, timeoutMs) {
+        const end = Date.now() + timeoutMs;
+        while (Date.now() < end) {
+            const v = fn();
+            if (v) return v;
+            await sleep(30);
+        }
+        return fn();
+    }
+
+    async function ensureLootlogChatMounted() {
+        if (getLootlogEditor()) return true;
+        if (!findLL()) tryAutoOpenLootlogChat();
+        return !!(await waitFor(() => getLootlogEditor(), 2500));
+    }
+
+    async function sendViaReact(text) {
+        const editor = getLootlogEditor();
+        if (!editor) return { ok: false, reason: 'Nie znaleziono okna czatu Lootloga (włącz Czat w Lootlogu).' };
+
+        let props = getEditorProps(editor);
+        if (!props) return null;
+
+        if (props.disabled) {
+            const ok = await waitFor(() => { const p = getEditorProps(editor); return p && !p.disabled; }, 3000);
+            if (!ok) return { ok: false, reason: 'Czat Lootloga jest zajęty lub nie wybrano gildii.' };
+            props = getEditorProps(editor);
+        }
+
+        const prevDraft = props.message || '';
+        props.onChange(text, 0);
+
+        const ready = await waitFor(() => {
+            const p = getEditorProps(editor);
+            return p && p.message === text ? p : null;
+        }, 1500);
+        if (!ready) return { ok: false, reason: 'Lootlog nie przyjął treści wiadomości.' };
+
+        await nextFrame();
+        const fresh = getEditorProps(editor) || ready;
+        fresh.onKeyDown(fakeEnter());
+
+        const sent = await waitFor(() => {
+            const p = getEditorProps(editor);
+            return p && p.message !== text && !p.disabled;
+        }, 6000);
+
+        if (sent && prevDraft && prevDraft !== text) {
+            const p = getEditorProps(editor);
+            if (p && !p.message) p.onChange(prevDraft, prevDraft.length);
+        }
+        return sent ? { ok: true } : { ok: false, reason: 'Lootlog nie potwierdził wysłania (sprawdź połączenie).' };
+    }
+
+    async function sendViaDom(text) {
+        const editor = getLootlogEditor();
+        if (!editor) return { ok: false, reason: 'Nie znaleziono pola czatu Lootloga.' };
+        const active = document.activeElement;
+        try {
+            editor.focus();
+            document.execCommand('selectAll', false, null);
+            document.execCommand('insertText', false, text);
+            await sleep(60);
+            editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+            await sleep(400);
+            const left = (editor.textContent || '').trim();
+            return left ? { ok: false, reason: 'Nie udało się wysłać (fallback).' } : { ok: true };
+        } finally {
+            if (!isLLTabActive && active && active !== editor && typeof active.focus === 'function') {
+                try { active.focus(); } catch (e) {}
+            }
+        }
+    }
+
+    function sendToLootlog(text) {
+        text = String(text || '').trim();
+        if (!text) return Promise.resolve({ ok: false, reason: 'Pusta wiadomość.' });
+        return new Promise(resolve => {
+            sendQueue.push({ text, resolve });
+            pumpSendQueue();
+        });
+    }
+
+    async function pumpSendQueue() {
+        if (sendBusy) return;
+        sendBusy = true;
+        try {
+            while (sendQueue.length) {
+                const job = sendQueue.shift();
+                let res;
+                try {
+                    if (!(await ensureLootlogChatMounted())) {
+                        res = { ok: false, reason: 'Okno czatu Lootloga jest wyłączone — włącz je w Lootlogu.' };
+                    } else {
+                        res = (await sendViaReact(job.text)) || (await sendViaDom(job.text));
+                    }
+                } catch (err) {
+                    res = { ok: false, reason: String(err && err.message || err) };
+                }
+                if (!res.ok) gameMessage('[LL] Nie wysłano: ' + res.reason);
+                job.resolve(res);
+                scheduleScan();
+            }
+        } finally {
+            sendBusy = false;
+        }
+    }
+
+    const goCooldown = new WeakMap();
+    function quickGo(btn) {
+        const now = Date.now();
+        if (btn.classList.contains('ll-go-busy') || (goCooldown.get(btn) || 0) > now) return;
+        goCooldown.set(btn, now + 3000);
+        btn.classList.remove('ll-go-ok', 'll-go-err');
+        btn.classList.add('ll-go-busy');
+        sendToLootlog(settings.quickGoText).then(res => {
+            btn.classList.remove('ll-go-busy');
+            btn.classList.add(res.ok ? 'll-go-ok' : 'll-go-err');
+            setTimeout(() => btn.classList.remove('ll-go-ok', 'll-go-err'), 2500);
+        });
+    }
+
+    // =========================================================================
+    // 6. WYSZUKIWANIE OKNA CZATU LOOTLOGA
+    // =========================================================================
+    let cachedLL = null;
+    let isLLTabActive = false;
+    let lastGameChannel = null;
+
+    function findLL() {
+        if (cachedLL && cachedLL.floatingRoot.isConnected && cachedLL.box.isConnected) return cachedLL;
+        cachedLL = null;
+
+        const floatingRoot = document.getElementById('ll-chat') || document.querySelector('[data-ll-draggable-window="chat"]');
+        if (!floatingRoot) return null;
+        const box = floatingRoot.firstElementChild || floatingRoot;
+        const titleEl = document.getElementById('ll-chat-title') || floatingRoot.querySelector('[id$="-title"], h2') || box;
+
+        if (settings.enabled && settings.dockWindowInTab && !isLLTabActive && !floatingRoot.classList.contains('ll-docked-offscreen')) {
+            floatingRoot.classList.add('ll-docked-offscreen');
+            floatingRoot.classList.remove('ll-docked-active');
+        }
+        cachedLL = { titleEl, box, floatingRoot };
+        return cachedLL;
+    }
+
+    function focusLootlogInput() {
+        const ed = getLootlogEditor();
+        if (ed) { try { ed.focus(); } catch (e) {} }
+    }
+
+    let storageInitDone = false;
+    function ensureLootlogChatEnabledInStorage() {
+        if (storageInitDone) return;
+        storageInitDone = true;
+        try {
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (!key || !/lootlog|ll[-_:]|windows/i.test(key)) continue;
+                const val = localStorage.getItem(key);
+                if (!val || val.length > 200000 || val.indexOf('chat') === -1) continue;
+                try {
+                    const parsed = JSON.parse(val);
+                    let changed = false;
+                    const walk = obj => {
+                        if (!obj || typeof obj !== 'object') return;
+                        if (obj.chat && typeof obj.chat === 'object') {
+                            ['open', 'isOpen', 'visible'].forEach(k => {
+                                if (obj.chat[k] === false) { obj.chat[k] = true; changed = true; }
+                            });
+                        }
+                        if (obj.state) walk(obj.state);
+                        if (obj.windows) walk(obj.windows);
+                    };
+                    walk(parsed);
+                    if (changed) localStorage.setItem(key, JSON.stringify(parsed));
+                } catch (e) {}
+            }
+        } catch (e) {}
+    }
+
+    function tryAutoOpenLootlogChat() {
+        if (document.getElementById('ll-chat')) return true;
+        ensureLootlogChatEnabledInStorage();
+        const buttons = document.querySelectorAll('button, [role="button"]');
+        for (let i = 0; i < buttons.length; i++) {
+            const btn = buttons[i];
+            if (btn.closest('.new-chat-window')) continue;
+            const label = (btn.getAttribute('title') || btn.getAttribute('aria-label') || btn.textContent || '').trim();
+            if (/^(czat|chat)$/i.test(label)) { btn.click(); return true; }
+        }
+        return false;
+    }
+
+    function interceptLootlogCloseButton(titleEl) {
+        const header = titleEl && titleEl.parentElement;
+        if (!header || header.dataset.llCloseHooked === '1') return;
+        header.dataset.llCloseHooked = '1';
+        const right = header.lastElementChild;
+        if (!right) return;
+        right.addEventListener('click', function (e) {
+            if (!settings.dockWindowInTab) return;
+            const btns = right.querySelectorAll('button, [role="button"]');
+            const last = btns[btns.length - 1];
+            if (last && last.contains(e.target)) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                switchToLastGameChannel();
+            }
+        }, true);
+    }
+
+    // =========================================================================
+    // 7. DOKOWANIE OKNA W ZAKŁADCE [LL]
+    // =========================================================================
+    function setImp(el, prop, val) { if (el && el.style) el.style.setProperty(prop, val, 'important'); }
+
+    function bringRootToPeak(root) {
+        let targetZ = 35;
+        try {
+            const eng = getEng();
+            if (eng && typeof eng.windowMaxZIndex === 'number') {
+                eng.windowMaxZIndex = Math.max(eng.windowMaxZIndex + 1, 35);
+                targetZ = eng.windowMaxZIndex;
+            }
+        } catch (e) {}
+        setImp(root, 'z-index', String(targetZ));
+    }
+
+    function protectLootlogEvents(root) {
+        if (!root || root.dataset.llProtected === '1') return;
+        root.dataset.llProtected = '1';
+        root.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
+        root.addEventListener('mousedown', () => {
+            if (!settings.dockWindowInTab) bringRootToPeak(root);
+        }, true);
+    }
+
+    function getCssZ(el) {
+        if (!el) return null;
+        const z = getComputedStyle(el).zIndex;
+        if (!z || z === 'auto') return null;
+        const n = parseInt(z, 10);
+        return isFinite(n) ? n : null;
+    }
+
+    function getDockedZIndex(chatWin) {
+        const ifLayer = (chatWin && chatWin.closest('.interface-layer, .layer')) || document.querySelector('.interface-layer');
+        const alertsLayer = document.querySelector('.alerts-layer');
+        const ifZ = getCssZ(ifLayer);
+        const alZ = getCssZ(alertsLayer);
+        const chatZ = getCssZ(chatWin);
+        let z = ifZ !== null ? ifZ : (chatZ !== null ? chatZ : 1);
+        if (alZ !== null && z >= alZ) z = alZ - 1;
+        return Math.max(0, z);
+    }
+
+    const lastLayout = { show: null, left: -1, top: -1, width: -1, height: -1, z: -1, docked: null };
+
+    function updateLayout(force) {
+        const chatWin = document.querySelector('.new-chat-window');
+        const ll = findLL();
+        if (!ll) return;
+        const root = ll.floatingRoot;
+
+        interceptLootlogCloseButton(ll.titleEl);
+        protectLootlogEvents(root);
+
+        if (!settings.enabled || !settings.dockWindowInTab) {
+            if (lastLayout.docked === false && !force) return;
+            lastLayout.docked = false;
+            lastLayout.show = null;
+            isLLTabActive = false;
+            document.documentElement.classList.add('ll-undocked');
+            ['--ll-dock-left', '--ll-dock-top', '--ll-dock-w', '--ll-dock-h', '--ll-dock-z'].forEach(p =>
+                document.documentElement.style.removeProperty(p)
+            );
+            ll.box.classList.remove('ll-box-docked-style');
+            root.classList.remove('ll-docked-offscreen', 'll-docked-active');
+            if (root.parentElement) root.parentElement.classList.remove('ll-root-passthru');
+            if (chatWin) chatWin.classList.remove('ll-tab-mode-active');
+            return;
+        }
+
+        if (lastLayout.docked !== true) {
+            lastLayout.docked = true;
+            document.documentElement.classList.remove('ll-undocked');
+        }
+        if (!ll.box.classList.contains('ll-box-docked-style')) ll.box.classList.add('ll-box-docked-style');
+
+        const eng = getEng();
+        const chatVisible = chatWin && chatWin.offsetParent !== null &&
+            !(eng && eng.interface && typeof eng.interface.isShowLeftColumn === 'function' && !eng.interface.isShowLeftColumn());
+        const show = isLLTabActive && chatVisible;
+
+        if (!show) {
+            if (lastLayout.show === false && root.classList.contains('ll-docked-offscreen') && !force) return;
+            lastLayout.show = false;
+            if (chatWin) chatWin.classList.remove('ll-tab-mode-active');
+            root.classList.remove('ll-docked-active');
+            root.classList.add('ll-docked-offscreen');
+            if (root.parentElement) root.parentElement.classList.remove('ll-root-passthru');
+            return;
+        }
+
+        if (root.parentElement) root.parentElement.classList.add('ll-root-passthru');
+        chatWin.classList.add('ll-tab-mode-active');
+        root.classList.remove('ll-docked-offscreen');
+        root.classList.add('ll-docked-active');
+
+        const winRect = chatWin.getBoundingClientRect();
+        const tabs = chatWin.querySelector('.chat-channel-card-wrapper');
+        const boxRect = (tabs || chatWin.parentElement || chatWin).getBoundingClientRect();
+        const tabsBottom = tabs ? tabs.getBoundingClientRect().bottom : winRect.top + 26;
+        const left = Math.round(boxRect.left);
+        const top = Math.ceil(tabsBottom) + 1;
+        const width = Math.max(160, Math.round(boxRect.width));
+        const height = Math.max(100, Math.round(winRect.bottom - top));
+        const z = getDockedZIndex(chatWin);
+
+        if (!force && lastLayout.show === true && lastLayout.left === left && lastLayout.top === top &&
+            lastLayout.width === width && lastLayout.height === height && lastLayout.z === z) return;
+
+        Object.assign(lastLayout, { show: true, left, top, width, height, z });
+        const docStyle = document.documentElement.style;
+        docStyle.setProperty('--ll-dock-left', left + 'px');
+        docStyle.setProperty('--ll-dock-top', top + 'px');
+        docStyle.setProperty('--ll-dock-w', width + 'px');
+        docStyle.setProperty('--ll-dock-h', height + 'px');
+        docStyle.setProperty('--ll-dock-z', String(z));
+    }
+
+    let layoutRafPending = false;
+    function scheduleLayout() {
+        if (layoutRafPending) return;
+        layoutRafPending = true;
+        requestAnimationFrame(() => {
+            layoutRafPending = false;
+            try { updateLayout(); } catch (e) {}
+        });
+    }
+
+    let scrollRaf = null;
+    let scrollForceBottom = false;
+    function refreshGameScroll(forceBottom) {
+        if (forceBottom) scrollForceBottom = true;
+        if (scrollRaf) return;
+        scrollRaf = requestAnimationFrame(() => {
+            scrollRaf = null;
+            const fb = scrollForceBottom;
+            scrollForceBottom = false;
+            try {
+                const w = getEng().chatController.getChatMessageWrapper();
+                if (w && typeof w.updateScroll === 'function') {
+                    w.updateScroll();
+                    if (fb && typeof w.setScrollOnBottom === 'function') w.setScrollOnBottom();
+                }
+            } catch (e) {}
+        });
+    }
+
+    // =========================================================================
+    // 8. KOMENDY CZATU GRY
+    // =========================================================================
+    let swallowNextEnterKeyup = false;
+
+    function clearGameInput() {
+        try {
+            const cw = getEng().chatController.getChatInputWrapper();
+            if (cw) {
+                if (typeof cw.setBlockNearOnEnterUp === 'function') cw.setBlockNearOnEnterUp();
+                if (typeof cw.clearInput === 'function') cw.clearInput();
+            }
+        } catch (e) {}
+    }
+
+    function consumeGameEnter(e) {
+        swallowNextEnterKeyup = true;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        clearGameInput();
+        try { getEng().interface.closePopupMenu(); } catch (err) {}
+    }
+
+    function isLootlogSlashCommand(cmd) {
+        const lower = String(cmd || '').toLowerCase();
+        if (!lower || lower === 'grp') return true;
+        const esc = lower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp('(?:^|\\s)/' + esc + '(?:\\s|$)');
+        const popups = document.querySelectorAll('[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"]');
+        for (let i = 0; i < popups.length; i++) {
+            const txt = (popups[i].textContent || '').toLowerCase();
+            if (re.test(txt)) return true;
+        }
+        return false;
+    }
+
+    function redirectLootlogInputToGameChat(editor, rawText) {
+        const props = getEditorProps(editor);
+        if (props && typeof props.onChange === 'function') {
+            props.onChange('', 0);
+        } else {
+            editor.textContent = '';
+        }
+        switchToLastGameChannel();
+        try {
+            const iw = getEng().chatController.getChatInputWrapper();
+            if (iw) {
+                iw.focus();
+                iw.setInput('');
+                const mi = document.querySelector('.new-chat-window .magic-input');
+                if (mi) {
+                    // Ustawiamy innerHTML bezpośrednio (bez iw.addToInput), żeby MagicInput3.isSameValue()
+                    // było false i parser CHANNEL_INPUT_DATA na pewno zadziałał przy keyup.
+                    mi.innerHTML = escapeHtml(rawText).replace(/ $/, '&nbsp;');
+                    const sel = window.getSelection();
+                    if (sel) {
+                        const range = document.createRange();
+                        range.selectNodeContents(mi);
+                        range.collapse(false);
+                        sel.removeAllRanges();
+                        sel.addRange(range);
+                    }
+                    mi.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', keyCode: 32, which: 32, bubbles: true }));
+                }
+            }
+        } catch (e) {}
+    }
+
+    function setupSlashCommands() {
+        const checkLootlogSpaceRedirect = () => {
+            const ae = document.activeElement;
+            if (!ae) return;
+
+            if (!isLLTabActive && ae.classList && ae.classList.contains('magic-input')) {
+                const raw = (ae.textContent || '').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\u00a0/g, ' ').replace(/\r?\n/g, '');
+                if (/^\/(?:x|xx|loot)\s$/i.test(raw)) {
+                    clearGameInput();
+                    try { getEng().interface.closePopupMenu(); } catch (err) {}
+                    activateLootlogTab();
+                }
+                return;
+            }
+
+            if (!isLLTabActive || !settings.redirectSlashFromLootlog) return;
+            const el = ae.closest ? ae.closest('[data-slot="chat-input"]') : null;
+            if (!el) return;
+            const raw = (el.textContent || '').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\u00a0/g, ' ').replace(/\r?\n/g, '');
+            const m = raw.match(/^\/([a-z0-9_-]+)\s$/i);
+            if (m && !isLootlogSlashCommand(m[1])) {
+                redirectLootlogInputToGameChat(el, raw);
+            }
+        };
+
+        window.addEventListener('input', checkLootlogSpaceRedirect, true);
+        window.addEventListener('keyup', function (e) {
+            if (e.key === ' ' || e.code === 'Space') checkLootlogSpaceRedirect();
+        }, true);
+
+        window.addEventListener('keydown', function (e) {
+            if (e.key !== 'Enter' || e.shiftKey) return;
+            const ae = document.activeElement;
+            if (!ae) return;
+
+            const llEl = ae.closest ? ae.closest('[data-slot="chat-input"]') : null;
+            if (isLLTabActive && settings.redirectSlashFromLootlog && llEl) {
+                const raw = (llEl.textContent || '').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\u00a0/g, ' ').trim();
+                const m = raw.match(/^\/([a-z0-9_-]+)(?:\s|$)/i);
+                if (m && !isLootlogSlashCommand(m[1])) {
+                    swallowNextEnterKeyup = true;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    redirectLootlogInputToGameChat(llEl, raw.includes(' ') ? raw : raw + ' ');
+                }
+                return;
+            }
+
+            if (!ae.classList || !ae.classList.contains('magic-input')) return;
+            const el = ae;
+
+            const raw = (el.textContent || '').replace(/\u00a0/g, ' ').trim();
+            if (raw.charCodeAt(0) !== 47) return;
+
+            let m;
+            if ((m = raw.match(/^\/(?:x|xx|loot)(?:\s+([\s\S]+))?$/i))) {
+                consumeGameEnter(e);
+                const text = (m[1] || '').trim();
+                if (text) {
+                    sendToLootlog(text);
+                } else {
+                    activateLootlogTab();
+                }
+                return;
+            }
+
+            if ((m = raw.match(/^\/lootlog\s+(?:ide|idę)(?:\s+([\s\S]+))?$/i))) {
+                consumeGameEnter(e);
+                const t = (m[1] || '').trim();
+                if (t) {
+                    settings.quickGoText = t.slice(0, 40);
+                    saveSettings();
+                    rebuildAllMirrors();
+                }
+                gameMessage('[LL] Tekst szybkiego przycisku: „' + settings.quickGoText + '” (zmień: /lootlog ide <tekst>)');
+                return;
+            }
+
+            if ((m = raw.match(/^\/lootlog\s+(?:podswietl|podświetl|hl)(?:\s+(\d{1,3}))?$/i))) {
+                consumeGameEnter(e);
+                if (m[1]) {
+                    settings.highlightMinutes = Math.max(1, Math.min(240, +m[1]));
+                    saveSettings();
+                    refreshHighlights();
+                }
+                const names = TYPE_LABELS.filter(([t]) => (settings.highlightTypes || []).includes(t)).map(x => x[1]).join(', ') || 'brak';
+                gameMessage('[LL] Podświetlanie: ' + names + ' przez ' + settings.highlightMinutes + ' min (zmień: /lootlog podswietl <min>, typy: PPM na LL)');
+                return;
+            }
+
+            if (/^\/lootlog\s+(czysc|clear|clean)$/i.test(raw)) {
+                consumeGameEnter(e);
+                clearHistory();
+                return;
+            }
+
+            if (/^\/lootlog\s+(kolory|colors|kolory\s+reset|reset)$/i.test(raw)) {
+                consumeGameEnter(e);
+                npcColorsSig = '';
+                scanLootlog(true);
+                rebuildAllMirrors();
+                gameMessage('[LL] Kolory potworów są pobierane automatycznie z ustawień Lootloga — odświeżono.');
+                return;
+            }
+
+            if (/^\/lootlog\s+(debug|status)$/i.test(raw)) {
+                consumeGameEnter(e);
+                const reactRows = Array.from(entries.values()).filter(x => x.e.src === 'react').length;
+                gameMessage(`[LL Debug] Wpisów: ${entries.size} (z danych Lootloga: ${reactRows}), most React: ${reactPropsKey ? 'OK' : 'brak'}`);
+                console.log('[LL Debug]', { entries: Array.from(entries.values()).map(x => x.e), npcColors, settings });
+                return;
+            }
+
+            if (/^\/lootlog$/i.test(raw) || /^\/lootlog\s+(ustawienia|opcje|settings)$/i.test(raw)) {
+                consumeGameEnter(e);
+                toggleSettingsWindow();
+                return;
+            }
+
+            if (/^\/lootlog\b/i.test(raw)) {
+                consumeGameEnter(e);
+                gameMessage('[LL] Komendy: /x <tekst> — wyślij na Lootloga | /x — otwórz zakładkę | /lootlog ide <tekst> | /lootlog podswietl <min> | /lootlog czysc | /lootlog kolory | /lootlog debug');
+            }
+        }, true);
+
+        window.addEventListener('keyup', function (e) {
+            if (e.key === 'Enter' && swallowNextEnterKeyup) {
+                swallowNextEnterKeyup = false;
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+            }
+        }, true);
+    }
+
+    // =========================================================================
+    // 9. ZAKŁADKA [LL]
+    // =========================================================================
+    function switchToLastGameChannel() {
+        const eng = getEng();
+        deactivateLootlogTab();
+        try {
+            const avail = eng.chatController.getChatChannelsAvailable();
+            const pref = settings.defaultChannel && settings.defaultChannel !== 'LAST' ? settings.defaultChannel : null;
+            let target = pref || lastGameChannel;
+            if (!target || target === CHANNEL_LL || (avail && typeof avail.checkAvailable === 'function' && !avail.checkAvailable(target))) {
+                target = (avail && typeof avail.checkAvailable === 'function' && avail.checkAvailable('CLAN')) ? 'CLAN' : 'GENERAL';
+            }
+            eng.chatController.getChatWindow().setChannel(target);
+        } catch (e) {}
+    }
+
+    function activateLootlogTab() {
+        const eng = getEng();
+        if (!eng || !eng.chatController) return;
+
+        if (!settings.enabled || !settings.dockWindowInTab) {
+            if (!findLL()) tryAutoOpenLootlogChat();
+            const ll = findLL();
+            if (ll) {
+                bringRootToPeak(ll.floatingRoot);
+                focusLootlogInput();
+            } else {
+                gameMessage('[LL] Włącz okno Czatu w Lootlogu.');
+            }
+            return;
+        }
+
+        try {
+            const cw = eng.chatController.getChatWindow();
+            if (!cw.getChatSize()) cw.chatToggle();
+        } catch (e) {}
+
+        if (!findLL()) tryAutoOpenLootlogChat();
+        isLLTabActive = true;
+
+        try {
+            const $cw = eng.chatController.getChatWindow().get$chatWindow();
+            $cw.find('.chat-channel-card').removeClass('active');
+            $cw.find('.LOOTLOG-channel').addClass('active');
+        } catch (e) {}
+        try {
+            const cardWrap = eng.chatController.getChatChannelCardWrapper();
+            if (cardWrap && typeof cardWrap.setChannelCard === 'function') cardWrap.setChannelCard(CHANNEL_LL);
+        } catch (e) {}
+
+        updateLayout(true);
+        setTimeout(() => {
+            updateLayout(true);
+            if (!findLL()) gameMessage('[LL] Włącz okno Czatu w Lootlogu.');
+            else focusLootlogInput();
+        }, 40);
+    }
+
+    function deactivateLootlogTab() {
+        if (!isLLTabActive) return;
+        isLLTabActive = false;
+        const card = document.querySelector('.new-chat-window .LOOTLOG-channel');
+        if (card) card.classList.remove('active');
+        updateLayout(true);
+        try { reinsertAllMirrors(); } catch (e) {}
+    }
+
+    function openContextMenu(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleSettingsWindow();
+    }
+
+    // =========================================================================
+    // 9b. OKNO USTAWIEŃ
+    // =========================================================================
+    let settingsWin = null;
+
+    function injectSettingsStyles() {}
+
+    function settingsHtml() {
+        const cb = (key, label) => `<label class="lls-row"><input type="checkbox" data-key="${key}"${settings[key] ? ' checked' : ''}>${label}</label>`;
+        const sel = (key, list) => `<select data-key="${key}">` +
+            list.map(([v, l]) => `<option value="${escapeHtml(v)}"${settings[key] === v ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('') + `</select>`;
+        const types = Array.isArray(settings.highlightTypes) ? settings.highlightTypes : [];
+        const rng = (key, label, min, max, unit) =>
+            `<div class="lls-field"><span>${label}</span><span class="lls-rng"><input type="range" data-key="${key}" min="${min}" max="${max}" step="1" value="${+settings[key]}">` +
+            `<b data-val-for="${key}">${+settings[key]}${unit}</b></span></div>`;
+        const customColor = settings.hlColor && settings.hlColor !== 'type';
+        const hiddenGuilds = Array.isArray(settings.hiddenGuilds) ? settings.hiddenGuilds : [];
+        const curWorld = getCurrentWorld();
+        const guildRows = Array.from(knownGuilds.entries()).map(([gName, worlds]) => {
+            const wList = Array.from(worlds).join(', ');
+            const label = escapeHtml(gName) + (wList ? ` <span style="color:#71717a;font-size:10px;">(${escapeHtml(wList)})</span>` : '');
+            return `<label class="lls-row"><input type="checkbox" data-guildname="${escapeHtml(gName)}"${hiddenGuilds.includes(gName) ? '' : ' checked'}>${label}</label>`;
+        }).join('');
+        const DEFAULT_CHANS = [
+            ['LAST', 'Ostatnio używany'], ['CLAN', 'Klanowy'], ['GENERAL', 'Ogólny'],
+            ['LOCAL', 'Lokalny'], ['GLOBAL', 'Globalny'], ['GROUP', 'Grupowy'], ['PRIVATE', 'Prywatny']
+        ];
+        return `
+            <div class="opt-header interface-element-header-3">Czat Lootloga [LL] — okno i kanały</div>
+            <div class="rp-card">
+                ${cb('enabled', '<b>Włącz dodatek LL na czacie</b>')}
+                <div class="rp-sep"></div>
+                ${cb('dockWindowInTab', 'Okno Lootloga w zakładce [LL]')}
+                ${cb('mirrorToClan', 'Pokazuj na czacie klanowym')}
+                ${cb('mirrorToGeneral', 'Pokazuj na czacie ogólnym')}
+                ${cb('mirrorToLocal', 'Pokazuj na czacie lokalnym')}
+                ${cb('redirectSlashFromLootlog', 'Przekieruj komendy /... z [LL] na czat gry')}
+                <div class="lls-field" style="margin-top:4px;"><span>Domyślny czat (powrót z [LL])</span>${sel('defaultChannel', DEFAULT_CHANS)}</div>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Filtr światów i gildii</div>
+            <div class="rp-card">
+                ${cb('filterCurrentWorld', 'Tylko z aktualnego świata' + (curWorld ? ' (' + escapeHtml(curWorld) + ')' : ''))}
+                ${guildRows || '<div class="lls-hint" style="margin-top:4px;">Brak wykrytych gildii (otwórz czat Lootloga).</div>'}
+            </div>
+
+            <div class="opt-header interface-element-header-3">Co pokazywać</div>
+            <div class="rp-card">
+                ${cb('mirrorHeroes', 'Herosi, tytani, kolosi')}
+                ${cb('mirrorE2', 'Elity (E1 / E2 / E3)')}
+                ${cb('mirrorConversations', 'Rozmowy')}
+                ${cb('mirrorLocations', 'Udostępnione lokacje')}
+                ${cb('showCharacter', 'Postać autora (nick + poziom)')}
+                ${cb('highlightMentions', 'Wyróżniaj wzmianki o mnie (@nick / @rola)')}
+            </div>
+
+            <div class="opt-header interface-element-header-3">Szybki przycisk</div>
+            <div class="rp-card">
+                ${cb('quickGoButton', 'Przycisk przy potworach')}
+                <div class="lls-field" style="margin-top:4px;"><span>Tekst przycisku</span><input type="text" data-key="quickGoText" maxlength="40" value="${escapeHtml(settings.quickGoText)}"></div>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Podświetlanie potworów</div>
+            <div class="rp-card">
+                <div class="lls-grid">
+                    ${TYPE_LABELS.map(([t, l]) => `<label class="lls-row"><input type="checkbox" data-hltype="${t}"${types.includes(t) ? ' checked' : ''}><span style="color:${colorForType(t)}">${l}</span></label>`).join('')}
+                </div>
+                <div class="rp-sep"></div>
+                <div class="lls-field"><span>Czas od zgłoszenia (min)</span><input type="number" data-key="highlightMinutes" min="1" max="240" value="${+settings.highlightMinutes || 3}"></div>
+                <div class="lls-field"><span>Styl</span>${sel('hlStyle', HL_STYLES)}</div>
+                <div class="lls-field"><span>Pulsowanie</span>${sel('hlSpeed', HL_SPEEDS.map(x => [x[0], x[1]]))}</div>
+                ${rng('hlBlur', 'Rozmycie', 0, 40, 'px')}
+                ${rng('hlSpread', 'Rozlanie', 0, 10, 'px')}
+                ${rng('hlOpacity', 'Siła', 0, 100, '%')}
+                ${rng('hlBorder', 'Ramka', 0, 4, 'px')}
+                ${cb('hlGlowOut', 'Poświata na zewnątrz karty')}
+                <div class="lls-field"><span>Zakres</span>${sel('hlScope', HL_SCOPES)}</div>
+                <div class="lls-field"><span>Kolor</span><span style="display:flex;align-items:center;gap:6px;">
+                    <select data-act="colormode"><option value="type"${customColor ? '' : ' selected'}>kolor typu</option><option value="custom"${customColor ? ' selected' : ''}>własny</option></select>
+                    <input type="color" data-act="color" value="${customColor ? escapeHtml(settings.hlColor) : '#EF4444'}"${customColor ? '' : ' style="display:none"'}>
+                </span></div>
+                <button type="button" class="rp-btn secondary" data-act="preview" style="margin-top:6px;">Podgląd (10 s)</button>
+                <div class="lls-hint">/x tekst — wyślij na czat Lootloga · /x — otwórz zakładkę · /lootlog — to okno · /lootlog czysc — wyczyść historię</div>
+            </div>`;
+    }
+    const SETTING_EFFECTS = {
+        enabled: () => { if (!settings.enabled) deactivateLootlogTab(); updateLayout(true); const c = document.querySelector('.new-chat-window .LOOTLOG-channel'); if (c) c.style.display = settings.enabled ? '' : 'none'; rebuildAllMirrors(); },
+        dockWindowInTab: () => updateLayout(true),
+        highlightMinutes: () => { refreshHighlights(); },
+        hlStyle: () => { refreshHighlights(); previewHighlight(); },
+        hlSpeed: () => { refreshHighlights(); previewHighlight(); },
+        hlScope: () => { refreshHighlights(); previewHighlight(); },
+        hlColor: () => { refreshHighlights(); previewHighlight(); },
+        hlGlowOut: () => { refreshHighlights(); previewHighlight(); }
+    };
+    ['hlBlur', 'hlSpread', 'hlOpacity', 'hlBorder'].forEach(k => {
+        SETTING_EFFECTS[k] = () => { refreshHighlights(); if (!previewActive()) previewHighlight(); };
+    });
+
+    function applySetting(key, value) {
+        settings[key] = value;
+        saveSettings();
+        (SETTING_EFFECTS[key] || rebuildAllMirrors)();
+    }
+
+    function onSettingsChange(ev) {
+        const t = ev.target;
+        if (t.dataset.guildname) {
+            const set = new Set(settings.hiddenGuilds || []);
+            if (t.checked) set.delete(t.dataset.guildname); else set.add(t.dataset.guildname);
+            settings.hiddenGuilds = Array.from(set);
+            saveSettings();
+            rebuildAllMirrors();
+            return;
+        }
+        if (t.dataset.hltype) {
+            const set = new Set(settings.highlightTypes || []);
+            if (t.checked) set.add(t.dataset.hltype); else set.delete(t.dataset.hltype);
+            settings.highlightTypes = Array.from(set);
+            saveSettings();
+            refreshHighlights();
+            return;
+        }
+        const act = t.dataset.act;
+        if (act === 'colormode') {
+            const picker = settingsWin.querySelector('input[data-act="color"]');
+            picker.style.display = t.value === 'custom' ? '' : 'none';
+            applySetting('hlColor', t.value === 'custom' ? picker.value.toUpperCase() : 'type');
+            return;
+        }
+        if (act === 'color') { applySetting('hlColor', t.value.toUpperCase()); return; }
+
+        const key = t.dataset.key;
+        if (!key) return;
+        if (t.type === 'checkbox') applySetting(key, t.checked);
+        else if (t.type === 'range') {
+            const v = parseInt(t.value, 10) || 0;
+            const lbl = settingsWin.querySelector(`[data-val-for="${key}"]`);
+            if (lbl) lbl.textContent = v + (key === 'hlOpacity' ? '%' : 'px');
+            applySetting(key, v);
+        }
+        else if (t.type === 'number') {
+            const v = Math.max(1, Math.min(240, parseInt(t.value, 10) || 3));
+            t.value = v;
+            applySetting(key, v);
+        } else if (key === 'quickGoText') {
+            const v = t.value.trim().slice(0, 40) || 'ide';
+            t.value = v;
+            applySetting(key, v);
+        } else applySetting(key, t.value);
+    }
+
+    function makeDraggable(win, handle) {
+        handle.addEventListener('mousedown', ev => {
+            if (ev.button !== 0 || ev.target.closest('[data-act]')) return;
+            ev.preventDefault();
+            const r = win.getBoundingClientRect();
+            const dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+            const move = m => {
+                const x = Math.max(0, Math.min(window.innerWidth - 60, m.clientX - dx));
+                const y = Math.max(0, Math.min(window.innerHeight - 30, m.clientY - dy));
+                win.style.left = x + 'px';
+                win.style.top = y + 'px';
+            };
+            const up = () => {
+                document.removeEventListener('mousemove', move, true);
+                document.removeEventListener('mouseup', up, true);
+                settings.settingsPos = { x: parseInt(win.style.left, 10), y: parseInt(win.style.top, 10) };
+                saveSettings();
+            };
+            document.addEventListener('mousemove', move, true);
+            document.addEventListener('mouseup', up, true);
+        });
+    }
+
+    function closeSettingsWindow() {
+        if (settingsWin) { settingsWin.remove(); settingsWin = null; }
+    }
+
+    function renderIntoSettingsPane(container) {
+        if (!container) return;
+        scanLootlogServers();
+        settingsWin = container;
+        container.innerHTML = settingsHtml();
+        if (!container._llBound) {
+            container._llBound = true;
+            container.addEventListener('change', onSettingsChange);
+            container.addEventListener('input', ev => { if (ev.target.type === 'range') onSettingsChange(ev); });
+            container.addEventListener('click', ev => {
+                const a = ev.target.closest('[data-act]');
+                if (!a) return;
+                if (a.dataset.act === 'preview') previewHighlight();
+            });
+            ['keydown', 'keyup', 'keypress'].forEach(type => container.addEventListener(type, ev => {
+                if (type === 'keydown' && ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.target.blur();
+                ev.stopPropagation();
+            }));
+        }
+        if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+    }
+
+    function toggleSettingsWindow() {
+        if (W.__ROPUCH_SETTINGS_HOST__) {
+            W.__ROPUCH_SETTINGS_HOST__.openTab('ll-chat');
+        }
+    }
+
+    if (W.__ROPUCH_SETTINGS_HOST__) {
+        W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'll-chat',
+            titlePl: 'LL na czacie',
+            titleEn: 'Lootlog Chat',
+            paneClass: 'rp-pane-ll',
+            keywords: ['ll', 'lootlog', 'czat', 'chat', 'klan', 'heros', 'podswietl', 'ide', 'dodatki', 'addons'],
+            mount: (container) => renderIntoSettingsPane(container),
+            onOpen: (container) => renderIntoSettingsPane(container)
+        });
+    }
+    function onChannelCardClick(e) {
+        const card = e.target.closest && e.target.closest('.chat-channel-card');
+        if (!card) return;
+
+        if (card.classList.contains('LOOTLOG-channel')) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            if (isLLTabActive) switchToLastGameChannel(); else activateLootlogTab();
+            return;
+        }
+
+        const m = (card.className || '').match(/([A-Z_]+)-channel/);
+        if (m && m[1]) lastGameChannel = m[1];
+
+        if (isLLTabActive) {
+            deactivateLootlogTab();
+            if (m && m[1]) {
+                try {
+                    const eng = getEng();
+                    const cardWrap = eng.chatController.getChatChannelCardWrapper();
+                    if (cardWrap) cardWrap.setChannelCard('RESET');
+                    eng.chatController.getChatWindow().setChannel(m[1]);
+                } catch (err) {}
+            }
+        }
+    }
+
+    let resizeObserver = null;
+
+    function setupGameChat() {
+        const eng = getEng();
+        if (!eng || !eng.chatController) return false;
+        const chatWindow = eng.chatController.getChatWindow && eng.chatController.getChatWindow();
+        if (!chatWindow) return false;
+        const $cw = chatWindow.get$chatWindow();
+        if (!$cw || !$cw.length) return false;
+
+        if (!lastGameChannel) {
+            const activeCard = $cw[0].querySelector('.chat-channel-card.active:not(.LOOTLOG-channel)');
+            const m = activeCard && (activeCard.className || '').match(/([A-Z_]+)-channel/);
+            if (m && m[1]) lastGameChannel = m[1];
+        }
+
+        if (!chatWindow._llHooked) {
+            const orig = chatWindow.setChannel;
+            chatWindow.setChannel = function (channelName) {
+                if (channelName === CHANNEL_LL) { activateLootlogTab(); return; }
+                if (channelName) lastGameChannel = channelName;
+                deactivateLootlogTab();
+                return orig.apply(this, arguments);
+            };
+            chatWindow._llHooked = true;
+        }
+
+        if (!chatWindow._llHookedEnter && typeof chatWindow.manageChatWindowAfterEnter === 'function') {
+            const origEnter = chatWindow.manageChatWindowAfterEnter;
+            chatWindow.manageChatWindowAfterEnter = function () {
+                if (isLLTabActive) {
+                    const ae = document.activeElement;
+                    if (ae && ae.closest && ae.closest('#ll-chat, [data-ll-draggable-window="chat"]')) return;
+                    switchToLastGameChannel();
+                }
+                return origEnter.apply(this, arguments);
+            };
+            chatWindow._llHookedEnter = true;
+        }
+
+        const iw = eng.chatController.getChatInputWrapper && eng.chatController.getChatInputWrapper();
+        if (iw && !iw._llHooked) {
+            iw._llHooked = true;
+            if (typeof iw.setPrivateMessageProcedure === 'function') {
+                const origPm = iw.setPrivateMessageProcedure;
+                iw.setPrivateMessageProcedure = function () {
+                    if (isLLTabActive) switchToLastGameChannel();
+                    return origPm.apply(this, arguments);
+                };
+            }
+            if (typeof iw.addToInput === 'function') {
+                const origAdd = iw.addToInput;
+                iw.addToInput = function (val, pleaseFocus) {
+                    if (isLLTabActive && pleaseFocus) switchToLastGameChannel();
+                    return origAdd.apply(this, arguments);
+                };
+            }
+        }
+
+        if (!eng.chatController._llHookedRebuilt && typeof eng.chatController.rebuiltMessage === 'function') {
+            const orig = eng.chatController.rebuiltMessage;
+            eng.chatController.rebuiltMessage = function () {
+                const r = orig.apply(this, arguments);
+                try { reinsertAllMirrors(); } catch (e) {}
+                return r;
+            };
+            eng.chatController._llHookedRebuilt = true;
+        }
+
+        const mw = eng.chatController.getChatMessageWrapper && eng.chatController.getChatMessageWrapper();
+        if (mw && !mw._llHookedAppend && typeof mw.appendMessageToMessageWrapper === 'function') {
+            const orig = mw.appendMessageToMessageWrapper;
+            mw.appendMessageToMessageWrapper = function () {
+                const r = orig.apply(this, arguments);
+                try {
+                    const targets = getTargetWrappers();
+                    for (const ch in targets) fixTailOrder(targets[ch]);
+                } catch (e) {}
+                return r;
+            };
+            mw._llHookedAppend = true;
+        }
+
+        const tabsEl = $cw[0].querySelector('.chat-channel-card-wrapper');
+        if (tabsEl) { const exCard = tabsEl.querySelector('.LOOTLOG-channel'); if (exCard) exCard.style.display = settings.enabled ? '' : 'none'; }
+        if (tabsEl && !tabsEl.querySelector('.LOOTLOG-channel')) {
+            const card = document.createElement('div');
+            card.className = 'chat-channel-card card LOOTLOG-channel';
+            card.innerHTML = '<span class="ll-tab-label">LL</span>';
+            card.setAttribute('title', 'Czat Lootloga [LL]\n• LPM: otwórz czat / wróć na ostatni kanał\n• PPM: ustawienia\n• /x tekst — wyślij na czat Lootloga\n• /lootlog ide <tekst> — zmień tekst szybkiego przycisku\n• /lootlog czysc | debug');
+            card.addEventListener('contextmenu', openContextMenu, true);
+            const clanEl = tabsEl.querySelector('.CLAN-channel');
+            if (clanEl && clanEl.nextSibling) tabsEl.insertBefore(card, clanEl.nextSibling);
+            else tabsEl.appendChild(card);
+        }
+
+        if (!$cw[0]._llClickBound) {
+            $cw[0]._llClickBound = true;
+            $cw[0].addEventListener('click', onMirrorClick, true);
+            $cw[0].addEventListener('mouseover', onMirrorOver, true);
+            $cw[0].addEventListener('mouseout', onMirrorOut, true);
+        }
+
+        if (!resizeObserver && W.ResizeObserver) {
+            resizeObserver = new ResizeObserver(scheduleLayout);
+            resizeObserver.observe($cw[0]);
+            window.addEventListener('resize', scheduleLayout, { passive: true });
+        } else if (resizeObserver && resizeObserver._llTarget !== $cw[0]) {
+            try { resizeObserver.disconnect(); resizeObserver.observe($cw[0]); } catch (e) {}
+        }
+        if (resizeObserver) resizeObserver._llTarget = $cw[0];
+        return true;
+    }
+
+    // =========================================================================
+    // 10. CHRONOLOGIA W CZACIE GRY
+    // =========================================================================
+    function parseTimeToSeconds(str) {
+        const m = String(str || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+        if (!m) return null;
+        return (+m[1]) * 3600 + (+m[2]) * 60 + (m[3] !== undefined ? +m[3] : 0);
+    }
+
+    function elTime(el) {
+        if (!el || el.nodeType !== 1) return null;
+        const c = el.dataset.llTimeSec;
+        if (c !== undefined) return c === '' ? null : +c;
+        const ts = el.querySelector('.ts-section');
+        const sec = ts ? parseTimeToSeconds(ts.textContent) : null;
+        el.dataset.llTimeSec = sec === null ? '' : String(sec);
+        return sec;
+    }
+
+    function isLater(a, b) {
+        const d = a - b;
+        if (d < -43200) return true;
+        if (d > 43200) return false;
+        return d > 0;
+    }
+
+    function insertChronologically(wrapper, el, sec) {
+        const last = wrapper.lastElementChild;
+        if (!last || last === el) { if (!last) wrapper.appendChild(el); return; }
+        const lastSec = elTime(last);
+        if (lastSec === null || !isLater(lastSec, sec)) { wrapper.appendChild(el); return; }
+
+        let before = null;
+        let steps = 0;
+        for (let n = last; n && steps < 60; n = n.previousElementSibling, steps++) {
+            if (n === el) continue;
+            const t = elTime(n);
+            if (t === null) continue;
+            if (isLater(t, sec)) before = n; else break;
+        }
+        if (before) { if (el.nextElementSibling !== before) wrapper.insertBefore(el, before); }
+        else if (wrapper.lastElementChild !== el) wrapper.appendChild(el);
+    }
+
+    function fixTailOrder(wrapper) {
+        if (!wrapper) return;
+        const last = wrapper.lastElementChild;
+        if (!last || last.classList.contains('ll-mirrored-message')) return;
+        const t = elTime(last);
+        if (t === null) return;
+        let before = null;
+        let steps = 0;
+        for (let n = last.previousElementSibling; n && steps < 60; n = n.previousElementSibling, steps++) {
+            if (!n.classList.contains('ll-mirrored-message')) break;
+            const nt = elTime(n);
+            if (nt !== null && isLater(nt, t)) before = n; else break;
+        }
+        if (before) wrapper.insertBefore(last, before);
+    }
+
+    // =========================================================================
+    // 11. MAGAZYN WPISÓW I LUSTRA
+    // =========================================================================
+    const entries = new Map();
+
+    function entrySig(e) {
+        return e.timeStr + '|' + e.author + '|' + e.authorColor + '|' + e.count + '|' + e.guild + '|' +
+            (e.char ? e.char.nick + e.char.lvl + e.char.prof : '') + '|' +
+            (e.npc ? e.npc.name + e.npc.loc + e.npc.type + e.npc.icon : e.text + e.notif + JSON.stringify(e.mentions || []));
+    }
+
+    let targetsCache = null;
+    let targetsCacheAt = 0;
+
+    function getTargetWrappers() {
+        const now = Date.now();
+        if (targetsCache && now - targetsCacheAt < 500) {
+            let ok = true;
+            for (const k in targetsCache) if (!targetsCache[k].isConnected) { ok = false; break; }
+            if (ok) return targetsCache;
+        }
+        const res = {};
+        try {
+            const win = document.querySelector('.new-chat-window');
+            if (win) {
+                if (settings.mirrorToClan) {
+                    const clan = win.querySelector('.CLAN-message-wrapper');
+                    if (clan) res.CLAN = clan;
+                }
+                if (settings.mirrorToGeneral) {
+                    const gen = win.querySelector('.GENERAL-message-wrapper');
+                    if (gen) res.GENERAL = gen;
+                }
+                if (settings.mirrorToLocal) {
+                    const local = win.querySelector('.LOCAL-message-wrapper');
+                    if (local && local !== res.GENERAL) res.LOCAL = local;
+                }
+            }
+        } catch (e) {}
+        targetsCache = res;
+        targetsCacheAt = now;
+        return res;
+    }
+
+    function invalidateTargets() { targetsCache = null; }
+
+    function shouldShow(e) {
+        if (!settings.enabled) return false;
+        if (settings.filterCurrentWorld && e.world) {
+            const curWorld = getCurrentWorld();
+            if (curWorld && e.world !== curWorld) return false;
+        }
+        if (e.guildName && Array.isArray(settings.hiddenGuilds) && settings.hiddenGuilds.includes(e.guildName)) {
+            return false;
+        }
+        if (e.kind === 'location') return !!settings.mirrorLocations;
+        if (e.kind === 'text') return !!settings.mirrorConversations;
+        if (e.npc && ELITE_TYPES.has(e.npc.type)) return !!settings.mirrorE2;
+        return !!settings.mirrorHeroes;
+    }
+
+    function removeEls(item) {
+        for (const ch in item.els) {
+            const el = item.els[ch];
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+        item.els = {};
+    }
+
+    function placeItem(item, targets) {
+        if (!shouldShow(item.e)) { removeEls(item); return false; }
+        let changed = false;
+        for (const ch in targets) {
+            let el = item.els[ch];
+            if (!el) { el = createMirrorEl(item.e); item.els[ch] = el; }
+            if (el.parentNode !== targets[ch]) {
+                insertChronologically(targets[ch], el, item.e.timeSec);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    function sortedItems() {
+        return Array.from(entries.values()).sort((a, b) => a.e.epochMs - b.e.epochMs);
+    }
+
+    function reinsertAllMirrors() {
+        invalidateTargets();
+        const targets = getTargetWrappers();
+        const chans = Object.keys(targets);
+        if (!chans.length || !entries.size) return;
+        const items = sortedItems();
+        let changed = false;
+        for (const ch of chans) {
+            const wrapper = targets[ch];
+            for (const item of items) {
+                if (!shouldShow(item.e)) { removeEls(item); continue; }
+                let el = item.els[ch];
+                if (!el) { el = createMirrorEl(item.e); item.els[ch] = el; }
+                if (el.parentNode !== wrapper) { insertChronologically(wrapper, el, item.e.timeSec); changed = true; }
+            }
+        }
+        if (changed) refreshGameScroll();
+    }
+
+    function rebuildAllMirrors() {
+        for (const item of entries.values()) removeEls(item);
+        document.querySelectorAll('.ll-mirrored-message').forEach(el => el.remove());
+        reinsertAllMirrors();
+        refreshGameScroll(true);
+    }
+
+    let pruneFloor = 0;
+    function pruneEntries() {
+        if (entries.size <= MAX_ENTRIES) return false;
+        const items = sortedItems();
+        const drop = items.length - MAX_ENTRIES;
+        for (let i = 0; i < drop; i++) {
+            removeEls(items[i]);
+            entries.delete(items[i].e.id);
+        }
+        pruneFloor = items[drop].e.epochMs;
+        return true;
+    }
+
+    function findDomDuplicate(e) {
+        if (e.src !== 'dom' || e.kind !== 'npc') return null;
+        const nk = normKey(e.npc.name), lk = normKey(e.npc.loc);
+        for (const item of entries.values()) {
+            const o = item.e;
+            if (o.kind !== 'npc' || Math.abs(o.epochMs - e.epochMs) > NPC_GROUP_WINDOW_MS) continue;
+            if (normKey(o.npc.name) === nk && normKey(o.npc.loc) === lk) return item;
+        }
+        return null;
+    }
+
+    function clearHistory() {
+        for (const item of entries.values()) removeEls(item);
+        entries.clear();
+        pruneFloor = 0;
+        rowCache = new WeakMap();
+        try { localStorage.removeItem(STORAGE_CHAT_KEY); } catch (e) {}
+        gameMessage('[LL] Pamięć podręczna czatu została wyczyszczona!');
+    }
+
+    let saveTimer = null;
+    function scheduleSave() {
+        if (saveTimer) return;
+        saveTimer = setTimeout(() => {
+            saveTimer = null;
+            try {
+                const list = sortedItems().slice(-PERSIST_ENTRIES).map(i => i.e);
+                localStorage.setItem(STORAGE_CHAT_KEY, JSON.stringify(list));
+            } catch (e) {}
+        }, 1500);
+    }
+
+    function loadPersisted() {
+        try {
+            ['ll_chat_history_cache_v700', 'll_chat_history_cache_v639', 'll_chat_history_cache_v636', 'll_chat_history_cache_v635', 'll_chat_history_cache_v634',
+             'll_custom_npc_palette_cache_v635', 'll_author_colors_cache_v636'].forEach(k => localStorage.removeItem(k));
+        } catch (e) {}
+        try {
+            const list = JSON.parse(localStorage.getItem(STORAGE_CHAT_KEY) || '[]');
+            if (!Array.isArray(list)) return;
+            const now = Date.now();
+            for (const e of list) {
+                if (!e || !e.id || !e.epochMs) continue;
+                if (now - e.epochMs > PERSIST_MAX_AGE_MS || e.epochMs - now > 300000) continue;
+                const t = timeFromEpoch(e.epochMs);
+                e.timeStr = t.timeStr;
+                e.timeSec = t.timeSec;
+                if (!entries.has(e.id)) entries.set(e.id, { e, els: {}, sig: entrySig(e) });
+            }
+        } catch (e) {}
+    }
+
+    // =========================================================================
+    // 12. SKANOWANIE OKNA LOOTLOGA
+    // =========================================================================
+    let rowCache = new WeakMap();
+
+    function readRow(row) {
+        const p = readRowProps(row);
+        if (p) {
+            const c = rowCache.get(row);
+            if (c && c.msg === p.message && c.count === p.count && c.member === p.member &&
+                c.all === p.all && c.colors === p.npcTypeColors && c.guild === p.guildName && c.mctx === p.mentionContext) {
+                return c.entry;
+            }
+            if (!p.message.characterData) return null;
+            const entry = entryFromReact(p);
+            if (entry.npc) {
+                const img = row.querySelector('img[src]');
+                if (img && img.src && !img.src.startsWith('data:')) entry.npc.icon = img.src;
+            }
+            rowCache.set(row, { msg: p.message, count: p.count, member: p.member, all: p.all, colors: p.npcTypeColors, guild: p.guildName, mctx: p.mentionContext, entry });
+            return entry;
+        }
+        const txt = row.textContent || '';
+        const c = rowCache.get(row);
+        if (c && c.txt === txt) return c.entry;
+        const entry = entryFromDom(row);
+        rowCache.set(row, { txt, entry });
+        return entry;
+    }
+
+    function scanLootlog(force) {
+        const ll = findLL();
+        if (!ll) return;
+        if (force || knownGuilds.size === 0) scanLootlogServers();
+        const rows = ll.box.querySelectorAll('[role="listitem"]');
+        if (!rows.length) return;
+
+        const colorsBefore = npcColorsSig;
+        const targets = getTargetWrappers();
+        let changed = false;
+
+        for (let i = Math.max(0, rows.length - MAX_ENTRIES); i < rows.length; i++) {
+            const e = readRow(rows[i]);
+            if (!e) continue;
+            if (e.epochMs < pruneFloor && !entries.has(e.id)) continue;
+
+            let item = entries.get(e.id);
+            if (!item && e.src === 'dom') {
+                const dup = findDomDuplicate(e);
+                if (dup) item = dup;
+            }
+
+            if (item) {
+                if (item.e === e && !force) continue;
+                const sig = entrySig(e);
+                if (item.sig === sig && !force) { item.e = Object.assign(e, { id: item.e.id }); continue; }
+                item.e = Object.assign(e, { id: item.e.id });
+                item.sig = sig;
+                if (!shouldShow(e)) { removeEls(item); continue; }
+                for (const ch in item.els) if (updateMirrorEl(item.els[ch], e)) changed = true;
+                if (placeItem(item, targets)) changed = true;
+                continue;
+            }
+
+            item = { e, els: {}, sig: entrySig(e) };
+            entries.set(e.id, item);
+            if (placeItem(item, targets)) changed = true;
+        }
+
+        if (pruneEntries()) changed = true;
+
+        if (npcColorsSig !== colorsBefore) {
+            for (const item of entries.values()) {
+                if (item.e.kind !== 'npc') continue;
+                for (const ch in item.els) if (updateMirrorEl(item.els[ch], item.e)) changed = true;
+            }
+        }
+
+        if (changed) {
+            refreshGameScroll();
+            scheduleSave();
+        }
+    }
+
+    let scanTimer = null;
+    function scheduleScan() {
+        if (scanTimer) return;
+        scanTimer = setTimeout(() => {
+            scanTimer = null;
+            try { scanLootlog(false); } catch (e) {}
+        }, SCAN_DELAY_MS);
+    }
+
+    let llObserver = null;
+    let observedEl = null;
+
+    function setupLootlogObserver() {
+        const ll = findLL();
+        if (!ll) return false;
+        if (llObserver && observedEl === ll.box && ll.box.isConnected) return true;
+
+        if (llObserver) llObserver.disconnect();
+        observedEl = ll.box;
+        llObserver = new MutationObserver(muts => {
+            for (let i = 0; i < muts.length; i++) {
+                const t = muts[i].target;
+                const el = t.nodeType === 1 ? t : t.parentElement;
+                if (el && el.closest && el.closest('[data-slot="chat-input"], form')) continue;
+                scheduleScan();
+                return;
+            }
+        });
+        llObserver.observe(ll.box, { childList: true, subtree: true, characterData: true });
+        scanLootlog(true);
+        updateLayout(true);
+        return true;
+    }
+
+    // =========================================================================
+    // 13. PĘTLA I RELOG
+    // =========================================================================
+    let currentHeroId = null;
+    let lastAutoOpenAttempt = 0;
+    let tickCount = 0;
+    let fastPollTimer = null;
+
+    function onHeroRelog() {
+        cachedLL = null;
+        isLLTabActive = false;
+        lastAutoOpenAttempt = 0;
+        rowCache = new WeakMap();
+        invalidateTargets();
+        for (const item of entries.values()) item.els = {};
+        setupGameChat();
+        reinsertAllMirrors();
+        startFastPolling();
+    }
+
+    function checkHeroRelog() {
+        const eng = getEng();
+        const hid = eng && eng.hero && eng.hero.d && eng.hero.d.id ? eng.hero.d.id : null;
+        if (hid && hid !== currentHeroId) {
+            const first = currentHeroId === null;
+            currentHeroId = hid;
+            if (!first) onHeroRelog();
+        }
+    }
+
+    function startFastPolling() {
+        if (fastPollTimer) clearInterval(fastPollTimer);
+        let n = 0;
+        fastPollTimer = setInterval(() => {
+            tick();
+            if (++n >= 15) { clearInterval(fastPollTimer); fastPollTimer = null; }
+        }, 300);
+    }
+
+    function tick() {
+        tickCount++;
+        try { checkHeroRelog(); } catch (e) {}
+        let chatReady = false;
+        try { chatReady = setupGameChat(); } catch (e) {}
+        let llReady = false;
+        try { llReady = setupLootlogObserver(); } catch (e) {}
+
+        if (chatReady && entries.size) {
+            const targets = getTargetWrappers();
+            const t = targets.CLAN || targets.GENERAL;
+            if (t && !t.querySelector('.ll-mirrored-message')) {
+                for (const item of entries.values()) item.els = {};
+                reinsertAllMirrors();
+            }
+        }
+
+        const now = Date.now();
+        if (chatReady && !llReady && now - lastAutoOpenAttempt > 3000) {
+            lastAutoOpenAttempt = now;
+            try { tryAutoOpenLootlogChat(); llReady = setupLootlogObserver(); } catch (e) {}
+        }
+
+        if (chatReady && llReady && tickCount % 15 === 0) scheduleScan();
+        if (settings.dockWindowInTab && isLLTabActive) scheduleLayout();
+    }
+
+    function init() {
+        try { loadPersisted(); } catch (e) {}
+        try { injectStyles(); } catch (e) {}
+        try { setupSlashCommands(); } catch (e) {}
+        document.addEventListener('click', onChannelCardClick, true);
+        document.addEventListener('click', e => {
+            const t = e.target;
+            if (t && t.closest && (t.closest('[class*="relog"]') || t.closest('.character-box') || t.closest('[data-character-id]'))) {
+                startFastPolling();
+            }
+        }, { passive: true, capture: true });
+        try { tick(); } catch (e) {}
+        setInterval(tick, 1000);
+        startFastPolling();
+    }
+
+    // =========================================================================
+    // 14. NARZĘDZIA KONSOLI (F12): llChat.help()
+    // =========================================================================
+    const debugApi = {
+        help: () => {
+            console.log('[LL Chat] llChat.getMessages(), llChat.getColors(), llChat.rebuild(), llChat.send("tekst"), llChat.clear()');
+            return 'OK';
+        },
+        getMessages: () => { const l = sortedItems().map(i => i.e); console.table(l.map(e => ({ czas: e.timeStr, autor: e.author, postac: e.char && e.char.nick, typ: e.npc ? e.npc.type : e.kind, tresc: e.npc ? e.npc.name : e.text, x: e.count, zrodlo: e.src }))); return l; },
+        getColors: () => Object.assign({}, npcColors),
+        rebuild: () => { rebuildAllMirrors(); return true; },
+        send: text => sendToLootlog(text),
+        clear: clearHistory,
+        layers: () => {
+            const info = el => el ? { tag: el.tagName, id: el.id, cls: el.className, pos: getComputedStyle(el).position, z: getComputedStyle(el).zIndex } : null;
+            const ll = findLL();
+            const chain = [];
+            for (let el = ll && ll.floatingRoot; el && el !== document.documentElement; el = el.parentElement) chain.push(info(el));
+            const out = {
+                gwp: info(document.querySelector('.game-window-positioner')),
+                ifLayer: info(document.querySelector('.interface-layer')),
+                alertsLayer: info(document.querySelector('.alerts-layer')),
+                chatWin: info(document.querySelector('.new-chat-window')),
+                llChain: chain
+            };
+            console.log('[LL Layers]\n' + JSON.stringify(out, null, 2));
+            return out;
+        }
+    };
+    try { W.llChat = debugApi; W.llDebug = debugApi; } catch (e) {}
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+    else init();
+})();
+
+
+// =============================================================================
+// MODUŁ 2: [Ropuch] Grafiki/podpisy kamyków TP (v2.1.0)
+// =============================================================================
+(function () {
+    'use strict';
+
+    const uw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    if (uw.__TP_BOSS_ICONS_LOADED__) return;
+    uw.__TP_BOSS_ICONS_LOADED__ = true;
+
+    const STORAGE_KEY_CFG = 'margo_tp_boss_icons_cfg_v1';
+    const STORAGE_KEY_RULES = 'margo_tp_boss_icons_rules_v1';
+    const NPC_CDN_BASE = 'https://micc.garmory-cdn.cloud/obrazki/npc/';
+
+    const DEFAULT_CFG = {
+        enabled: true,        // Włącz podpisy / ikony na kamykach
+        visualStyle: 'vivid', // 'vivid' | 'pixel' | 'normal' | 'dimmed' | 'silhouette'
+        iconScale: 31,        // Powiększenie w px wewnątrz slotu 32x32 (24..44)
+        cooldownPos: 'br',    // 'br' | 'tr' | 'tl' | 'bl' | 'hide' | 'default'
+        cooldownAllTps: false, // Mały cooldown w rogu też na pozostałych kamykach
+        clickEqToEdit: true    // Klik w kamyk w EQ (gdy ta zakładka jest otwarta) = wczytaj do edytora
+    };
+
+    // Pełna oficjalna baza 151 bossów (11 Tytanów, 10 Kolosów, 108 Elit II z forum Margonem + 22 Herosów)
+    const BUILTIN_PRESETS = [
+        // === TYTANI (11) ===
+        { name: 'Dziewicza Orlica', lvl: 51, cat: 'Tytan', icon: 'tyt/dziewicza_orlica.gif' },
+        { name: 'Zabójczy Królik', lvl: 70, cat: 'Tytan', icon: 'tyt/zabojczy_krolik.gif' },
+        { name: 'Renegat Baulus', lvl: 101, cat: 'Tytan', icon: 'tyt/renegat_baulus.gif' },
+        { name: 'Piekielny Arcymag', lvl: 131, cat: 'Tytan', icon: 'tyt/archdemon.gif' },
+        { name: 'Versus Zoons', lvl: 154, cat: 'Tytan', icon: 'tyt/versus-zoons.gif' },
+        { name: 'Łowczyni Wspomnień', lvl: 177, cat: 'Tytan', icon: 'tyt/lowcz-wspo-driady.gif' },
+        { name: 'Przyzywacz Demonów', lvl: 204, cat: 'Tytan', icon: 'tyt/przyz_demon_sekta.gif' },
+        { name: 'Maddok Magua', lvl: 231, cat: 'Tytan', icon: 'tyt/maddok_magua-1a.gif' },
+        { name: 'Tezcatlipoca', lvl: 258, cat: 'Tytan', icon: 'tyt/tezcatlipoca.gif' },
+        { name: 'Barbatos Smoczy Strażnik', lvl: 285, cat: 'Tytan', icon: 'tyt/hebrehoth_smokoludzie.gif' },
+        { name: 'Tanroth', lvl: 300, cat: 'Tytan', icon: 'tyt/ice_king.gif' },
+
+        // === KOLOSY (10) ===
+        { name: 'Mamlambo', lvl: 36, cat: 'Kolos', icon: 'kol/mamlambo_final2.gif' },
+        { name: 'Regulus Mętnooki', lvl: 63, cat: 'Kolos', icon: 'kol/bazyliszek.gif' },
+        { name: 'Amaimon Soploręki', lvl: 83, cat: 'Kolos', icon: 'kol/soploreki.gif' },
+        { name: 'Umibozu', lvl: 114, cat: 'Kolos', icon: 'kol/kolos-wodnik.gif' },
+        { name: 'Vashkar', lvl: 144, cat: 'Kolos', icon: 'kol/kolos-wazka.gif' },
+        { name: 'Hydrokora Chimeryczna', lvl: 167, cat: 'Kolos', icon: 'kol/hydrokora.gif' },
+        { name: 'Lulukav', lvl: 190, cat: 'Kolos', icon: 'kol/kolkrucz.gif' },
+        { name: 'Arachin Podstępny', lvl: 213, cat: 'Kolos', icon: 'kol/kolos-pajak.gif' },
+        { name: 'Reuzen', lvl: 244, cat: 'Kolos', icon: 'kol/kolos-dendro.gif' },
+        { name: 'Wernoradzki Drakolisz', lvl: 279, cat: 'Kolos', icon: 'kol/kolos-drakolisz.gif' },
+
+        // === ELITY II (108) ===
+        { name: 'Mushita', lvl: 23, cat: 'E2', icon: 'e2/st-puma.gif' },
+        { name: 'Kotołak Tropiciel', lvl: 27, cat: 'E2', icon: 'e1/kotolak_lowca.gif' },
+        { name: 'Shae Phu', lvl: 30, cat: 'E2', icon: 'e2/demonszef.gif' },
+        { name: 'Zorg Jednooki Baron', lvl: 33, cat: 'E2', icon: 'e2/zbir-e2-zorg.gif' },
+        { name: 'Władca rzek', lvl: 37, cat: 'E2', icon: 'e2/gobmag2.gif' },
+        { name: 'Gobbos', lvl: 40, cat: 'E2', icon: 'e2/gobsamurai.gif' },
+        { name: 'Tyrtajos', lvl: 42, cat: 'E2', icon: 'e2/dzik.gif' },
+        { name: 'Szczęt alias Gładki', lvl: 47, cat: 'E2', icon: 'e2/zbir-szczet.gif' },
+        { name: 'Tollok Shimger', lvl: 47, cat: 'E2', icon: 'e2/tollok_shimger.gif' },
+        { name: 'Razuglag Oklash', lvl: 51, cat: 'E2', icon: 'e2/razuglag.gif' },
+        { name: 'Agar', lvl: 51, cat: 'E2', icon: 'e2/glut_agar.gif' },
+        { name: 'Foverk Turrim', lvl: 57, cat: 'E2', icon: 'e2/kobold07.gif' },
+        { name: 'Owadzia Matka', lvl: 58, cat: 'E2', icon: 'e2/zadlak-e2-owadzia-matka.gif' },
+        { name: 'Vari Kruger', lvl: 66, cat: 'E2', icon: 'e2/gnoll11.gif' },
+        { name: 'Furruk Kozug', lvl: 66, cat: 'E2', icon: 'e2/gnoll12.gif' },
+        { name: 'Jotun', lvl: 70, cat: 'E2', icon: 'e2/kam_olbrzym-b.gif' },
+        { name: 'Tollok Atamatu', lvl: 73, cat: 'E2', icon: 'e2/tollok_jask_atamatu.gif' },
+        { name: 'Tollok Utumutu', lvl: 73, cat: 'E2', icon: 'e2/tollok_jask_utumatu.gif' },
+        { name: 'Lisz', lvl: 75, cat: 'E2', icon: 'e2/lisz_demilisze.gif' },
+        { name: 'Grabarz świątynny', lvl: 80, cat: 'E2', icon: 'e2/nieu_mnich_grabarz.gif' },
+        { name: 'Podły zbrojmistrz', lvl: 82, cat: 'E2', icon: 'e2/magaz_zbrojmistrz.gif' },
+        { name: 'Wielka Stopa', lvl: 82, cat: 'E2', icon: 'e2/wlochacze_wielka_stopa.gif' },
+        { name: 'Choukker', lvl: 84, cat: 'E2', icon: 'e2/dlawiciel5.gif' },
+        { name: 'Nadzorczyni krasnoludów', lvl: 88, cat: 'E2', icon: 'e2/nadzorczyni_krasnoludow.gif' },
+        { name: 'Morthen', lvl: 89, cat: 'E2', icon: 'e2/krasnolud_boss.gif' },
+        { name: 'Żelazoręki Ohydziarz', lvl: 92, cat: 'E2', icon: 'e2/ugrape2.gif' },
+        { name: 'Leśne Widmo', lvl: 92, cat: 'E2', icon: 'e2/lesne_widmo.gif' },
+        { name: 'Goplana', lvl: 93, cat: 'E2', icon: 'e2/goplana.gif' },
+        { name: 'Gnom Figlid', lvl: 96, cat: 'E2', icon: 'e2/gnom_figlid.gif' },
+        { name: 'Centaur Zyfryd', lvl: 99, cat: 'E2', icon: 'e2/cent-zyfryd.gif' },
+        { name: 'Kambion', lvl: 101, cat: 'E2', icon: 'e2/kambion.gif' },
+        { name: 'Jertek Moxos', lvl: 105, cat: 'E2', icon: 'e2/moloch-jertek.gif' },
+        { name: 'Miłośnik łowców', lvl: 108, cat: 'E2', icon: 'e2/blotniaki_milosnik_lowcow.gif' },
+        { name: 'Miłośnik rycerzy', lvl: 108, cat: 'E2', icon: 'e2/blotniaki_milosnik_rycerzy.gif' },
+        { name: 'Miłośnik magii', lvl: 108, cat: 'E2', icon: 'e2/blotniaki_milosnik_magii.gif' },
+        { name: 'Łowca Czaszek', lvl: 112, cat: 'E2', icon: 'e2/alghul-czaszka-1a.gif' },
+        { name: 'Ozirus Władca Hieroglifów', lvl: 115, cat: 'E2', icon: 'e2/mumia-ozirus.gif' },
+        { name: 'Morski potwór', lvl: 118, cat: 'E2', icon: 'e2/osmiornica-1b.gif' },
+        { name: 'Krab pustelnik', lvl: 124, cat: 'E2', icon: 'e2/krab_big3.gif' },
+        { name: 'Borgoros Garamir III', lvl: 124, cat: 'E2', icon: 'e2/ingotia_minotaur-7a.gif' },
+        { name: 'Stworzyciel', lvl: 125, cat: 'E2', icon: 'e2/stworzyciel.gif' },
+        { name: 'Ifryt', lvl: 128, cat: 'E2', icon: 'e2/magradit_ifryt.gif' },
+        { name: 'Henry Kaprawe Oko', lvl: 131, cat: 'E2', icon: 'e1/pirat5b.gif' },
+        { name: 'Helga Opiekunka Rumu', lvl: 131, cat: 'E2', icon: 'e2/pirat-2b.gif' },
+        { name: 'Młody Jack Truciciel', lvl: 131, cat: 'E2', icon: 'e2/pirat01.gif' },
+        { name: 'Eol', lvl: 135, cat: 'E2', icon: 'e2/piaskowy_potwor-6a.gif' },
+        { name: 'Grubber Ochlaj', lvl: 136, cat: 'E2', icon: 'e2/grubber-ochlaj.gif' },
+        { name: 'Mistrz Worundriel', lvl: 139, cat: 'E2', icon: 'e2/worundriel02.gif' },
+        { name: 'Wójt Fistuła', lvl: 144, cat: 'E2', icon: 'e2/goral-e2-wojt-fistula.gif' },
+        { name: 'Teściowa Rumcajsa', lvl: 145, cat: 'E2', icon: 'e2/goral-e2-tesciowa-rumcajsa.gif' },
+        { name: 'Berserker Amuno', lvl: 148, cat: 'E2', icon: 'e2/amuno.gif' },
+        { name: 'Fodug Zolash', lvl: 150, cat: 'E2', icon: 'e2/fodug_zolash.gif' },
+        { name: 'Goons Asterus', lvl: 154, cat: 'E2', icon: 'e2/goons_asterus-1a.gif' },
+        { name: 'Adariel', lvl: 155, cat: 'E2', icon: 'e2/tri_adariel.gif' },
+        { name: 'Sheba Orcza Szamanka', lvl: 160, cat: 'E2', icon: 'e2/r_orc_sheba.gif' },
+        { name: 'Shakkru', lvl: 160, cat: 'E2', icon: 'e2/r_orc_shakkru.gif' },
+        { name: 'Burkog Lorulk', lvl: 160, cat: 'E2', icon: 'e2/orkczd.gif' },
+        { name: 'Duch Władcy Klanów', lvl: 165, cat: 'E2', icon: 'e2/duch_wladcy_kl.gif' },
+        { name: 'Bragarth Myśliwy Dusz', lvl: 170, cat: 'E2', icon: 'e2/praork_low_elita.gif' },
+        { name: 'Fursharag Pożeracz Umysłów', lvl: 170, cat: 'E2', icon: 'e2/praork_mag_elita.gif' },
+        { name: 'Ziuggrael Strażnik Królowej', lvl: 170, cat: 'E2', icon: 'e2/praork_woj_elita.gif' },
+        { name: 'Królowa Śniegu', lvl: 175, cat: 'E2', icon: 'e2/krolowa-sniegu.gif' },
+        { name: 'Lusgrathera Królowa Pramatka', lvl: 175, cat: 'E2', icon: 'e2/prakrolowa.gif' },
+        { name: 'Wrzosera', lvl: 177, cat: 'E2', icon: 'e2/wrzosera-1b.gif' },
+        { name: 'Chryzoprenia', lvl: 177, cat: 'E2', icon: 'e2/chryzoprenia-1a.gif' },
+        { name: 'Cantedewia', lvl: 177, cat: 'E2', icon: 'e2/cantedewia-1a.gif' },
+        { name: 'Ogr Stalowy Pazur', lvl: 183, cat: 'E2', icon: 'e2/ogr_stalowy_pazur-1a.gif' },
+        { name: 'Torunia Ankelwald', lvl: 186, cat: 'E2', icon: 'e2/thuz-patr1.gif' },
+        { name: 'Pięknotka Mięsożerna', lvl: 189, cat: 'E2', icon: 'e2/zmutowana-roslinka.gif' },
+        { name: 'Breheret Żelazny Łeb', lvl: 192, cat: 'E2', icon: 'e2/draki-breheret-1b.gif' },
+        { name: 'Cerasus', lvl: 193, cat: 'E2', icon: 'e2/cerasus-1a.gif' },
+        { name: 'Mysiur Myświórowy Król', lvl: 197, cat: 'E2', icon: 'e2/mysiur_myswiorowy_krol-1a.gif' },
+        { name: 'Sadolia Nadzorczyni Hurys', lvl: 200, cat: 'E2', icon: 'e2/sekta-sadolia.gif' },
+        { name: 'Bergermona Krwawa Hrabina', lvl: 204, cat: 'E2', icon: 'e2/sekta-bergermona.gif' },
+        { name: 'Sataniel Skrytobójca', lvl: 204, cat: 'E2', icon: 'e2/sekta-sataniel.gif' },
+        { name: 'Annaniel Wysysacz Marzeń', lvl: 204, cat: 'E2', icon: 'e2/sekta-annaniel.gif' },
+        { name: 'Gothardus Kolekcjoner Głów', lvl: 204, cat: 'E2', icon: 'e2/sekta-gothardus.gif' },
+        { name: 'Zufulus Smakosz Serc', lvl: 205, cat: 'E2', icon: 'e2/sekta-zufulus.gif' },
+        { name: 'Czempion Furboli', lvl: 210, cat: 'E2', icon: 'e2/forbol03.gif' },
+        { name: 'Arachniregina Colosseus', lvl: 214, cat: 'E2', icon: 'e2/regina-e2.gif' },
+        { name: 'Rycerz z za małym mieczem', lvl: 214, cat: 'E2', icon: 'e2/pajeczy16.gif' },
+        { name: "Al'diphrin Ilythirahel", lvl: 218, cat: 'E2', icon: 'e2/drow-aldiphrin-wladca.gif' },
+        { name: 'Marlloth Malignitas', lvl: 220, cat: 'E2', icon: 'e2/drider-marlloth.gif' },
+        { name: 'Arytodam olbrzymi', lvl: 226, cat: 'E2', icon: 'e2/arytodam_olbrzymi-1b.gif' },
+        { name: 'Mocny Maddoks', lvl: 231, cat: 'E2', icon: 'e2/mocny_maddoks-1a.gif' },
+        { name: 'Fangaj', lvl: 235, cat: 'E2', icon: 'e2/grzyb-humanoid-1b.gif' },
+        { name: 'Luna', lvl: 237, cat: 'E2', icon: 'e2/elgary_luna-1b.gif' },
+        { name: 'Noumenia', lvl: 237, cat: 'E2', icon: 'e2/elgary_noumenia-1a.gif' },
+        { name: 'Dendroculus', lvl: 240, cat: 'E2', icon: 'e2/dendroculus.gif' },
+        { name: 'Silvanasus', lvl: 241, cat: 'E2', icon: 'e2/silvanasus.gif' },
+        { name: 'Tolypeutes', lvl: 245, cat: 'E2', icon: 'e2/bolita.gif' },
+        { name: 'Cuaitl Citlalin', lvl: 250, cat: 'E2', icon: 'e2/maho-cuaitl.gif' },
+        { name: 'Yaotl', lvl: 258, cat: 'E2', icon: 'e2/mahoplowca.gif' },
+        { name: 'Quetzalcoatl', lvl: 258, cat: 'E2', icon: 'e2/quetzalcoatl-1a.gif' },
+        { name: 'Wabicielka', lvl: 260, cat: 'E2', icon: 'e2/trist2_wabicielka-1a.gif' },
+        { name: 'Pogardliwa Sybilla', lvl: 263, cat: 'E2', icon: 'e2/tri2_witch_e2.gif' },
+        { name: 'Wysłannik Tellarów', lvl: 267, cat: 'E2', icon: 'e2/wyslannik_tellarow-1a.gif' },
+        { name: 'Fovos', lvl: 270, cat: 'E2', icon: 'e2/fovos-1.gif' },
+        { name: 'Chopesz', lvl: 272, cat: 'E2', icon: 'e2/chopesh2.gif' },
+        { name: 'Neferkar Set', lvl: 274, cat: 'E2', icon: 'e2/neferkar_set-1a.gif' },
+        { name: 'Chaegd Agnrakh', lvl: 280, cat: 'E2', icon: 'e2/bar_smokoszef.gif' },
+        { name: 'Vaenra Charkhaam', lvl: 280, cat: 'E2', icon: 'e2/bar_smoczyca.gif' },
+        { name: 'Terrozaur', lvl: 280, cat: 'E2', icon: 'e2/terrorzaur_pus.gif' },
+        { name: 'Mazurnik Przybrzeżny', lvl: 284, cat: 'E2', icon: 'e2/mazurnik_przybrzezny-1a.gif' },
+        { name: 'Nymphemonia', lvl: 287, cat: 'E2', icon: 'e2/nymphemonia.gif' },
+        { name: 'Zorin', lvl: 300, cat: 'E2', icon: 'e2/wl-mrozu01.gif' },
+        { name: 'Furion', lvl: 300, cat: 'E2', icon: 'e2/wl-mrozu02.gif' },
+        { name: 'Artenius', lvl: 300, cat: 'E2', icon: 'e2/wl-mrozu03.gif' },
+
+        // === HEROSI (22) ===
+        { name: 'Zły Przewodnik / Spiteful Guide', lvl: 63, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/63.gif' },
+        { name: 'Opętany Paladyn / Possessed Paladin', lvl: 74, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/74.gif' },
+        { name: 'Piekielny Kościej / Hellish Skeletor', lvl: 85, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/85.gif' },
+        { name: 'Strażnik Kniei / Grove Sentinel', lvl: 94, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/94.gif' },
+        { name: "Kochanka Nocy / Night's Mistress", lvl: 102, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/102.gif' },
+        { name: 'Książę Kasim / Prince Kasim', lvl: 116, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/116.gif' },
+        { name: 'Świątobliwy Braciszek / Pious Friar', lvl: 123, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/123.gif' },
+        { name: 'Złoty Roger / Golden Roger', lvl: 135, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/135.gif' },
+        { name: 'Baca bez Łowiec / Sheepless Shepherd', lvl: 144, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/144.gif' },
+        { name: 'Czarująca Atalia / Spellcaster Atalia', lvl: 157, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/157.gif' },
+        { name: 'Obłąkany Łowca Orków / Insane Orc Hunter', lvl: 165, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/165.gif' },
+        { name: 'Lichwiarz Grauhaz / Usurer Grauhaz', lvl: 177, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/177.gif' },
+        { name: 'Viviana Nandin', lvl: 185, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/185.gif' },
+        { name: 'Przerażacz / Frightener', lvl: 194, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/194.gif' },
+        { name: 'Demonis', lvl: 205, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/205.gif' },
+        { name: 'Mulher Ma', lvl: 214, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/214.gif' },
+        { name: 'Vapor Veneno', lvl: 231, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/231.gif' },
+        { name: 'Dęborożec / Oakhornus', lvl: 244, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/244.gif' },
+        { name: 'Tepeyollotl', lvl: 258, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/258.gif' },
+        { name: 'Widmo Triady / Triad Specter', lvl: 265, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/265.gif' },
+        { name: 'Negthotep', lvl: 271, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/271.gif' },
+        { name: 'Młody Smok / Young Dragon', lvl: 282, cat: 'Heros', icon: 'https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/obrazki/282.gif' }
+    ];
+
+    // =========================================================================
+    // PAMIĘĆ (Tampermonkey GM_* + fallback localStorage) + INDEKS O(1)
+    // =========================================================================
+    function storageGet(key, fallback) {
+        try {
+            if (typeof GM_getValue === 'function') {
+                const raw = GM_getValue(key, null);
+                if (raw !== null && raw !== undefined) {
+                    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+                }
+            }
+        } catch (_) {}
+        try {
+            const raw = localStorage.getItem(key);
+            if (raw) return JSON.parse(raw);
+        } catch (_) {}
+        return fallback;
+    }
+
+    function storageSet(key, value) {
+        const serialized = JSON.stringify(value);
+        try {
+            if (typeof GM_setValue === 'function') GM_setValue(key, serialized);
+        } catch (_) {}
+        try {
+            localStorage.setItem(key, serialized);
+        } catch (_) {}
+    }
+
+    let cfg = Object.assign({}, DEFAULT_CFG, storageGet(STORAGE_KEY_CFG, {}) || {});
+    let rules = Array.isArray(storageGet(STORAGE_KEY_RULES, null)) ? storageGet(STORAGE_KEY_RULES, []) : [];
+    const rulesByMapId = new Map();
+
+    function rebuildRulesIndex() {
+        rulesByMapId.clear();
+        for (let i = 0; i < rules.length; i++) {
+            const r = rules[i];
+            if (!r || r.enabled === false || !r.mapId) continue;
+            if (!r.icon && !r.bossName && !r.mapName) continue;
+            const idKey = String(r.mapId).trim();
+            if (idKey && !rulesByMapId.has(idKey)) {
+                rulesByMapId.set(idKey, r);
+            }
+        }
+    }
+    rebuildRulesIndex();
+
+    function saveCfg() {
+        storageSet(STORAGE_KEY_CFG, cfg);
+    }
+
+    function saveRules() {
+        rebuildRulesIndex();
+        storageSet(STORAGE_KEY_RULES, rules);
+    }
+
+    // =========================================================================
+    // SZYBKIE FUNKCJE POMOCNICZE (Z CACHE NA OBIEKCIE PRZEDMIOTU)
+    // =========================================================================
+    function resolveIconUrl(rawIcon) {
+        const s = String(rawIcon || '').trim();
+        if (!s) return '';
+        if (/^(?:https?:)?\/\//i.test(s) || /^data:image\//i.test(s)) return s;
+        const cleaned = s.replace(/^(?:\/?obrazki\/npc\/)+/i, '').replace(/^\/+/, '');
+        if (uw.CFG && uw.CFG.r_npath) {
+            const base = String(uw.CFG.r_npath);
+            if (/^https?:\/\//i.test(base)) return base + cleaned;
+        }
+        return NPC_CDN_BASE + cleaned;
+    }
+
+    function escHtml(val) {
+        return String(val == null ? '' : val).replace(/[&<>"']/g, (c) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+    }
+
+    /**
+     * Błyskawiczny odczyt mapy docelowej z kamyka / zwoju (z cache po item.stat).
+     * 99% zwykłych przedmiotów odpada w jednej instrukcji includes('teleport').
+     */
+    function extractTeleportInfo(item) {
+        if (!item) return null;
+        const statStr = typeof item.stat === 'string' ? item.stat : '';
+
+        if (item.__tpbiCache && item.__tpbiCache.stat === statStr) {
+            return item.__tpbiCache.info;
+        }
+
+        if (statStr && !statStr.includes('teleport')) {
+            item.__tpbiCache = { stat: statStr, info: null };
+            return null;
+        }
+
+        let raw = null;
+        let kind = 'teleport';
+
+        if (statStr) {
+            const mCustom = statStr.match(/(?:^|;)custom_teleport=([^;]+)/);
+            if (mCustom) {
+                raw = mCustom[1];
+                kind = 'custom_teleport';
+            } else {
+                const mNorm = statStr.match(/(?:^|;)teleport=([^;]+)/);
+                if (mNorm) raw = mNorm[1];
+            }
+        } else {
+            try {
+                const c = item.getCustom_teleportStat?.();
+                if (c) { raw = c; kind = 'custom_teleport'; }
+                else raw = item.getTeleportStat?.();
+            } catch (_) {}
+        }
+
+        let info = null;
+        if (raw != null && raw !== true && raw !== false) {
+            const m = String(raw).trim().match(/^(\d+),(-?\d+),(-?\d+)(?:,(.*))?$/);
+            if (m) {
+                info = {
+                    kind,
+                    mapId: m[1],
+                    mapName: (m[4] || '').trim()
+                };
+            }
+        }
+
+        item.__tpbiCache = { stat: statStr, info };
+        return info;
+    }
+
+    function getEffectiveMode(rule) {
+        if (!rule) return 'icon';
+        const hasIcon = Boolean(rule.icon && String(rule.icon).trim());
+        const m = rule.displayMode || (hasIcon ? 'icon' : 'text');
+        if ((m === 'icon' || m === 'both') && !hasIcon) return 'text';
+        return m;
+    }
+
+    function getRuleLabelText(rule) {
+        if (!rule) return '';
+        return String(rule.bossName || rule.mapName || (rule.mapId ? '#' + rule.mapId : '')).trim();
+    }
+
+    function computeLabelFontSize(text, isOverlayBoth) {
+        const len = String(text || '').trim().length;
+        if (isOverlayBoth) return len <= 5 ? '8px' : '7px';
+        if (len <= 3) return '11px';
+        if (len <= 5) return '9.5px';
+        if (len <= 8) return '8.5px';
+        return '7.5px';
+    }
+
+    function findMatchingRule(tpInfo) {
+        if (!tpInfo || !cfg.enabled || !tpInfo.mapId) return null;
+        return rulesByMapId.get(String(tpInfo.mapId)) || null;
+    }
+
+    // =========================================================================
+    // STYLE CSS
+    // =========================================================================
+    let styleEl = null;
+    function injectStyles() {
+        if (styleEl && styleEl.isConnected) {
+            updateDynamicCssVars();
+            return;
+        }
+        styleEl = document.createElement('style');
+        styleEl.id = 'tp-boss-icons-styles';
+        styleEl.textContent = `
+            :root {
+                --tp-boss-icon-size: 31px;
+                --tp-boss-icon-offset: 0px;
+            }
+
+            .item.tp-boss-replaced {
+                overflow: hidden !important;
+            }
+
+            .item.tp-boss-replaced > canvas.canvas-icon {
+                opacity: 0 !important;
+            }
+
+            .item.tp-boss-replaced > img.tp-boss-icon {
+                position: absolute !important;
+                width: var(--tp-boss-icon-size) !important;
+                height: var(--tp-boss-icon-size) !important;
+                top: var(--tp-boss-icon-offset) !important;
+                left: var(--tp-boss-icon-offset) !important;
+                object-fit: contain !important;
+                object-position: center top !important;
+                pointer-events: none !important;
+                user-select: none !important;
+                z-index: 1 !important;
+                image-rendering: auto;
+            }
+
+            .item.tp-boss-replaced > span.tp-boss-label,
+            .tpbi-slot-preview > span.tp-boss-label {
+                position: absolute !important;
+                left: 1px !important;
+                right: 1px !important;
+                top: 1px !important;
+                bottom: 5px !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                text-align: center !important;
+                font-family: Arial, Tahoma, sans-serif !important;
+                font-weight: 800 !important;
+                line-height: 1.05 !important;
+                letter-spacing: -0.2px !important;
+                color: #ffffff;
+                text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 1px 2px #000 !important;
+                pointer-events: none !important;
+                user-select: none !important;
+                overflow: hidden !important;
+                word-break: break-word !important;
+                z-index: 2 !important;
+                padding: 0 1px !important;
+            }
+
+            .item.tp-boss-replaced.tp-mode-both > span.tp-boss-label,
+            .tpbi-slot-preview.tp-mode-both > span.tp-boss-label {
+                bottom: auto !important;
+                top: 1px !important;
+                max-height: 15px !important;
+                align-items: flex-start !important;
+                background: rgba(0, 0, 0, 0.48) !important;
+                border-radius: 2px !important;
+            }
+
+            .item.tp-boss-replaced > .amount,
+            .item.tp-boss-replaced > .cooldown,
+            .item.tp-boss-replaced > canvas.canvas-notice {
+                z-index: 3 !important;
+            }
+
+            /* Mały cooldown w rogu slotu */
+            html body .item.tp-cd-hide > .cooldown {
+                display: none !important;
+            }
+            html body .item.tp-cd-corner > .cooldown:empty {
+                display: none !important;
+            }
+            html body .item.tp-cd-corner > .cooldown:not(:empty) {
+                position: absolute !important;
+                inset: auto !important;
+                width: auto !important;
+                height: auto !important;
+                min-width: 0 !important;
+                min-height: 0 !important;
+                margin: 0 !important;
+                padding: 0 2px !important;
+                transform: none !important;
+                display: inline-block !important;
+                font-family: Arial, Tahoma, sans-serif !important;
+                font-size: 9px !important;
+                font-weight: 700 !important;
+                line-height: 11px !important;
+                text-align: center !important;
+                color: #ffffff !important;
+                background: rgba(0, 0, 0, 0.72) !important;
+                border: 1px solid rgba(255, 255, 255, 0.3) !important;
+                border-radius: 3px !important;
+                text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000 !important;
+                pointer-events: none !important;
+                z-index: 4 !important;
+            }
+            html body .item.tp-cd-corner.tp-cd-br > .cooldown:not(:empty) {
+                top: auto !important; left: auto !important; bottom: 1px !important; right: 1px !important;
+            }
+            html body .item.tp-cd-corner.tp-cd-tr > .cooldown:not(:empty) {
+                bottom: auto !important; left: auto !important; top: 1px !important; right: 1px !important;
+            }
+            html body .item.tp-cd-corner.tp-cd-tl > .cooldown:not(:empty) {
+                bottom: auto !important; right: auto !important; top: 1px !important; left: 1px !important;
+            }
+            html body .item.tp-cd-corner.tp-cd-bl > .cooldown:not(:empty) {
+                top: auto !important; right: auto !important; bottom: 1px !important; left: 1px !important;
+            }
+
+            /* Warianty wyrazistości grafiki */
+            .item.tp-boss-replaced.tp-style-vivid > img.tp-boss-icon {
+                filter: contrast(1.18) brightness(1.12) saturate(1.18) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+                opacity: 1;
+            }
+            .item.tp-boss-replaced.tp-style-pixel > img.tp-boss-icon {
+                image-rendering: pixelated !important;
+                filter: contrast(1.14) brightness(1.08) saturate(1.12) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+                opacity: 1;
+            }
+            .item.tp-boss-replaced.tp-style-normal > img.tp-boss-icon {
+                filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
+                opacity: 1;
+            }
+            .item.tp-boss-replaced.tp-style-dimmed > img.tp-boss-icon {
+                filter: brightness(0.84) contrast(1.06) saturate(0.85) drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
+                opacity: 0.95;
+            }
+            .item.tp-boss-replaced.tp-style-silhouette > img.tp-boss-icon {
+                filter: grayscale(0.75) brightness(0.68) contrast(1.18) drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
+                opacity: 0.92;
+            }
+
+            /* Panel w Settings */
+            .tpbi-pane {
+                padding: 6px 10px 18px 10px;
+                color: #dcdcdc;
+                font-size: 12px;
+                line-height: 1.4;
+                box-sizing: border-box;
+            }
+            .tpbi-pane * { box-sizing: border-box; }
+            .tpbi-card {
+                background: rgba(0, 0, 0, 0.28);
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 4px;
+                padding: 8px 10px;
+                margin: 6px 0 12px 0;
+            }
+            .tpbi-row {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                flex-wrap: wrap;
+                margin-bottom: 6px;
+            }
+            .tpbi-row:last-child { margin-bottom: 0; }
+            .tpbi-badge {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                background: rgba(40, 167, 69, 0.18);
+                border: 1px solid rgba(40, 167, 69, 0.45);
+                color: #8ff0a4;
+                font-family: monospace;
+                font-size: 11.5px;
+                font-weight: 700;
+                padding: 1px 6px;
+                border-radius: 3px;
+            }
+            .tpbi-badge.muted {
+                background: rgba(255, 255, 255, 0.07);
+                border-color: rgba(255, 255, 255, 0.16);
+                color: #ccc;
+                font-family: inherit;
+                font-weight: 600;
+            }
+            .tpbi-btn {
+                cursor: pointer;
+                background: linear-gradient(180deg, #2f5e27 0%, #1e3f19 100%);
+                border: 1px solid #4e8c42;
+                color: #e9f7e6;
+                border-radius: 3px;
+                padding: 4px 9px;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            .tpbi-btn:hover { filter: brightness(1.15); }
+            .tpbi-btn.secondary {
+                background: linear-gradient(180deg, #3a3a3a 0%, #242424 100%);
+                border-color: #666;
+                color: #ddd;
+            }
+            .tpbi-btn.danger {
+                background: linear-gradient(180deg, #6d2222 0%, #461414 100%);
+                border-color: #a33a3a;
+                color: #ffdada;
+            }
+            .tpbi-input, .tpbi-select {
+                background: #141414;
+                border: 1px solid #525252;
+                color: #f0f0f0;
+                border-radius: 3px;
+                padding: 4px 7px;
+                font-size: 12px;
+                outline: none;
+            }
+            .tpbi-input:focus, .tpbi-select:focus { border-color: #6abf59; }
+            .tpbi-label {
+                display: flex;
+                flex-direction: column;
+                gap: 3px;
+                font-size: 11px;
+                color: #b8b8b8;
+            }
+            .tpbi-check-row {
+                display: flex;
+                align-items: center;
+                gap: 7px;
+                padding: 3px 0;
+                cursor: pointer;
+                user-select: none;
+                color: #ddd;
+            }
+            .tpbi-check-row input[type="checkbox"] {
+                accent-color: #3ca832;
+                width: 14px;
+                height: 14px;
+                cursor: pointer;
+                margin: 0;
+            }
+            .tpbi-slot-preview {
+                width: 34px;
+                height: 34px;
+                background: #1c1026;
+                border: 1px solid #9d4edd;
+                box-shadow: inset 0 0 6px rgba(157, 78, 221, 0.45);
+                border-radius: 3px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex-shrink: 0;
+                position: relative;
+                overflow: hidden;
+            }
+            .tpbi-slot-preview img {
+                width: 30px;
+                height: 30px;
+                object-fit: contain;
+            }
+            .tpbi-rules-list::-webkit-scrollbar,
+            .tpbi-eq-list::-webkit-scrollbar,
+            .tpbi-picker-grid::-webkit-scrollbar { width: 6px; }
+            .tpbi-rules-list::-webkit-scrollbar-track,
+            .tpbi-eq-list::-webkit-scrollbar-track,
+            .tpbi-picker-grid::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.35); border-radius: 3px; }
+            .tpbi-rules-list::-webkit-scrollbar-thumb,
+            .tpbi-eq-list::-webkit-scrollbar-thumb,
+            .tpbi-picker-grid::-webkit-scrollbar-thumb { background: #555; border-radius: 3px; }
+
+            .tpbi-picker-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+                gap: 5px;
+                max-height: 185px;
+                overflow-y: auto;
+                scrollbar-width: thin;
+                scrollbar-color: #555 rgba(0,0,0,0.35);
+                padding: 4px;
+                background: rgba(0, 0, 0, 0.25);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 3px;
+                margin-top: 6px;
+            }
+            .tpbi-picker-item {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 3px 6px;
+                background: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.09);
+                border-radius: 3px;
+                cursor: pointer;
+                overflow: hidden;
+            }
+            .tpbi-picker-item:hover {
+                background: rgba(60, 168, 50, 0.2);
+                border-color: rgba(90, 200, 80, 0.5);
+            }
+            .tpbi-picker-item img {
+                width: 26px;
+                height: 26px;
+                object-fit: contain;
+                flex-shrink: 0;
+            }
+            .tpbi-picker-item .tpbi-pi-meta {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                font-size: 11px;
+                color: #e2e2e2;
+            }
+            .tpbi-picker-item .tpbi-pi-sub {
+                font-size: 9.5px;
+                color: #999;
+            }
+            .tpbi-rules-list, .tpbi-eq-list {
+                display: flex;
+                flex-direction: column;
+                gap: 5px;
+                max-height: 250px;
+                overflow-y: auto;
+                scrollbar-width: thin;
+                scrollbar-color: #555 rgba(0,0,0,0.35);
+                padding-right: 3px;
+            }
+            .tpbi-rule-item {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 6px 8px;
+                background: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 3px;
+            }
+            .tpbi-rule-info { flex: 1; min-width: 0; }
+            .tpbi-rule-title {
+                font-weight: 600;
+                color: #f1f1f1;
+                white-space: normal;
+                word-break: break-word;
+                line-height: 1.25;
+            }
+            .tpbi-rule-sub {
+                font-size: 10.5px;
+                color: #a8a8a8;
+                white-space: normal;
+                word-break: break-word;
+                line-height: 1.25;
+                margin-top: 2px;
+            }
+            .tpbi-tabs-bar {
+                display: flex;
+                gap: 4px;
+                margin-top: 6px;
+                flex-wrap: wrap;
+            }
+            .tpbi-tab-btn {
+                cursor: pointer;
+                padding: 3px 8px;
+                font-size: 11px;
+                border-radius: 3px;
+                background: #222;
+                border: 1px solid #484848;
+                color: #bbb;
+            }
+            .tpbi-tab-btn.active {
+                background: #284f22;
+                border-color: #5ca350;
+                color: #fff;
+                font-weight: 600;
+            }
+            .tpbi-toast {
+                font-size: 11px;
+                color: #8ff0a4;
+                margin-left: 4px;
+            }
+            .item.tpbi-eq-picked {
+                outline: 2px solid #5ce65c !important;
+                outline-offset: -1px;
+                box-shadow: 0 0 8px 2px rgba(92,230,92,0.75) !important;
+                z-index: 5;
+            }
+        `;
+        document.head.appendChild(styleEl);
+        updateDynamicCssVars();
+    }
+
+    function updateDynamicCssVars() {
+        const size = Math.max(24, Math.min(44, Number(cfg.iconScale) || 31));
+        const offset = Math.round((32 - size) / 2);
+        document.documentElement.style.setProperty('--tp-boss-icon-size', size + 'px');
+        document.documentElement.style.setProperty('--tp-boss-icon-offset', (size > 32 ? Math.max(-2, offset) : offset) + 'px');
+    }
+
+    // =========================================================================
+    // NAKŁADANIE GRAFIK / PODPISÓW NA PRZEDMIOTY (Z SYGNATURĄ DOM — ZERO ZBĘDNYCH MUTACJI)
+    // =========================================================================
+    function applyCooldownClasses(el, shouldApply) {
+        const pos = (shouldApply && cfg.enabled) ? (cfg.cooldownPos || 'br') : 'default';
+        if (el.__tpbiCdSig === pos) return;
+        el.__tpbiCdSig = pos;
+        el.classList.remove('tp-cd-corner', 'tp-cd-br', 'tp-cd-tr', 'tp-cd-tl', 'tp-cd-bl', 'tp-cd-hide');
+        if (pos === 'default') return;
+        if (pos === 'hide') el.classList.add('tp-cd-hide');
+        else el.classList.add('tp-cd-corner', 'tp-cd-' + pos);
+    }
+
+    function decorateDomItemElement(el, iconUrl, rule) {
+        if (!el || !rule) return;
+        const mode = getEffectiveMode(rule);
+        const showImg = (mode === 'icon' || mode === 'both') && Boolean(iconUrl);
+        const showText = mode === 'text' || mode === 'both';
+        const text = showText ? getRuleLabelText(rule) : '';
+        const color = rule.textColor || '#ffffff';
+        const st = cfg.visualStyle || 'vivid';
+        const sig = `${mode}|${showImg ? iconUrl : ''}|${text}|${color}|${st}`;
+
+        applyCooldownClasses(el, true);
+        if (el.__tpbiSig === sig) return;
+        el.__tpbiSig = sig;
+
+        el.classList.add('tp-boss-replaced');
+        el.classList.toggle('tp-mode-both', mode === 'both' && showImg);
+        el.classList.remove('tp-style-vivid', 'tp-style-pixel', 'tp-style-normal', 'tp-style-dimmed', 'tp-style-silhouette');
+        el.classList.add('tp-style-' + st);
+
+        let img = el.querySelector(':scope > img.tp-boss-icon');
+        if (showImg) {
+            if (!img) {
+                img = document.createElement('img');
+                img.className = 'tp-boss-icon';
+                img.draggable = false;
+                img.alt = '';
+                const canvasIcon = el.querySelector(':scope > canvas.canvas-icon');
+                if (canvasIcon && canvasIcon.nextSibling) el.insertBefore(img, canvasIcon.nextSibling);
+                else el.appendChild(img);
+            }
+            if (img.getAttribute('src') !== iconUrl) img.setAttribute('src', iconUrl);
+        } else if (img) {
+            img.remove();
+        }
+
+        let lbl = el.querySelector(':scope > span.tp-boss-label');
+        if (showText) {
+            if (!lbl) {
+                lbl = document.createElement('span');
+                lbl.className = 'tp-boss-label';
+                el.appendChild(lbl);
+            }
+            lbl.textContent = text;
+            lbl.style.color = color;
+            lbl.style.fontSize = computeLabelFontSize(text, mode === 'both' && showImg);
+        } else if (lbl) {
+            lbl.remove();
+        }
+    }
+
+    function cleanDomItemElement(el, keepCornerCd) {
+        if (!el) return;
+        applyCooldownClasses(el, Boolean(keepCornerCd));
+        if (!el.__tpbiSig) return;
+        el.__tpbiSig = null;
+
+        el.classList.remove(
+            'tp-boss-replaced',
+            'tp-mode-both',
+            'tp-style-vivid',
+            'tp-style-pixel',
+            'tp-style-normal',
+            'tp-style-dimmed',
+            'tp-style-silhouette'
+        );
+        const img = el.querySelector(':scope > img.tp-boss-icon');
+        if (img) img.remove();
+        const lbl = el.querySelector(':scope > span.tp-boss-label');
+        if (lbl) lbl.remove();
+    }
+
+    function processSingleItem(item) {
+        if (!item || item.id == null) return;
+        const tpInfo = extractTeleportInfo(item);
+        // Szybkie wyjście dla przedmiotów niebędących teleportami (zero operacji DOM!)
+        if (!tpInfo) {
+            if (item.$ && item.$[0] && item.$[0].__tpbiSig) cleanDomItemElement(item.$[0], false);
+            return;
+        }
+
+        const rule = findMatchingRule(tpInfo);
+        const fullUrl = rule ? resolveIconUrl(rule.icon) : '';
+        const keepCd = Boolean(cfg.cooldownAllTps);
+
+        if (item.$ && item.$[0]) {
+            if (rule) decorateDomItemElement(item.$[0], fullUrl, rule);
+            else cleanDomItemElement(item.$[0], keepCd);
+        }
+
+        try {
+            const cachedViews = uw.Engine?.items?.getAllViewsById?.(item.id);
+            if (Array.isArray(cachedViews)) {
+                for (let i = 0; i < cachedViews.length; i++) {
+                    const el = cachedViews[i] && cachedViews[i][0];
+                    if (!el) continue;
+                    if (rule) decorateDomItemElement(el, fullUrl, rule);
+                    else cleanDomItemElement(el, keepCd);
+                }
+            }
+        } catch (_) {}
+    }
+
+    function getAllTeleportCapableItems() {
+        const out = new Map();
+        const eng = uw.Engine;
+        if (!eng || !eng.items) return [];
+
+        try {
+            const hItems = eng.heroEquipment?.getHItems?.();
+            if (hItems && typeof hItems === 'object') {
+                for (const k in hItems) {
+                    const it = hItems[k];
+                    if (it && it.id != null) out.set(String(it.id), it);
+                }
+            }
+        } catch (_) {}
+
+        const locs = ['g', 'd', 'c'];
+        for (let i = 0; i < locs.length; i++) {
+            try {
+                const list = eng.items.fetchLocationItems?.(locs[i]);
+                if (Array.isArray(list)) {
+                    for (let j = 0; j < list.length; j++) {
+                        const it = list[j];
+                        if (it && it.id != null) out.set(String(it.id), it);
+                    }
+                }
+            } catch (_) {}
+        }
+
+        return Array.from(out.values());
+    }
+
+    function refreshAllItems() {
+        updateDynamicCssVars();
+        const items = getAllTeleportCapableItems();
+        for (let i = 0; i < items.length; i++) {
+            processSingleItem(items[i]);
+        }
+    }
+
+    // =========================================================================
+    // POBIERANIE MOBKÓW Z AKTUALNEJ MAPY (TYLKO NA ŻĄDANIE W USTAWIENIACH)
+    // =========================================================================
+    function getNpcWtLabel(wt) {
+        const n = Number(wt);
+        if (isNaN(n)) return 'NPC';
+        if (n > 99) return 'Tytan';
+        if (n >= 90) return 'Kolos';
+        if (n >= 80) return 'Heros';
+        if (n >= 20) return 'E2';
+        if (n >= 10) return 'Elita';
+        return 'NPC';
+    }
+
+    function getCurrentMapNpcs() {
+        const result = [];
+        const eng = uw.Engine;
+        if (!eng || !eng.npcs || typeof eng.npcs.check !== 'function') return result;
+
+        try {
+            const npcsObj = eng.npcs.check();
+            if (!npcsObj) return result;
+            const seenKeys = new Set();
+
+            Object.values(npcsObj).forEach(npc => {
+                const d = npc && npc.d ? npc.d : npc;
+                if (!d || !d.nick || d.type === 4) return;
+
+                let iconPath = '';
+                if (typeof d.icon === 'string' && d.icon) iconPath = d.icon;
+                else if (d.icon != null && eng.npcIconManager?.getNpcIcon) {
+                    iconPath = eng.npcIconManager.getNpcIcon(d.icon) || '';
+                }
+                if (!iconPath || iconPath.includes('nic32x32')) return;
+
+                const fullIcon = resolveIconUrl(iconPath);
+                const key = `${d.nick}|${fullIcon}`;
+                if (seenKeys.has(key)) return;
+                seenKeys.add(key);
+
+                const wt = Number(d.wt ?? 0);
+                result.push({
+                    name: d.nick,
+                    lvl: d.lvl || '',
+                    wt: isNaN(wt) ? 0 : wt,
+                    cat: getNpcWtLabel(wt),
+                    icon: fullIcon
+                });
+            });
+        } catch (_) {}
+
+        result.sort((a, b) => (b.wt - a.wt) || (Number(b.lvl || 0) - Number(a.lvl || 0)));
+        return result;
+    }
+
+    // =========================================================================
+    // OKNO USTAWIEŃ W SETTINGS
+    // =========================================================================
+    let settingsInjected = false;
+    let paneEl = null;
+    let activePickerSource = 'Tytan'; // 'Tytan' | 'Kolos' | 'E2' | 'Heros' | 'map'
+    let editingRuleId = null;
+    let editingOriginalSnapshot = null;
+
+    function getCurrentMapData() {
+        const d = uw.Engine?.map?.d;
+        if (!d || d.id == null) return null;
+        return {
+            id: String(d.id),
+            name: String(d.name || '')
+        };
+    }
+
+    function getDetectedPlayerTeleports() {
+        const items = getAllTeleportCapableItems();
+        const grouped = new Map();
+
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            const tp = extractTeleportInfo(it);
+            if (!tp) continue;
+            const key = `${tp.kind}|${tp.mapId}`;
+            if (!grouped.has(key)) {
+                grouped.set(key, {
+                    itemName: it.name || 'Teleport',
+                    kind: tp.kind,
+                    mapId: tp.mapId,
+                    mapName: tp.mapName || `Mapa #${tp.mapId}`
+                });
+            }
+        }
+
+        return Array.from(grouped.values()).sort((a, b) => {
+            if (a.kind !== b.kind) return a.kind === 'custom_teleport' ? -1 : 1;
+            return a.mapName.localeCompare(b.mapName);
+        });
+    }
+
+    function notifyRightScrollUpdate() {
+        try {
+            const settingsContent = uw.Engine?.settings?.getContent?.()?.[0] || document.querySelector('.settings-window');
+            if (!settingsContent || !uw.$) return;
+            const rightScroll = settingsContent.querySelector('.hero-options-config .right-scroll');
+            if (rightScroll) uw.$(rightScroll).trigger('update');
+            const leftScroll = settingsContent.querySelector('.hero-options-config .left-scroll');
+            if (leftScroll) uw.$(leftScroll).trigger('update');
+        } catch (_) {}
+    }
+
+    function buildSettingsPaneHtml() {
+        return `
+            <div class="opt-header interface-element-header-3">Ustawienia wyglądu kamyków</div>
+            <div class="tpbi-card">
+                <label class="tpbi-check-row">
+                    <input type="checkbox" id="tpbi-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
+                    <span>Włącz podpisy i grafiki na kamykach</span>
+                </label>
+
+                <div class="tpbi-row" style="margin-top:8px;">
+                    <label class="tpbi-label">
+                        <span>Wygląd grafiki:</span>
+                        <select class="tpbi-select" id="tpbi-sel-style">
+                            <option value="vivid" ${cfg.visualStyle === 'vivid' ? 'selected' : ''}>Wyraźna z obrysem</option>
+                            <option value="pixel" ${cfg.visualStyle === 'pixel' ? 'selected' : ''}>Ostra (piksele)</option>
+                            <option value="normal" ${cfg.visualStyle === 'normal' ? 'selected' : ''}>Zwykła</option>
+                            <option value="dimmed" ${cfg.visualStyle === 'dimmed' ? 'selected' : ''}>Przyciemniona</option>
+                            <option value="silhouette" ${cfg.visualStyle === 'silhouette' ? 'selected' : ''}>Sylwetka</option>
+                        </select>
+                    </label>
+                    <label class="tpbi-label">
+                        <span>Powiększenie (24–44 px):</span>
+                        <input type="number" min="24" max="44" step="1" class="tpbi-input" id="tpbi-inp-scale" value="${Number(cfg.iconScale) || 31}" style="width:74px;">
+                    </label>
+                </div>
+
+                <div class="tpbi-row" style="margin-top:6px;">
+                    <label class="tpbi-label">
+                        <span>Liczba czasu odnowienia (cooldown):</span>
+                        <select class="tpbi-select" id="tpbi-sel-cd-pos">
+                            <option value="br" ${cfg.cooldownPos === 'br' ? 'selected' : ''}>Mała — prawy dolny róg</option>
+                            <option value="tr" ${cfg.cooldownPos === 'tr' ? 'selected' : ''}>Mała — prawy górny róg</option>
+                            <option value="tl" ${cfg.cooldownPos === 'tl' ? 'selected' : ''}>Mała — lewy górny róg</option>
+                            <option value="bl" ${cfg.cooldownPos === 'bl' ? 'selected' : ''}>Mała — lewy dolny róg</option>
+                            <option value="hide" ${cfg.cooldownPos === 'hide' ? 'selected' : ''}>Ukryta na ikonie (widoczna w dymku)</option>
+                            <option value="default" ${cfg.cooldownPos === 'default' ? 'selected' : ''}>Domyślna (duża na środku)</option>
+                        </select>
+                    </label>
+                </div>
+
+                <label class="tpbi-check-row" style="margin-top:4px;">
+                    <input type="checkbox" id="tpbi-chk-cd-all" ${cfg.cooldownAllTps ? 'checked' : ''}>
+                    <span>Zmniejsz cooldown do rogu też na pozostałych kamykach</span>
+                </label>
+
+                <label class="tpbi-check-row" style="margin-top:4px;">
+                    <input type="checkbox" id="tpbi-chk-click-eq" ${cfg.clickEqToEdit ? 'checked' : ''}>
+                    <span>Kliknięcie kamyka w EQ otwiera go w edytorze (tylko gdy to okno jest otwarte — kamyk się wtedy nie użyje)</span>
+                </label>
+
+                <div class="tpbi-row" style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(255,255,255,0.08);">
+                    <span style="font-size:11px;color:#bbb;">Ustaw wszędzie na zapisanych kamykach:</span>
+                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="icon">Grafika</button>
+                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="text">Tekst</button>
+                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="both">Grafika + tekst</button>
+                    <span class="tpbi-toast" id="tpbi-bulk-toast"></span>
+                </div>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Twoje kamyki i zwoje w EQ / depozycie</div>
+            <div class="tpbi-card">
+                <div class="tpbi-row" style="justify-content:space-between;margin-bottom:6px;">
+                    <span style="font-size:11px;color:#aaa;">Kliknij „Wybierz” albo po prostu kliknij kamyk w EQ:</span>
+                    <input type="text" class="tpbi-input" id="tpbi-inp-eq-search" placeholder="Szukaj mapy / ID..." style="width:145px;padding:3px 6px;font-size:11px;">
+                </div>
+                <div class="tpbi-eq-list" id="tpbi-eq-tp-list"></div>
+            </div>
+
+            <div class="opt-header interface-element-header-3" id="tpbi-form-header">Edytor kamyka</div>
+            <div class="tpbi-card">
+                <div class="tpbi-row" style="justify-content:space-between;padding-bottom:7px;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.08);">
+                    <span style="font-size:11.5px;">
+                        Obecna mapa: <span class="tpbi-badge muted" id="tpbi-cur-map-name">—</span>
+                        <span class="tpbi-badge" id="tpbi-cur-map-id" style="margin-left:3px;">—</span>
+                    </span>
+                    <div style="display:flex;gap:5px;align-items:center;">
+                        <button type="button" class="tpbi-btn" id="tpbi-btn-use-current">Wstaw obecną mapę</button>
+                        <button type="button" class="tpbi-btn secondary" id="tpbi-btn-copy-id">Kopiuj ID</button>
+                    </div>
+                </div>
+                <div class="tpbi-toast" id="tpbi-eq-pick-toast" style="margin:-3px 0 6px 0;min-height:0;"></div>
+
+                <div class="tpbi-row">
+                    <label class="tpbi-label" style="width:85px;">
+                        <span>ID mapy:</span>
+                        <input type="text" class="tpbi-input" id="tpbi-inp-mapid" placeholder="np. 3765">
+                    </label>
+                    <label class="tpbi-label" style="flex:1;min-width:135px;">
+                        <span>Nazwa mapy (pomocniczo):</span>
+                        <input type="text" class="tpbi-input" id="tpbi-inp-mapname" placeholder="np. Centaur Valley">
+                    </label>
+                    <label class="tpbi-label" style="width:135px;">
+                        <span>Pokazuj na kamyku:</span>
+                        <select class="tpbi-select" id="tpbi-sel-rule-mode">
+                            <option value="icon">Grafika</option>
+                            <option value="text">Tekst</option>
+                            <option value="both">Grafika + tekst</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div class="tpbi-row" style="margin-top:6px;">
+                    <label class="tpbi-label" style="flex:1;min-width:140px;">
+                        <span>Tekst / nazwa (np. BERG, MAGUA):</span>
+                        <input type="text" class="tpbi-input" id="tpbi-inp-bossname" placeholder="np. BERG / Magua">
+                    </label>
+                    <label class="tpbi-label" style="width:74px;">
+                        <span>Kolor tekstu:</span>
+                        <input type="color" class="tpbi-input" id="tpbi-inp-textcolor" value="#ffffff" style="padding:1px 3px;height:26px;cursor:pointer;">
+                    </label>
+                </div>
+
+                <div class="tpbi-row" style="align-items:flex-end;margin-top:6px;">
+                    <div class="tpbi-slot-preview" id="tpbi-slot-preview-box" title="Podgląd slotu 32x32">
+                        <img id="tpbi-img-preview" src="" alt="" style="display:none;">
+                        <span class="tp-boss-label" id="tpbi-lbl-preview" style="display:none;"></span>
+                    </div>
+                    <label class="tpbi-label" style="flex:1;min-width:180px;">
+                        <span>Link lub ścieżka grafiki (opcjonalne przy tekście):</span>
+                        <input type="text" class="tpbi-input" id="tpbi-inp-icon" placeholder="https://... lub e2/nazwa.gif">
+                    </label>
+                    <button type="button" class="tpbi-btn" id="tpbi-btn-save-rule">Zapisz</button>
+                    <button type="button" class="tpbi-btn secondary" id="tpbi-btn-new-rule" style="display:none;">+ Nowy</button>
+                    <button type="button" class="tpbi-btn danger" id="tpbi-btn-cancel-edit" style="display:none;">Cofnij</button>
+                </div>
+
+                <div class="tpbi-row" style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(255,255,255,0.08);">
+                    <label class="tpbi-label" style="flex:1;min-width:155px;">
+                        <span>Wygląd grafiki (zmiana na żywo):</span>
+                        <select class="tpbi-select" id="tpbi-sel-style-quick">
+                            <option value="vivid" ${cfg.visualStyle === 'vivid' ? 'selected' : ''}>Wyraźna z obrysem</option>
+                            <option value="pixel" ${cfg.visualStyle === 'pixel' ? 'selected' : ''}>Ostra (piksele)</option>
+                            <option value="normal" ${cfg.visualStyle === 'normal' ? 'selected' : ''}>Zwykła</option>
+                            <option value="dimmed" ${cfg.visualStyle === 'dimmed' ? 'selected' : ''}>Przyciemniona</option>
+                            <option value="silhouette" ${cfg.visualStyle === 'silhouette' ? 'selected' : ''}>Sylwetka</option>
+                        </select>
+                    </label>
+                    <label class="tpbi-label" style="width:120px;">
+                        <span>Powiększenie:</span>
+                        <input type="range" min="24" max="44" step="1" id="tpbi-rng-scale-quick" value="${Number(cfg.iconScale) || 31}" style="cursor:pointer;accent-color:#4e8c42;">
+                    </label>
+                </div>
+
+                <div class="tpbi-row" style="margin-top:3px;min-height:15px;">
+                    <span class="tpbi-toast" id="tpbi-save-toast" style="margin-left:0;"></span>
+                </div>
+
+                <div style="margin-top:8px;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;">
+                    <div class="tpbi-row" style="justify-content:space-between;">
+                        <span style="font-size:11px;color:#bbb;font-weight:600;">Wybierz grafikę bossa (szukaj po lvl, np. 204 lub 190-210, albo nazwie):</span>
+                        <input type="text" class="tpbi-input" id="tpbi-inp-picker-search" placeholder="Lvl (np. 204) lub nazwa..." style="width:165px;padding:3px 6px;font-size:11px;">
+                    </div>
+                    <div class="tpbi-tabs-bar">
+                        <button type="button" class="tpbi-tab-btn active" data-src="Tytan">Tytani (11)</button>
+                        <button type="button" class="tpbi-tab-btn" data-src="Kolos">Kolosy (10)</button>
+                        <button type="button" class="tpbi-tab-btn" data-src="E2">Elity II (108)</button>
+                        <button type="button" class="tpbi-tab-btn" data-src="Heros">Herosi (22)</button>
+                        <button type="button" class="tpbi-tab-btn" data-src="map">Na mapie</button>
+                    </div>
+                    <div class="tpbi-picker-grid" id="tpbi-picker-grid"></div>
+                </div>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Zapisane kamyki (<span id="tpbi-rules-count">0</span>)</div>
+            <div class="tpbi-card">
+                <div class="tpbi-rules-list" id="tpbi-rules-list"></div>
+                <div class="tpbi-row" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);">
+                    <button type="button" class="tpbi-btn secondary" id="tpbi-btn-export">Eksportuj JSON</button>
+                    <button type="button" class="tpbi-btn secondary" id="tpbi-btn-import">Importuj JSON</button>
+                    <span class="tpbi-toast" id="tpbi-io-toast"></span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderMiniSlotHtml(rule, fallbackBadge) {
+        if (!rule) return `<span style="font-size:9px;color:#888;">${escHtml(fallbackBadge || 'TP')}</span>`;
+        const mode = getEffectiveMode(rule);
+        const url = rule.icon ? resolveIconUrl(rule.icon) : '';
+        const showImg = (mode === 'icon' || mode === 'both') && Boolean(url);
+        const showText = mode === 'text' || mode === 'both';
+        const text = getRuleLabelText(rule);
+        const fSize = computeLabelFontSize(text, mode === 'both' && showImg);
+        const color = rule.textColor || '#ffffff';
+
+        return `
+            ${showImg ? `<img src="${escHtml(url)}" loading="lazy" decoding="async" alt="">` : ''}
+            ${showText ? `<span class="tp-boss-label" style="color:${escHtml(color)};font-size:${fSize};${mode === 'both' && showImg ? 'bottom:auto;max-height:14px;background:rgba(0,0,0,0.48);' : ''}">${escHtml(text)}</span>` : ''}
+        `;
+    }
+
+    function showToast(elId, msg) {
+        if (!paneEl) return;
+        const el = paneEl.querySelector('#' + elId);
+        if (!el) return;
+        el.textContent = msg;
+        clearTimeout(el._timer);
+        el._timer = setTimeout(() => { el.textContent = ''; }, 2600);
+    }
+
+    function refreshCurrentMapBar() {
+        if (!paneEl) return;
+        const m = getCurrentMapData();
+        const idEl = paneEl.querySelector('#tpbi-cur-map-id');
+        const nameEl = paneEl.querySelector('#tpbi-cur-map-name');
+        if (!idEl || !nameEl) return;
+
+        if (m) {
+            idEl.textContent = 'ID: ' + m.id;
+            nameEl.textContent = m.name || ('Mapa #' + m.id);
+        } else {
+            idEl.textContent = '—';
+            nameEl.textContent = '—';
+        }
+    }
+
+    function refreshEqTeleportsList() {
+        if (!paneEl) return;
+        const listEl = paneEl.querySelector('#tpbi-eq-tp-list');
+        if (!listEl) return;
+
+        const q = (paneEl.querySelector('#tpbi-inp-eq-search')?.value || '').trim().toLowerCase();
+        const allTps = getDetectedPlayerTeleports();
+        const tps = q
+            ? allTps.filter(tp =>
+                String(tp.mapName).toLowerCase().includes(q) ||
+                String(tp.mapId).toLowerCase().includes(q) ||
+                String(tp.itemName).toLowerCase().includes(q)
+            )
+            : allTps;
+
+        if (!tps.length) {
+            listEl.innerHTML = `<div style="color:#888;font-size:11px;padding:4px 0;">${q ? 'Brak kamyków pasujących do filtra.' : 'Brak kamyków/zwojów z wpisaną mapą w otwartych torbach.'}</div>`;
+            return;
+        }
+
+        listEl.innerHTML = tps.map((tp, idx) => {
+            const matched = findMatchingRule(tp);
+            const badgeKind = tp.kind === 'custom_teleport' ? 'KCS' : 'TP';
+            return `
+                <div class="tpbi-rule-item" title="${escHtml(tp.mapName)} (ID: ${escHtml(tp.mapId)})">
+                    <div class="tpbi-slot-preview" style="width:30px;height:30px;">
+                        ${renderMiniSlotHtml(matched, badgeKind)}
+                    </div>
+                    <div class="tpbi-rule-info">
+                        <div class="tpbi-rule-title">
+                            <span class="tpbi-badge" style="font-size:10.5px;padding:1px 5px;margin-right:4px;">ID: ${escHtml(tp.mapId)}</span>
+                            ${escHtml(tp.mapName)}
+                        </div>
+                        <div class="tpbi-rule-sub">${escHtml(tp.itemName)}${matched ? ` • <b>${escHtml(getRuleLabelText(matched) || 'Przypisano')}</b>` : ''}</div>
+                    </div>
+                    <button type="button" class="tpbi-btn secondary tpbi-pick-eq-tp" data-idx="${idx}">Wybierz</button>
+                </div>
+            `;
+        }).join('');
+
+        listEl.querySelectorAll('.tpbi-pick-eq-tp').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const tp = tps[Number(btn.dataset.idx)];
+                if (tp) fillFormWithMap(tp.mapId, tp.mapName);
+            });
+        });
+    }
+
+    function scrollToEditor() {
+        try {
+            if (!paneEl) return;
+            const formHeader = paneEl.querySelector('#tpbi-form-header');
+            const settingsContent = uw.Engine?.settings?.getContent?.()?.[0] || document.querySelector('.settings-window');
+            const rightScroll = settingsContent?.querySelector('.hero-options-config .right-scroll');
+            if (rightScroll && formHeader && uw.$) {
+                uw.$(rightScroll).trigger('scrollToElement', [formHeader]);
+            }
+        } catch (_) {}
+    }
+
+    function applyLiveDraftWhileEditing() {
+        if (!paneEl || !editingRuleId) return;
+        const idx = rules.findIndex(r => r.id === editingRuleId);
+        if (idx === -1) return;
+
+        const mapId = paneEl.querySelector('#tpbi-inp-mapid').value.trim();
+        const mapName = paneEl.querySelector('#tpbi-inp-mapname').value.trim();
+        const bossName = paneEl.querySelector('#tpbi-inp-bossname').value.trim();
+        const icon = paneEl.querySelector('#tpbi-inp-icon').value.trim();
+        const rawMode = paneEl.querySelector('#tpbi-sel-rule-mode').value || 'icon';
+        const textColor = paneEl.querySelector('#tpbi-inp-textcolor').value || '#ffffff';
+        const displayMode = (!icon && rawMode !== 'text') ? 'text' : rawMode;
+        const finalBossName = bossName || mapName || ('Mapa #' + mapId);
+
+        rules[idx] = Object.assign({}, rules[idx], {
+            mapId,
+            mapName,
+            bossName: finalBossName,
+            icon,
+            displayMode,
+            textColor
+        });
+        rebuildRulesIndex();
+        refreshAllItems();
+    }
+
+    function updateFormPreview() {
+        if (!paneEl) return;
+        const box = paneEl.querySelector('#tpbi-slot-preview-box');
+        const inpIcon = paneEl.querySelector('#tpbi-inp-icon');
+        const inpBoss = paneEl.querySelector('#tpbi-inp-bossname');
+        const inpMapName = paneEl.querySelector('#tpbi-inp-mapname');
+        const inpMapId = paneEl.querySelector('#tpbi-inp-mapid');
+        const selMode = paneEl.querySelector('#tpbi-sel-rule-mode');
+        const inpColor = paneEl.querySelector('#tpbi-inp-textcolor');
+        const img = paneEl.querySelector('#tpbi-img-preview');
+        const lbl = paneEl.querySelector('#tpbi-lbl-preview');
+        if (!box || !inpIcon || !img || !lbl) return;
+
+        const url = resolveIconUrl(inpIcon.value);
+        const modeVal = selMode ? selMode.value : 'icon';
+        const effective = (modeVal === 'icon' && !url) ? 'text' : modeVal;
+        const showImg = (effective === 'icon' || effective === 'both') && Boolean(url);
+        const showText = effective === 'text' || effective === 'both';
+        const text = (inpBoss?.value || inpMapName?.value || (inpMapId?.value ? '#' + inpMapId.value : '') || '').trim();
+
+        box.classList.toggle('tp-mode-both', effective === 'both' && showImg);
+
+        if (showImg) {
+            img.src = url;
+            img.style.display = 'block';
+        } else {
+            img.removeAttribute('src');
+            img.style.display = 'none';
+        }
+
+        if (showText && text) {
+            lbl.textContent = text;
+            lbl.style.color = inpColor?.value || '#ffffff';
+            lbl.style.fontSize = computeLabelFontSize(text, effective === 'both' && showImg);
+            lbl.style.display = 'flex';
+        } else {
+            lbl.textContent = '';
+            lbl.style.display = 'none';
+        }
+
+        applyLiveDraftWhileEditing();
+    }
+
+    function fillFormWithMap(mapId, mapName) {
+        if (!paneEl) return;
+        const existing = mapId ? rules.find(r => String(r.mapId) === String(mapId)) : null;
+        if (existing) {
+            startEditRule(existing, true);
+        } else {
+            resetForm(false);
+            const idInp = paneEl.querySelector('#tpbi-inp-mapid');
+            const nameInp = paneEl.querySelector('#tpbi-inp-mapname');
+            if (idInp) idInp.value = mapId || '';
+            if (nameInp) nameInp.value = mapName || '';
+            updateFormPreview();
+            scrollToEditor();
+            idInp?.focus();
+        }
+        notifyRightScrollUpdate();
+    }
+
+    function startEditRule(rule, doScroll = false) {
+        if (!paneEl || !rule) return;
+        if (editingRuleId && editingRuleId !== rule.id && editingOriginalSnapshot) {
+            const prevIdx = rules.findIndex(r => r.id === editingRuleId);
+            if (prevIdx !== -1) rules[prevIdx] = Object.assign({}, editingOriginalSnapshot);
+            rebuildRulesIndex();
+        }
+        editingRuleId = rule.id;
+        editingOriginalSnapshot = Object.assign({}, rule);
+
+        paneEl.querySelector('#tpbi-inp-mapid').value = rule.mapId || '';
+        paneEl.querySelector('#tpbi-inp-mapname').value = rule.mapName || '';
+        paneEl.querySelector('#tpbi-inp-bossname').value = rule.bossName || '';
+        paneEl.querySelector('#tpbi-inp-icon').value = rule.icon || '';
+        paneEl.querySelector('#tpbi-sel-rule-mode').value = rule.displayMode || (rule.icon ? 'icon' : 'text');
+        paneEl.querySelector('#tpbi-inp-textcolor').value = rule.textColor || '#ffffff';
+        paneEl.querySelector('#tpbi-form-header').textContent = `Edytor kamyka — ${getRuleLabelText(rule) || ('ID ' + rule.mapId)}`;
+        paneEl.querySelector('#tpbi-btn-save-rule').textContent = 'Zapisz zmiany';
+        paneEl.querySelector('#tpbi-btn-new-rule').style.display = '';
+        paneEl.querySelector('#tpbi-btn-cancel-edit').style.display = '';
+        updateFormPreview();
+        refreshRulesList();
+        if (doScroll) scrollToEditor();
+    }
+
+    function resetForm(revertUnsaved = false) {
+        if (!paneEl) return;
+        if (revertUnsaved && editingRuleId && editingOriginalSnapshot) {
+            const idx = rules.findIndex(r => r.id === editingRuleId);
+            if (idx !== -1) {
+                rules[idx] = Object.assign({}, editingOriginalSnapshot);
+                rebuildRulesIndex();
+                refreshAllItems();
+                refreshEqTeleportsList();
+            }
+        }
+        editingRuleId = null;
+        editingOriginalSnapshot = null;
+        paneEl.querySelector('#tpbi-inp-mapid').value = '';
+        paneEl.querySelector('#tpbi-inp-mapname').value = '';
+        paneEl.querySelector('#tpbi-inp-bossname').value = '';
+        paneEl.querySelector('#tpbi-inp-icon').value = '';
+        paneEl.querySelector('#tpbi-sel-rule-mode').value = 'icon';
+        paneEl.querySelector('#tpbi-inp-textcolor').value = '#ffffff';
+        paneEl.querySelector('#tpbi-form-header').textContent = 'Edytor kamyka';
+        paneEl.querySelector('#tpbi-btn-save-rule').textContent = 'Zapisz';
+        paneEl.querySelector('#tpbi-btn-new-rule').style.display = 'none';
+        paneEl.querySelector('#tpbi-btn-cancel-edit').style.display = 'none';
+        updateFormPreview();
+        refreshRulesList();
+    }
+
+    function refreshPickerGrid() {
+        if (!paneEl) return;
+        const grid = paneEl.querySelector('#tpbi-picker-grid');
+        const searchVal = (paneEl.querySelector('#tpbi-inp-picker-search')?.value || '').trim().toLowerCase();
+        if (!grid) return;
+
+        const buildPresetList = (catFilter) => BUILTIN_PRESETS
+            .filter(p => !catFilter || p.cat === catFilter)
+            .map(p => ({
+                name: p.name,
+                lvl: p.lvl || '',
+                cat: p.cat,
+                icon: resolveIconUrl(p.icon)
+            }));
+
+        // Obsługa wyszukiwania przedziału poziomów np. "190-210"
+        const rangeMatch = searchVal.match(/^(\d{1,3})\s*-\s*(\d{1,3})$/);
+
+        let items = [];
+        if (searchVal) {
+            const allCombined = [...buildPresetList(null), ...getCurrentMapNpcs()];
+            const seenKeys = new Set();
+            items = allCombined.filter(it => {
+                const k = `${it.name}|${it.icon}`;
+                if (seenKeys.has(k)) return false;
+                let matches = false;
+                if (rangeMatch) {
+                    const minL = Math.min(Number(rangeMatch[1]), Number(rangeMatch[2]));
+                    const maxL = Math.max(Number(rangeMatch[1]), Number(rangeMatch[2]));
+                    const lv = Number(it.lvl);
+                    matches = !isNaN(lv) && lv >= minL && lv <= maxL;
+                } else {
+                    matches =
+                        String(it.name).toLowerCase().includes(searchVal) ||
+                        String(it.lvl || '').toLowerCase().includes(searchVal) ||
+                        String(it.cat || '').toLowerCase().includes(searchVal);
+                }
+                if (matches) seenKeys.add(k);
+                return matches;
+            });
+        } else if (activePickerSource === 'map') {
+            items = getCurrentMapNpcs();
+        } else {
+            items = buildPresetList(activePickerSource);
+        }
+
+        if (!items.length) {
+            const emptyMsg = searchVal
+                ? 'Brak bossów pasujących do szukanego poziomu / nazwy.'
+                : activePickerSource === 'map'
+                    ? 'Brak wykrytych mobków na obecnej mapie.'
+                    : 'Brak wyników.';
+            grid.innerHTML = `<div style="grid-column:1/-1;color:#888;font-size:11px;padding:6px;">${emptyMsg}</div>`;
+            return;
+        }
+
+        grid.innerHTML = items.map((it, idx) => `
+            <div class="tpbi-picker-item" data-idx="${idx}" title="${escHtml(it.name)}${it.lvl ? ` (${escHtml(it.lvl)} lvl)` : ''}">
+                <img src="${escHtml(it.icon)}" loading="lazy" decoding="async" alt="">
+                <div style="min-width:0;">
+                    <div class="tpbi-pi-meta">${escHtml(it.name)}</div>
+                    <div class="tpbi-pi-sub">${escHtml(it.cat || '')}${it.lvl ? ` • ${escHtml(it.lvl)} lvl` : ''}</div>
+                </div>
+            </div>
+        `).join('');
+
+        grid.querySelectorAll('.tpbi-picker-item').forEach(card => {
+            card.addEventListener('click', () => {
+                const picked = items[Number(card.dataset.idx)];
+                if (!picked) return;
+                const iconInp = paneEl.querySelector('#tpbi-inp-icon');
+                const bossInp = paneEl.querySelector('#tpbi-inp-bossname');
+                if (iconInp) iconInp.value = picked.icon;
+                if (bossInp && (!bossInp.value.trim() || !editingRuleId)) {
+                    bossInp.value = picked.name;
+                }
+                updateFormPreview();
+            });
+        });
+    }
+
+    function refreshRulesList() {
+        if (!paneEl) return;
+        const listEl = paneEl.querySelector('#tpbi-rules-list');
+        const countEl = paneEl.querySelector('#tpbi-rules-count');
+        if (countEl) countEl.textContent = String(rules.length);
+        if (!listEl) return;
+
+        if (!rules.length) {
+            listEl.innerHTML = `<div style="color:#888;font-size:11px;padding:6px 0;">Brak zapisanych kamyków. Wybierz kamyk z listy wyżej lub wstaw obecną mapę w edytorze.</div>`;
+            return;
+        }
+
+        const modeLabels = { icon: 'Grafika', text: 'Tekst', both: 'Grafika + tekst' };
+
+        listEl.innerHTML = rules.map(r => {
+            const mLabel = modeLabels[r.displayMode || (r.icon ? 'icon' : 'text')] || 'Grafika';
+            const isEditingThis = editingRuleId === r.id;
+            return `
+                <div class="tpbi-rule-item" style="${isEditingThis ? 'border-color:#5ca350;background:rgba(60,168,50,0.14);' : ''}">
+                    <div class="tpbi-slot-preview">
+                        ${renderMiniSlotHtml(r, 'TP')}
+                    </div>
+                    <div class="tpbi-rule-info">
+                        <div class="tpbi-rule-title">
+                            <span class="tpbi-badge" style="font-size:10.5px;padding:1px 5px;margin-right:5px;">ID: ${escHtml(r.mapId)}</span>
+                            ${escHtml(getRuleLabelText(r) || 'Boss')}
+                            <span class="tpbi-badge muted" style="font-size:9.5px;padding:1px 5px;margin-left:4px;">${escHtml(mLabel)}</span>
+                        </div>
+                        ${r.mapName ? `<div class="tpbi-rule-sub">${escHtml(r.mapName)}</div>` : ''}
+                    </div>
+                    <button type="button" class="tpbi-btn secondary tpbi-edit-rule" data-id="${escHtml(r.id)}">${isEditingThis ? 'W edytorze' : 'Edytuj'}</button>
+                    <button type="button" class="tpbi-btn danger tpbi-del-rule" data-id="${escHtml(r.id)}">Usuń</button>
+                </div>
+            `;
+        }).join('');
+
+        listEl.querySelectorAll('.tpbi-edit-rule').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const rule = rules.find(x => x.id === btn.dataset.id);
+                if (rule) startEditRule(rule, true);
+            });
+        });
+
+        listEl.querySelectorAll('.tpbi-del-rule').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.dataset.id;
+                rules = rules.filter(x => x.id !== id);
+                if (editingRuleId === id) resetForm(false);
+                saveRules();
+                refreshRulesList();
+                refreshEqTeleportsList();
+                refreshAllItems();
+                notifyRightScrollUpdate();
+            });
+        });
+    }
+
+    function refreshWholeSettingsPane() {
+        if (!paneEl) return;
+        refreshCurrentMapBar();
+        refreshEqTeleportsList();
+        refreshPickerGrid();
+        refreshRulesList();
+        notifyRightScrollUpdate();
+    }
+
+    function bindPaneEvents() {
+        if (!paneEl) return;
+
+        // Obecna mapa przy edytorze
+        paneEl.querySelector('#tpbi-btn-use-current').addEventListener('click', () => {
+            const m = getCurrentMapData();
+            if (!m) return;
+            fillFormWithMap(m.id, m.name);
+            showToast('tpbi-save-toast', `Wstawiono mapę: ${m.name} (ID ${m.id})`);
+        });
+
+        paneEl.querySelector('#tpbi-btn-copy-id').addEventListener('click', () => {
+            const m = getCurrentMapData();
+            if (!m) return;
+            navigator.clipboard?.writeText(m.id).catch(() => {});
+            showToast('tpbi-save-toast', `Skopiowano ID: ${m.id}`);
+        });
+
+        // Checkboxy
+        const bindCheck = (sel, key) => {
+            const el = paneEl.querySelector(sel);
+            el.addEventListener('change', () => {
+                cfg[key] = el.checked;
+                saveCfg();
+                refreshAllItems();
+                refreshEqTeleportsList();
+            });
+        };
+        bindCheck('#tpbi-chk-enabled', 'enabled');
+        bindCheck('#tpbi-chk-cd-all', 'cooldownAllTps');
+        bindCheck('#tpbi-chk-click-eq', 'clickEqToEdit');
+
+        // Szybkie masowe ustawienie trybu na wszystkich zapisanych kamykach
+        paneEl.querySelectorAll('.tpbi-bulk-mode').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const targetMode = btn.dataset.mode;
+                if (!rules.length) {
+                    showToast('tpbi-bulk-toast', 'Brak zapisanych kamyków.');
+                    return;
+                }
+                rules.forEach(r => { r.displayMode = targetMode; });
+                if (editingRuleId) {
+                    paneEl.querySelector('#tpbi-sel-rule-mode').value = targetMode;
+                    if (editingOriginalSnapshot) editingOriginalSnapshot.displayMode = targetMode;
+                }
+                saveRules();
+                updateFormPreview();
+                refreshRulesList();
+                refreshEqTeleportsList();
+                refreshAllItems();
+                const names = { icon: 'Grafika', text: 'Tekst', both: 'Grafika + tekst' };
+                showToast('tpbi-bulk-toast', `✓ Ustawiono wszędzie: ${names[targetMode]}`);
+            });
+        });
+
+        // Synchronizacja wyglądu i powiększenia między górą a edytorem
+        const syncStyle = (val) => {
+            cfg.visualStyle = val;
+            const s1 = paneEl.querySelector('#tpbi-sel-style');
+            const s2 = paneEl.querySelector('#tpbi-sel-style-quick');
+            if (s1) s1.value = val;
+            if (s2) s2.value = val;
+            saveCfg();
+            refreshAllItems();
+        };
+        paneEl.querySelector('#tpbi-sel-style')?.addEventListener('change', (e) => syncStyle(e.target.value));
+        paneEl.querySelector('#tpbi-sel-style-quick')?.addEventListener('change', (e) => syncStyle(e.target.value));
+
+        const syncScale = (rawVal) => {
+            const val = Math.max(24, Math.min(44, Number(rawVal) || 31));
+            const i1 = paneEl.querySelector('#tpbi-inp-scale');
+            const r2 = paneEl.querySelector('#tpbi-rng-scale-quick');
+            if (i1) i1.value = String(val);
+            if (r2) r2.value = String(val);
+            cfg.iconScale = val;
+            saveCfg();
+            refreshAllItems();
+        };
+        paneEl.querySelector('#tpbi-inp-scale')?.addEventListener('change', (e) => syncScale(e.target.value));
+        paneEl.querySelector('#tpbi-rng-scale-quick')?.addEventListener('input', (e) => syncScale(e.target.value));
+
+        paneEl.querySelector('#tpbi-sel-cd-pos').addEventListener('change', (e) => {
+            cfg.cooldownPos = e.target.value;
+            saveCfg();
+            refreshAllItems();
+        });
+
+        paneEl.querySelector('#tpbi-inp-eq-search')?.addEventListener('input', refreshEqTeleportsList);
+
+        // Podgląd na żywo w formularzu i w EQ
+        ['#tpbi-inp-icon', '#tpbi-inp-bossname', '#tpbi-inp-mapname', '#tpbi-inp-mapid', '#tpbi-inp-textcolor'].forEach(sel => {
+            paneEl.querySelector(sel)?.addEventListener('input', updateFormPreview);
+        });
+        paneEl.querySelector('#tpbi-sel-rule-mode')?.addEventListener('change', updateFormPreview);
+
+        // Zakładki kategorii bossów
+        paneEl.querySelectorAll('.tpbi-tab-btn').forEach(tabBtn => {
+            tabBtn.addEventListener('click', () => {
+                paneEl.querySelectorAll('.tpbi-tab-btn').forEach(b => b.classList.remove('active'));
+                tabBtn.classList.add('active');
+                activePickerSource = tabBtn.dataset.src || 'Tytan';
+                refreshPickerGrid();
+                notifyRightScrollUpdate();
+            });
+        });
+
+        paneEl.querySelector('#tpbi-inp-picker-search').addEventListener('input', refreshPickerGrid);
+
+        // Zapis przypisania (pozostaje w edytorze do porównywania!)
+        paneEl.querySelector('#tpbi-btn-save-rule').addEventListener('click', () => {
+            const mapId = paneEl.querySelector('#tpbi-inp-mapid').value.trim();
+            const mapName = paneEl.querySelector('#tpbi-inp-mapname').value.trim();
+            const bossName = paneEl.querySelector('#tpbi-inp-bossname').value.trim();
+            const icon = paneEl.querySelector('#tpbi-inp-icon').value.trim();
+            const rawMode = paneEl.querySelector('#tpbi-sel-rule-mode').value || 'icon';
+            const textColor = paneEl.querySelector('#tpbi-inp-textcolor').value || '#ffffff';
+
+            if (!mapId) {
+                if (uw.message) uw.message('Podaj ID mapy (lub kliknij Wybierz przy kamyku / Wstaw obecną mapę)!');
+                return;
+            }
+
+            const displayMode = (!icon && rawMode !== 'text') ? 'text' : rawMode;
+            if (displayMode === 'icon' && !icon) {
+                if (uw.message) uw.message('Wybierz grafikę bossa lub zmień tryb na Tekst!');
+                return;
+            }
+            if (displayMode === 'text' && !bossName && !mapName) {
+                if (uw.message) uw.message('Wpisz tekst, który ma być widoczny na kamyku!');
+                return;
+            }
+
+            const finalBossName = bossName || mapName || ('#' + mapId);
+            const rulePayload = { mapId, mapName, bossName: finalBossName, icon, displayMode, textColor };
+
+            let savedRule = null;
+            if (editingRuleId) {
+                const idx = rules.findIndex(r => r.id === editingRuleId);
+                if (idx !== -1) {
+                    rules[idx] = Object.assign({}, rules[idx], rulePayload);
+                    savedRule = rules[idx];
+                }
+            } else {
+                const existingIdx = rules.findIndex(r => String(r.mapId) === mapId);
+                if (existingIdx !== -1) {
+                    rules[existingIdx] = Object.assign({}, rules[existingIdx], rulePayload);
+                    savedRule = rules[existingIdx];
+                } else {
+                    savedRule = Object.assign({
+                        id: 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                        enabled: true
+                    }, rulePayload);
+                    rules.unshift(savedRule);
+                }
+            }
+
+            saveRules();
+            if (savedRule) {
+                editingRuleId = savedRule.id;
+                editingOriginalSnapshot = Object.assign({}, savedRule);
+                paneEl.querySelector('#tpbi-sel-rule-mode').value = savedRule.displayMode;
+                paneEl.querySelector('#tpbi-form-header').textContent = `Edytor kamyka — ${getRuleLabelText(savedRule) || ('ID ' + savedRule.mapId)}`;
+                paneEl.querySelector('#tpbi-btn-save-rule').textContent = 'Zapisz zmiany';
+                paneEl.querySelector('#tpbi-btn-new-rule').style.display = '';
+                paneEl.querySelector('#tpbi-btn-cancel-edit').style.display = '';
+            }
+            refreshRulesList();
+            refreshEqTeleportsList();
+            refreshAllItems();
+            notifyRightScrollUpdate();
+            showToast('tpbi-save-toast', '✓ Zapisano! Możesz dalej porównywać lub kliknąć „+ Nowy”.');
+        });
+
+        paneEl.querySelector('#tpbi-btn-new-rule').addEventListener('click', () => resetForm(false));
+        paneEl.querySelector('#tpbi-btn-cancel-edit').addEventListener('click', () => {
+            resetForm(true);
+            showToast('tpbi-save-toast', 'Cofnięto zmiany.');
+        });
+
+        // Eksport / Import JSON
+        paneEl.querySelector('#tpbi-btn-export').addEventListener('click', () => {
+            const payload = JSON.stringify(rules, null, 2);
+            if (navigator.clipboard?.writeText) {
+                navigator.clipboard.writeText(payload)
+                    .then(() => showToast('tpbi-io-toast', 'Skopiowano JSON do schowka!'))
+                    .catch(() => prompt('Skopiuj JSON:', payload));
+            } else {
+                prompt('Skopiuj JSON:', payload);
+            }
+        });
+
+        paneEl.querySelector('#tpbi-btn-import').addEventListener('click', () => {
+            const raw = prompt('Wklej wyeksportowany JSON:');
+            if (!raw) return;
+            try {
+                const parsed = JSON.parse(raw);
+                if (!Array.isArray(parsed)) throw new Error('Nieprawidłowy format tablicy');
+                let added = 0;
+                parsed.forEach(item => {
+                    if (!item || !item.mapId) return;
+                    const mId = String(item.mapId).trim();
+                    const mName = String(item.mapName || '').trim();
+                    const bName = String(item.bossName || mName || ('#' + mId)).trim();
+                    const ic = String(item.icon || '').trim();
+                    if (!ic && !bName) return;
+                    const dMode = item.displayMode || (ic ? 'icon' : 'text');
+                    const tColor = String(item.textColor || '#ffffff').trim();
+                    const payload = { mapId: mId, mapName: mName, bossName: bName, icon: ic, displayMode: dMode, textColor: tColor };
+
+                    const existingIdx = rules.findIndex(r => String(r.mapId) === mId);
+                    if (existingIdx !== -1) {
+                        rules[existingIdx] = Object.assign({}, rules[existingIdx], payload);
+                    } else {
+                        rules.push(Object.assign({
+                            id: 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6) + '_' + added,
+                            enabled: true
+                        }, payload));
+                    }
+                    added++;
+                });
+                saveRules();
+                refreshRulesList();
+                refreshEqTeleportsList();
+                refreshAllItems();
+                showToast('tpbi-io-toast', `Zaimportowano: ${added}`);
+            } catch (err) {
+                alert('Błąd importu JSON: ' + err.message);
+            }
+        });
+    }
+
+    function tryInjectIntoSettingsWindow() {
+        if (settingsInjected) return true;
+        const eng = uw.Engine;
+        if (!eng || !eng.settings || typeof eng.settings.getContent !== 'function') return false;
+
+        const $content = eng.settings.getContent();
+        const rootEl = $content && $content[0] ? $content[0] : null;
+        if (!rootEl) return false;
+
+        const heroOpts = rootEl.querySelector('.hero-options-config');
+        if (!heroOpts) return false;
+
+        const itemsList = heroOpts.querySelector('.left-column .items-list');
+        const rightScrollPane = heroOpts.querySelector('.right-column .right-scroll .scroll-pane');
+        const sampleGroup = itemsList ? itemsList.querySelector('.divide-list-group') : null;
+        const sampleItem = itemsList ? itemsList.querySelector('.one-item-on-divide-list') : null;
+
+        if (!itemsList || !rightScrollPane || !sampleGroup || !sampleItem) return false;
+
+        const isEnglish = /margonem\.com$/i.test(location.hostname);
+        const groupTitle = isEnglish ? 'Addons' : 'Dodatki';
+        const tabTitle = isEnglish ? 'Teleport Icons' : 'Kamyki TP';
+
+        const customGroup = sampleGroup.cloneNode(false);
+        customGroup.className = 'divide-list-group group-id-TPBI_ADDONS active';
+        customGroup.setAttribute('group-id', 'TPBI_ADDONS');
+
+        const customHeader = sampleGroup.querySelector('.group-header').cloneNode(true);
+        const lbl = customHeader.querySelector('.label');
+        if (lbl) lbl.textContent = groupTitle;
+        const amt = customHeader.querySelector('.amount');
+        if (amt) amt.textContent = '1';
+
+        const customList = document.createElement('div');
+        customList.className = 'group-list';
+
+        const customMenuItem = sampleItem.cloneNode(true);
+        customMenuItem.classList.remove('active', 'hide');
+        customMenuItem.dataset.tabId = 'tp-boss-icons';
+        customMenuItem.setAttribute('subgroup-id', 'tp-boss-icons');
+        const itemNameEl = customMenuItem.querySelector('.name');
+        if (itemNameEl) itemNameEl.textContent = tabTitle;
+
+        customList.appendChild(customMenuItem);
+        customGroup.appendChild(customHeader);
+        customGroup.appendChild(customList);
+        itemsList.appendChild(customGroup);
+
+        customHeader.addEventListener('click', () => {
+            customGroup.classList.toggle('active');
+            notifyRightScrollUpdate();
+        });
+
+        paneEl = document.createElement('div');
+        paneEl.className = 'subgroup-content subgroup-tp-boss-icons tpbi-pane';
+        paneEl.style.display = 'none';
+        paneEl.innerHTML = buildSettingsPaneHtml();
+        bindPaneEvents();
+
+        const deactivateOurTab = () => {
+            customMenuItem.classList.remove('active');
+            if (paneEl.isConnected) paneEl.style.display = 'none';
+            rightScrollPane.querySelectorAll(':scope > .subgroup-content:not(.tpbi-pane)').forEach(el => {
+                el.style.display = '';
+            });
+        };
+
+        const activateOurTab = () => {
+            itemsList.querySelectorAll('.one-item-on-divide-list').forEach(el => el.classList.remove('active'));
+            customMenuItem.classList.add('active');
+            rightScrollPane.querySelectorAll(':scope > .subgroup-content:not(.tpbi-pane)').forEach(el => {
+                el.style.display = 'none';
+            });
+            if (!paneEl.isConnected) rightScrollPane.appendChild(paneEl);
+            paneEl.style.display = 'block';
+            refreshWholeSettingsPane();
+
+            try {
+                const rightScroll = heroOpts.querySelector('.right-scroll');
+                if (rightScroll && uw.$) {
+                    uw.$(rightScroll).trigger('update');
+                    uw.$(rightScroll).trigger('scrollTop');
+                }
+            } catch (_) {}
+        };
+
+        customMenuItem.addEventListener('click', (e) => {
+            e.stopPropagation();
+            activateOurTab();
+        });
+
+        itemsList.addEventListener('click', (e) => {
+            const clickedItem = e.target.closest('.one-item-on-divide-list');
+            if (clickedItem && clickedItem !== customMenuItem) {
+                deactivateOurTab();
+                setTimeout(notifyRightScrollUpdate, 0);
+            }
+        }, true);
+
+        const searchInput = heroOpts.querySelector('.search-in-left-column input');
+        if (searchInput) {
+            const filterOurMenu = () => {
+                const q = (searchInput.value || '').trim().toLowerCase();
+                const keywords = ['teleport', 'tp', 'kcs', 'kamyki', 'ikony', 'icons', 'boss', 'tytan', 'kolos', 'e2', 'heros', 'mapa', 'id', 'dodatki', 'addons'];
+                const match = !q || keywords.some(k => k.includes(q) || q.includes(k));
+                customMenuItem.classList.toggle('hide', !match);
+                customGroup.classList.toggle('hide', !match);
+                if (amt) amt.textContent = match ? '1' : '0';
+            };
+            searchInput.addEventListener('keyup', filterOurMenu);
+            const clearBtn = heroOpts.querySelector('.search-in-left-column .clear-btn, .search-in-left-column .x-btn');
+            if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(filterOurMenu, 20));
+        }
+
+        if (typeof eng.settings.open === 'function' && !eng.settings.open.__tpbiWrapped) {
+            const origOpen = eng.settings.open.bind(eng.settings);
+            const wrappedOpen = function (...args) {
+                const res = origOpen(...args);
+                if (customMenuItem.classList.contains('active')) refreshWholeSettingsPane();
+                return res;
+            };
+            wrappedOpen.__tpbiWrapped = true;
+            eng.settings.open = wrappedOpen;
+        }
+
+        settingsInjected = true;
+        return true;
+    }
+
+    // =========================================================================
+    // HOOKI SILNIKA NI (ZERO PĘTLI setInterval W TLE!)
+    // =========================================================================
+    let hooksInstalled = false;
+
+    // Czy zakładka "Kamyki TP" jest faktycznie otwarta i widoczna na ekranie?
+    function isConfigPaneOpenAndVisible() {
+        return Boolean(
+            paneEl &&
+            paneEl.isConnected &&
+            paneEl.style.display !== 'none' &&
+            paneEl.offsetParent !== null
+        );
+    }
+
+    // Klik w kamyk w EQ/depozycie (gdy zakładka ustawień jest otwarta) => wczytaj do edytora.
+    // Gdy ustawienia są zamknięte: 1 sprawdzenie boolean i wyjście — zero wpływu na grę.
+    let lastPickedEl = null;
+    function getTeleportFromEvent(e) {
+        if (!cfg.clickEqToEdit || !isConfigPaneOpenAndVisible()) return null;
+        const t = e.target;
+        if (!t || typeof t.closest !== 'function') return null;
+        if (t.closest('.tpbi-pane, .tip-wrapper, .tip')) return null;
+        const itemEl = t.closest('.item[class*="item-id-"]');
+        if (!itemEl) return null;
+        const m = itemEl.className.match(/\bitem-id-(\d+)\b/);
+        if (!m) return null;
+        const item = uw.Engine?.items?.getItemById?.(m[1]);
+        const tpInfo = item ? extractTeleportInfo(item) : null;
+        return tpInfo ? { itemEl, tpInfo } : null;
+    }
+
+    function onEqPickEvent(e) {
+        const hit = getTeleportFromEvent(e);
+        if (!hit) return;
+        // Blokujemy natywną obsługę (zaznaczenie / użycie / teleport), dopóki konfigurujemy
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (e.type === 'dblclick') return;
+
+        const { itemEl, tpInfo } = hit;
+        fillFormWithMap(tpInfo.mapId, tpInfo.mapName);
+
+        if (lastPickedEl && lastPickedEl !== itemEl) lastPickedEl.classList.remove('tpbi-eq-picked');
+        itemEl.classList.add('tpbi-eq-picked');
+        lastPickedEl = itemEl;
+        clearTimeout(onEqPickEvent._t);
+        onEqPickEvent._t = setTimeout(() => itemEl.classList.remove('tpbi-eq-picked'), 1800);
+
+        showToast('tpbi-eq-pick-toast', `Wczytano z EQ: ${tpInfo.mapName || 'mapa'} (ID ${tpInfo.mapId})`);
+    }
+
+    function installEqPickInterceptor() {
+        if (uw.__tpbiEqPickInstalled) return;
+        uw.__tpbiEqPickInstalled = true;
+        // Faza capture na window => odpalamy przed handlerami jQuery na .item
+        ['click', 'dblclick', 'touchend'].forEach(type => {
+            window.addEventListener(type, onEqPickEvent, true);
+        });
+    }
+
+    function installEngineHooks() {
+        const eng = uw.Engine;
+        if (!eng || !eng.items || !eng.allInit) return false;
+        if (hooksInstalled) return true;
+        hooksInstalled = true;
+
+        injectStyles();
+        installEqPickInterceptor();
+
+        // 1. Nowy widok klonu przedmiotu (torba, depozyt, wyszukiwarka TP, dymek, pasek skrótów)
+        if (typeof eng.items.createViewIcon === 'function' && !eng.items.createViewIcon.__tpbiWrapped) {
+            const origCreateView = eng.items.createViewIcon.bind(eng.items);
+            const wrappedCreateView = function (itemId, viewName) {
+                const viewData = origCreateView(itemId, viewName);
+                try {
+                    const item = eng.items.getItemById?.(itemId);
+                    if (item) {
+                        const tpInfo = extractTeleportInfo(item);
+                        if (tpInfo) {
+                            const rule = findMatchingRule(tpInfo);
+                            const cloneEl = Array.isArray(viewData) && viewData[0] ? viewData[0][0] : null;
+                            if (cloneEl) {
+                                if (rule) decorateDomItemElement(cloneEl, resolveIconUrl(rule.icon), rule);
+                                else cleanDomItemElement(cloneEl, Boolean(cfg.cooldownAllTps));
+                            }
+                        }
+                    }
+                } catch (_) {}
+                return viewData;
+            };
+            wrappedCreateView.__tpbiWrapped = true;
+            eng.items.createViewIcon = wrappedCreateView;
+        }
+
+        // 2. Podmiana placeholdera po załadowaniu obrazka kamyka
+        if (typeof eng.items.changePlaceHolderIconIntoNormalIcon === 'function' && !eng.items.changePlaceHolderIconIntoNormalIcon.__tpbiWrapped) {
+            const origChangePh = eng.items.changePlaceHolderIconIntoNormalIcon.bind(eng.items);
+            const wrappedChangePh = function (itemId) {
+                const res = origChangePh(itemId);
+                try {
+                    const item = eng.items.getItemById?.(itemId);
+                    if (item) processSingleItem(item);
+                } catch (_) {}
+                return res;
+            };
+            wrappedChangePh.__tpbiWrapped = true;
+            eng.items.changePlaceHolderIconIntoNormalIcon = wrappedChangePh;
+        }
+
+        // 3. Aktualizacja przedmiotów z pakietu serwera (fast-path ignoruje zwykłe itemy z lootu/walki w <0.001 ms)
+        if (typeof eng.items.updateDATA === 'function' && !eng.items.updateDATA.__tpbiWrapped) {
+            const origUpdateData = eng.items.updateDATA.bind(eng.items);
+            const wrappedUpdateData = function (data, ...rest) {
+                const res = origUpdateData(data, ...rest);
+                try {
+                    let anyTpUpdated = false;
+                    if (data && typeof data === 'object') {
+                        for (const id in data) {
+                            const it = eng.items.getItemById?.(id);
+                            if (it) {
+                                processSingleItem(it);
+                                if (it.__tpbiCache?.info) anyTpUpdated = true;
+                            }
+                        }
+                    }
+                    if (anyTpUpdated && isConfigPaneOpenAndVisible()) {
+                        refreshEqTeleportsList();
+                    }
+                } catch (_) {}
+                return res;
+            };
+            wrappedUpdateData.__tpbiWrapped = true;
+            eng.items.updateDATA = wrappedUpdateData;
+        }
+
+        // 4. Natywny event zmiany mapy (odświeża pasek obecnej mapy WYŁĄCZNIE gdy zakładka ustawień jest otwarta!)
+        try {
+            const evName = eng.apiData?.CLEAR_MAP_NPCS || 'clear_map_npcs';
+            uw.API?.addCallbackToEvent?.(evName, () => {
+                if (isConfigPaneOpenAndVisible()) {
+                    setTimeout(() => {
+                        refreshCurrentMapBar();
+                        if (activePickerSource === 'map') refreshPickerGrid();
+                    }, 450);
+                }
+            });
+        } catch (_) {}
+
+        // 5. Wstrzyknięcie do sekcji Dodatki obsługiwane przez wspólny host
+        refreshAllItems();
+        return true;
+    }
+
+    if (uw.__ROPUCH_SETTINGS_HOST__) {
+        uw.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'tp-boss-icons',
+            titlePl: 'Kamyki TP',
+            titleEn: 'Teleport Icons',
+            paneClass: 'tpbi-pane',
+            keywords: ['teleport', 'tp', 'kcs', 'kamyki', 'ikony', 'icons', 'boss', 'tytan', 'kolos', 'e2', 'heros', 'mapa', 'id', 'dodatki', 'addons'],
+            mount: (container) => {
+                injectStyles();
+                paneEl = container;
+                paneEl.innerHTML = buildSettingsPaneHtml();
+                bindPaneEvents();
+                refreshWholeSettingsPane();
+            },
+            onOpen: () => {
+                refreshWholeSettingsPane();
+            }
+        });
+    }
+
+    const bootTimer = setInterval(() => {
+        if (installEngineHooks()) clearInterval(bootTimer);
+    }, 350);
+})();
+
+
+// =============================================================================
+// MODUŁ 3: Ramka dla wybranych NPC (v1.0.1)
+// =============================================================================
+(function () {
+    'use strict';
+
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    const STORAGE_KEY = 'margo_npc_frame_cfg_v1';
+    const BTN_POS_KEY = 'margo_npc_frame_btn_pos_v1';
+
+    const DEFAULT_CFG = {
+        enabled: true,
+        rules: [
+            // Przykładowa reguła (możesz edytować w oknie dodatku):
+            // { id: 'r1', name: 'Karmazynowy Mściciel', color: '#ff2a2a', style: 'glow', thickness: 2, padding: 3, exact: false, enabled: true }
+        ]
+    };
+
+    const STYLE_LABELS = {
+        solid: 'Ciągła',
+        dashed: 'Przerywana',
+        corners: 'Narożniki',
+        glow: 'Poświata',
+        pulse: 'Pulsująca'
+    };
+
+    function loadCfg() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (!raw) return { ...DEFAULT_CFG, rules: [] };
+            const parsed = JSON.parse(raw);
+            return {
+                enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+                rules: Array.isArray(parsed.rules) ? parsed.rules : []
+            };
+        } catch (e) {
+            return { ...DEFAULT_CFG, rules: [] };
+        }
+    }
+
+    function saveCfg() {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+        } catch (e) {}
+    }
+
+    function loadBtnPos() {
+        try {
+            const raw = localStorage.getItem(BTN_POS_KEY);
+            if (!raw) return null;
+            const p = JSON.parse(raw);
+            if (typeof p.left === 'number' && typeof p.top === 'number') return p;
+        } catch (e) {}
+        return null;
+    }
+
+    function saveBtnPos(left, top) {
+        try {
+            localStorage.setItem(BTN_POS_KEY, JSON.stringify({ left, top }));
+        } catch (e) {}
+    }
+
+    let cfg = loadCfg();
+
+    function normalize(str) {
+        return String(str || '').trim().toLowerCase();
+    }
+
+    function findMatchingRule(npcNick) {
+        if (!cfg.enabled || !cfg.rules.length || !npcNick) return null;
+        const nickLower = normalize(npcNick);
+        for (let i = 0; i < cfg.rules.length; i++) {
+            const rule = cfg.rules[i];
+            if (!rule.enabled) continue;
+            const target = normalize(rule.name);
+            if (!target) continue;
+            if (rule.exact) {
+                if (nickLower === target) return rule;
+            } else {
+                if (nickLower.includes(target)) return rule;
+            }
+        }
+        return null;
+    }
+
+    // =========================================================================
+    // RYSOWANIE RAMKI NA CANVASIE MARGONEM NI
+    // =========================================================================
+    function drawNpcFrame(ctx, npc, rule) {
+        const Engine = W.Engine;
+        if (!Engine || !Engine.map || !Engine.mapShift) return;
+
+        const fw = npc.fw || 32;
+        const fh = npc.fh || 32;
+        const halffw = typeof npc.halffw === 'number' ? npc.halffw : fw / 2;
+        const rx = typeof npc.rx === 'number' ? npc.rx : (npc.d ? npc.d.x : 0);
+        const ry = typeof npc.ry === 'number' ? npc.ry : (npc.d ? npc.d.y : 0);
+
+        const mapShift = Engine.mapShift.getShift();
+        const ofsetX = typeof npc.ofsetX !== 'undefined' ? npc.ofsetX : 0;
+        const leftPosMod = typeof npc.leftPosMod !== 'undefined' ? npc.leftPosMod : 0;
+
+        let left = Math.round(rx * 32 + 16 - halffw + ofsetX - Engine.map.offset[0] - mapShift[0] + leftPosMod);
+        let top = Math.round(ry * 32 - fh + 32 - Engine.map.offset[1] - mapShift[1]);
+
+        const pad = Number(rule.padding) || 0;
+        const x = left - pad + 0.5;
+        const y = top - pad + 0.5;
+        const w = fw + pad * 2 - 1;
+        const h = fh + pad * 2 - 1;
+        const lineWidth = Math.max(1, Math.min(6, Number(rule.thickness) || 2));
+        const color = rule.color || '#ff2a2a';
+        const style = rule.style || 'solid';
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineJoin = 'miter';
+
+        if (style === 'glow') {
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 10;
+            ctx.strokeRect(x, y, w, h);
+        } else if (style === 'pulse') {
+            const t = (Math.sin(performance.now() / 220) + 1) / 2; // 0..1
+            ctx.globalAlpha = 0.45 + t * 0.55;
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 4 + t * 10;
+            ctx.lineWidth = lineWidth + t * 1.2;
+            ctx.strokeRect(x, y, w, h);
+        } else if (style === 'dashed') {
+            ctx.setLineDash([6, 4]);
+            ctx.lineDashOffset = -(performance.now() / 45) % 10;
+            ctx.strokeRect(x, y, w, h);
+        } else if (style === 'corners') {
+            const cornerLen = Math.max(6, Math.min(14, Math.floor(Math.min(w, h) * 0.3)));
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 4;
+            ctx.beginPath();
+            // Lewy górny
+            ctx.moveTo(x, y + cornerLen);
+            ctx.lineTo(x, y);
+            ctx.lineTo(x + cornerLen, y);
+            // Prawy górny
+            ctx.moveTo(x + w - cornerLen, y);
+            ctx.lineTo(x + w, y);
+            ctx.lineTo(x + w, y + cornerLen);
+            // Prawy dolny
+            ctx.moveTo(x + w, y + h - cornerLen);
+            ctx.lineTo(x + w, y + h);
+            ctx.lineTo(x + w - cornerLen, y + h);
+            // Lewy dolny
+            ctx.moveTo(x + cornerLen, y + h);
+            ctx.lineTo(x, y + h);
+            ctx.lineTo(x, y + h - cornerLen);
+            ctx.stroke();
+        } else {
+            ctx.strokeRect(x, y, w, h);
+        }
+
+        ctx.restore();
+    }
+
+    // =========================================================================
+    // HOOK NA ENGINE.NPCS.GETDRAWABLELIST
+    // =========================================================================
+    function hookNpcManager() {
+        const Engine = W.Engine;
+        if (!Engine || !Engine.npcs || typeof Engine.npcs.getDrawableList !== 'function') {
+            return false;
+        }
+        if (Engine.npcs.__npcFrameHooked) return true;
+        Engine.npcs.__npcFrameHooked = true;
+
+        const origGetDrawableList = Engine.npcs.getDrawableList;
+        Engine.npcs.getDrawableList = function () {
+            const arr = origGetDrawableList.apply(this, arguments);
+            if (!cfg.enabled || !cfg.rules.length || !Array.isArray(arr)) {
+                return arr;
+            }
+
+            const extras = [];
+            for (let i = 0; i < arr.length; i++) {
+                const obj = arr[i];
+                if (!obj || !obj.d || !obj.d.nick) continue;
+                if (obj.canvasObjectType && obj.canvasObjectType !== 'NPC' && obj.canvasObjectType !== 'FAKE_NPC') continue;
+
+                const rule = findMatchingRule(obj.d.nick);
+                if (!rule) continue;
+
+                extras.push({
+                    rx: typeof obj.rx === 'number' ? obj.rx : (obj.d ? obj.d.x : 0),
+                    ry: typeof obj.ry === 'number' ? obj.ry : (obj.d ? obj.d.y : 0),
+                    getAlwaysDraw: function () {
+                        return false;
+                    },
+                    getOrder: function () {
+                        const base = typeof obj.getOrder === 'function' ? obj.getOrder() : (obj.ry || 0);
+                        return base + 0.01;
+                    },
+                    draw: function (ctx) {
+                        drawNpcFrame(ctx, obj, rule);
+                    }
+                });
+            }
+
+            if (extras.length) {
+                for (let j = 0; j < extras.length; j++) {
+                    arr.push(extras[j]);
+                }
+            }
+            return arr;
+        };
+
+        return true;
+    }
+
+    // =========================================================================
+    // INTERFEJS KONFIGURACYJNY
+    // =========================================================================
+    function getUniqueMapNpcNames() {
+        const Engine = W.Engine;
+        if (!Engine || !Engine.npcs || typeof Engine.npcs.check !== 'function') return [];
+        const npcs = Engine.npcs.check();
+        if (!npcs) return [];
+        const set = new Set();
+        for (const k in npcs) {
+            const n = npcs[k];
+            if (n && n.d && n.d.nick) {
+                set.add(n.d.nick);
+            }
+        }
+        return Array.from(set).sort((a, b) => a.localeCompare(b, 'pl'));
+    }
+
+    function injectStyles() {}
+
+    function mountNpcSettingsPane(container) {
+        if (!container) return;
+        if (container._mnfMounted) {
+            if (container._mnfRefresh) container._mnfRefresh();
+            return;
+        }
+        container._mnfMounted = true;
+
+        container.innerHTML = `
+            <div class="opt-header interface-element-header-3">Ramka dla wybranych NPC</div>
+            <div class="rp-card">
+                <label class="rp-check-row">
+                    <input type="checkbox" id="mnf-global-toggle" ${cfg.enabled ? 'checked' : ''}>
+                    <span><b>Włącz wyświetlanie ramek</b></span>
+                </label>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Dodaj NPC</div>
+            <div class="rp-card">
+                <div class="rp-row">
+                    <input type="text" id="mnf-new-name" class="rp-input" style="flex:1;min-width:140px;" placeholder="Nazwa NPC (np. Karmazynowy)">
+                    <input type="color" id="mnf-new-color" class="rp-color" value="#ff2a2a" title="Kolor ramki">
+                    <select id="mnf-new-style" class="rp-select" title="Styl ramki">
+                        <option value="glow">Poświata</option>
+                        <option value="solid">Ciągła</option>
+                        <option value="pulse">Pulsująca</option>
+                        <option value="corners">Narożniki</option>
+                        <option value="dashed">Przerywana</option>
+                    </select>
+                </div>
+                <div class="rp-row" style="justify-content:space-between;">
+                    <label class="rp-check-row" style="padding:0;">
+                        <input type="checkbox" id="mnf-new-exact">
+                        <span>Dokładna nazwa</span>
+                    </label>
+                    <button type="button" id="mnf-add-btn" class="rp-btn">+ Dodaj</button>
+                </div>
+                <div class="rp-row" style="margin-top:4px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
+                    <select id="mnf-map-npcs" class="rp-select" style="flex:1;min-width:160px;">
+                        <option value="">-- Wybierz NPC z obecnej mapy --</option>
+                    </select>
+                    <button type="button" id="mnf-refresh-map" class="rp-btn secondary" title="Odśwież listę NPC na mapie">↻</button>
+                </div>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Aktywne reguły (<span id="mnf-count">0</span>)</div>
+            <div class="rp-card">
+                <div id="mnf-list" class="rp-list"></div>
+            </div>
+        `;
+
+        const globalToggle = container.querySelector('#mnf-global-toggle');
+        const newNameInput = container.querySelector('#mnf-new-name');
+        const newColorInput = container.querySelector('#mnf-new-color');
+        const newStyleSelect = container.querySelector('#mnf-new-style');
+        const newExactInput = container.querySelector('#mnf-new-exact');
+        const addBtn = container.querySelector('#mnf-add-btn');
+        const mapNpcsSelect = container.querySelector('#mnf-map-npcs');
+        const refreshMapBtn = container.querySelector('#mnf-refresh-map');
+        const listEl = container.querySelector('#mnf-list');
+        const countEl = container.querySelector('#mnf-count');
+
+        function notifyScroll() {
+            if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+        }
+
+        function populateMapNpcs() {
+            const names = getUniqueMapNpcNames();
+            mapNpcsSelect.innerHTML = `<option value="">-- Wybierz NPC z obecnej mapy (${names.length}) --</option>`;
+            names.forEach((name) => {
+                const opt = document.createElement('option');
+                opt.value = name;
+                opt.textContent = name;
+                mapNpcsSelect.appendChild(opt);
+            });
+        }
+
+        function renderRules() {
+            countEl.textContent = String(cfg.rules.length);
+            listEl.innerHTML = '';
+
+            if (!cfg.rules.length) {
+                listEl.innerHTML = `<div style="color:#888;font-size:11px;padding:4px 0;">Brak dodanych NPC. Wpisz nazwę powyżej lub wybierz z mapy.</div>`;
+                notifyScroll();
+                return;
+            }
+
+            cfg.rules.forEach((rule, idx) => {
+                const item = document.createElement('div');
+                item.className = 'rp-rule-box';
+                item.innerHTML = `
+                    <div class="rp-rule-top">
+                        <input type="checkbox" class="mnf-r-en" ${rule.enabled ? 'checked' : ''} title="Włącz/wyłącz">
+                        <span class="rp-rule-name"></span>
+                        <button type="button" class="rp-btn danger mnf-r-del" title="Usuń" style="padding:2px 7px;">✕</button>
+                    </div>
+                    <div class="rp-rule-controls">
+                        <input type="color" class="rp-color mnf-r-col" value="${rule.color || '#ff2a2a'}" title="Kolor">
+                        <select class="rp-select mnf-r-style" title="Styl">
+                            ${Object.keys(STYLE_LABELS).map(k => `<option value="${k}" ${rule.style === k ? 'selected' : ''}>${STYLE_LABELS[k]}</option>`).join('')}
+                        </select>
+                        <label class="rp-inline-lbl" title="Grubość linii (px)">Gr:
+                            <input type="number" class="rp-input rp-num mnf-r-thick" min="1" max="6" value="${rule.thickness || 2}">
+                        </label>
+                        <label class="rp-inline-lbl" title="Odstęp od grafiki (px)">Pad:
+                            <input type="number" class="rp-input rp-num mnf-r-pad" min="-4" max="16" value="${typeof rule.padding === 'number' ? rule.padding : 2}">
+                        </label>
+                        <label class="rp-check-row" style="padding:0;" title="Wymagaj identycznej nazwy zamiast fragmentu">
+                            <input type="checkbox" class="mnf-r-exact" ${rule.exact ? 'checked' : ''}>
+                            <span>Dokł.</span>
+                        </label>
+                    </div>
+                `;
+
+                item.querySelector('.rp-rule-name').textContent = rule.name;
+
+                item.querySelector('.mnf-r-en').addEventListener('change', (e) => {
+                    cfg.rules[idx].enabled = e.target.checked;
+                    saveCfg();
+                });
+                item.querySelector('.mnf-r-col').addEventListener('input', (e) => {
+                    cfg.rules[idx].color = e.target.value;
+                    saveCfg();
+                });
+                item.querySelector('.mnf-r-style').addEventListener('change', (e) => {
+                    cfg.rules[idx].style = e.target.value;
+                    saveCfg();
+                });
+                item.querySelector('.mnf-r-thick').addEventListener('change', (e) => {
+                    cfg.rules[idx].thickness = Math.max(1, Math.min(6, Number(e.target.value) || 2));
+                    saveCfg();
+                });
+                item.querySelector('.mnf-r-pad').addEventListener('change', (e) => {
+                    cfg.rules[idx].padding = Math.max(-4, Math.min(16, Number(e.target.value) || 0));
+                    saveCfg();
+                });
+                item.querySelector('.mnf-r-exact').addEventListener('change', (e) => {
+                    cfg.rules[idx].exact = e.target.checked;
+                    saveCfg();
+                });
+                item.querySelector('.mnf-r-del').addEventListener('click', () => {
+                    cfg.rules.splice(idx, 1);
+                    saveCfg();
+                    renderRules();
+                });
+
+                listEl.appendChild(item);
+            });
+            notifyScroll();
+        }
+
+        function addRule() {
+            const name = newNameInput.value.trim();
+            if (!name) return;
+            cfg.rules.push({
+                id: 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                name,
+                color: newColorInput.value || '#ff2a2a',
+                style: newStyleSelect.value || 'glow',
+                thickness: 2,
+                padding: 2,
+                exact: !!newExactInput.checked,
+                enabled: true
+            });
+            saveCfg();
+            newNameInput.value = '';
+            renderRules();
+        }
+
+        globalToggle.addEventListener('change', () => {
+            cfg.enabled = globalToggle.checked;
+            saveCfg();
+        });
+
+        addBtn.addEventListener('click', addRule);
+        newNameInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                addRule();
+            }
+            e.stopPropagation();
+        });
+        ['keydown', 'keyup', 'keypress'].forEach(type => {
+            container.addEventListener(type, (e) => e.stopPropagation());
+        });
+
+        mapNpcsSelect.addEventListener('change', () => {
+            if (mapNpcsSelect.value) {
+                newNameInput.value = mapNpcsSelect.value;
+            }
+        });
+
+        refreshMapBtn.addEventListener('click', populateMapNpcs);
+
+        container._mnfRefresh = () => {
+            globalToggle.checked = !!cfg.enabled;
+            populateMapNpcs();
+            renderRules();
+        };
+
+        populateMapNpcs();
+        renderRules();
+    }
+
+    if (W.__ROPUCH_SETTINGS_HOST__) {
+        W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'npc-frame',
+            titlePl: 'Ramka NPC',
+            titleEn: 'NPC Frame',
+            paneClass: 'rp-pane-npc',
+            keywords: ['ramka', 'frame', 'npc', 'obrys', 'kolor', 'poswiata', 'puls', 'dodatki', 'addons'],
+            mount: (container) => mountNpcSettingsPane(container),
+            onOpen: (container) => mountNpcSettingsPane(container)
+        });
+    }
+
+    function bootstrap() {
+        const hooked = hookNpcManager();
+        if (!hooked) {
+            setTimeout(bootstrap, 500);
+        }
+    }
+
+    bootstrap();
+})();
+
+// =============================================================================
+// MODUŁ 4: Niszczarka itemów (v1.2.0)
+// =============================================================================
+(function () {
+    'use strict';
+
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    const STORAGE_KEY = 'margo_salvage_autofiller_cfg_v1';
+    const MAX_SLOTS = 25;
+
+    const DEFAULT_CFG = {
+        enabled: true,
+        hotkeysEnabled: true,
+        key1AllBags: true,
+        minLvl: 20,
+        skipUpgraded: true,
+        skipBound: true
+    };
+
+    function loadCfg() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) return Object.assign({}, DEFAULT_CFG, JSON.parse(raw));
+        } catch (_) {}
+        return Object.assign({}, DEFAULT_CFG);
+    }
+
+    let cfg = loadCfg();
+
+    function saveCfg() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (_) {}
+    }
+
+    function isTypingInInput(target) {
+        if (!target) return false;
+        const tag = target.tagName;
+        return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+    }
+
+    function getSalvageInstance() {
+        const salvage = W.Engine?.crafting?.salvage;
+        return salvage && typeof salvage === 'object' ? salvage : null;
+    }
+
+    function isSalvageVisible() {
+        const el = document.querySelector('.salvage__content');
+        return !!(el && el.offsetParent !== null);
+    }
+
+    function getAllowedCls() {
+        const filters = W.Engine?.crafting?.AutofillerFiltersData?.getData?.();
+        if (!filters?.cl) return null;
+
+        return new Set(
+            filters.cl
+                .filter((entry) => entry.checked && typeof entry.key === 'number')
+                .map((entry) => entry.key)
+        );
+    }
+
+    function isItemInBag(item, bagNumber = null) {
+        if (item.st !== 0 || item.del) return false;
+        if (bagNumber === null || bagNumber === undefined) return true;
+
+        const min = (bagNumber - 1) * 6;
+        const max = min + 6;
+        return item.y >= min && item.y < max;
+    }
+
+    function matchesFilters(item, allowedCls) {
+        if (allowedCls && !allowedCls.has(item.cl)) return false;
+
+        const stats = item._cachedStats || {};
+        if ((stats.rarity || 'common') !== 'common') return false;
+        if (Number(stats.lvl || 0) < (Number(cfg.minLvl) || 0)) return false;
+
+        if ('artisan_worthless' in stats) return false;
+        if (cfg.skipBound && ('soulbound' in stats || 'permbound' in stats)) return false;
+
+        // Bezpieczeństwo w Salvage: nie dobieraj ulepszonych itemów
+        if (cfg.skipUpgraded && (Number(stats.enhancement_upgrade_lvl || 0) > 0 || 'upgraded' in stats)) return false;
+
+        return true;
+    }
+
+    function grabBagItems(bagNumber = null) {
+        const Engine = W.Engine;
+        if (!Engine?.heroEquipment?.getHItems) return [];
+
+        const allowedCls = getAllowedCls();
+        const items = Object.values(Engine.heroEquipment.getHItems());
+
+        return items.filter((item) => isItemInBag(item, bagNumber) && matchesFilters(item, allowedCls));
+    }
+
+    function autofillSalvage(bagNumber = null) {
+        if (!cfg.enabled) return;
+        const salvage = getSalvageInstance();
+        if (!salvage || salvage.requestBlock) return;
+        if (!Array.isArray(salvage.selectedInventoryItems)) return;
+
+        const items = grabBagItems(bagNumber);
+        let added = 0;
+
+        for (const item of items) {
+            if (salvage.selectedInventoryItems.length >= MAX_SLOTS) break;
+            if (!salvage.selectedInventoryItems.includes(item.id)) {
+                salvage.selectedInventoryItems.push(item.id);
+                added++;
+            }
+        }
+
+        if (added > 0 && typeof salvage.sendRequest === 'function') {
+            salvage.sendRequest();
+        }
+    }
+
+    function createNativeButton({ textHtml, classes, tip, onClick }) {
+        const btn = document.createElement('div');
+        btn.className = ['button', ...classes].join(' ');
+        btn.innerHTML = `<div class="background"></div><div class="label">${textHtml}</div>`;
+
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            onClick();
+        });
+
+        if (tip && typeof W.$ === 'function' && typeof W.$.fn.tip === 'function') {
+            W.$(btn).tip(tip);
+        }
+
+        return btn;
+    }
+
+    function removeAutofiller() {
+        const holder = document.querySelector('.salvage__autofiller');
+        if (holder) holder.remove();
+    }
+
+    function injectAutofiller() {
+        if (!cfg.enabled) {
+            removeAutofiller();
+            return;
+        }
+        if (document.querySelector('.salvage__autofiller')) return;
+
+        const contentEl = document.querySelector('.salvage__content');
+        if (!contentEl) return;
+
+        const reagentsGrid = contentEl.querySelector('.salvage__reagents.items-grid');
+        if (!reagentsGrid) return;
+
+        const t = typeof W._t === 'function' ? W._t : (k) => k;
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'enhance__wrapper salvage__wrapper';
+
+        const autofillerHolder = document.createElement('div');
+        autofillerHolder.className = 'enhance__autofiller salvage__autofiller';
+
+        const autofillerEl = document.createElement('div');
+        autofillerEl.className = 'autofiller';
+
+        for (let i = 1; i <= 3; i++) {
+            const tip = `${t('advanced_craftsman_choose_bag %val%', { '%val%': i })}<br><b>[${i}]</b>`;
+            const bagBtn = createNativeButton({
+                textHtml: String(i),
+                classes: ['small', 'green', `grab-bag-${i}`],
+                tip,
+                onClick: () => autofillSalvage(i),
+            });
+            autofillerEl.appendChild(bagBtn);
+        }
+
+        const configBtn = createNativeButton({
+            textHtml: '<div class="add-bck config"></div>',
+            classes: ['small', 'green', 'autofiller-config-btn', 'not-peak'],
+            tip: t('config_tip', null, 'buttons'),
+            onClick: () => W.Engine?.settings?.open?.('ADVANCED_CRAFTSMAN_HEADER'),
+        });
+        autofillerEl.appendChild(configBtn);
+
+        autofillerHolder.appendChild(autofillerEl);
+
+        if (reagentsGrid.parentNode.classList.contains('salvage__wrapper')) {
+            reagentsGrid.parentNode.insertBefore(autofillerHolder, reagentsGrid);
+        } else {
+            reagentsGrid.parentNode.insertBefore(wrapper, reagentsGrid);
+            wrapper.appendChild(autofillerHolder);
+            wrapper.appendChild(reagentsGrid);
+        }
+    }
+
+    function mountSalvageSettingsPane(container) {
+        if (!container) return;
+        if (container._salMounted) {
+            container.querySelector('#rps-chk-enabled').checked = !!cfg.enabled;
+            container.querySelector('#rps-chk-hotkeys').checked = !!cfg.hotkeysEnabled;
+            container.querySelector('#rps-chk-key1all').checked = !!cfg.key1AllBags;
+            container.querySelector('#rps-chk-upgraded').checked = !!cfg.skipUpgraded;
+            container.querySelector('#rps-chk-bound').checked = !!cfg.skipBound;
+            container.querySelector('#rps-inp-minlvl').value = String(Number(cfg.minLvl) || 0);
+            if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+            return;
+        }
+        container._salMounted = true;
+
+        container.innerHTML = `
+            <div class="opt-header interface-element-header-3">Niszczarka itemów (Salvage)</div>
+            <div class="rp-card">
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rps-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
+                    <span><b>Włącz niszczarkę itemów (przyciski 1, 2, 3 w zakładce Salvage)</b></span>
+                </label>
+                <div class="rp-sep"></div>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rps-chk-hotkeys" ${cfg.hotkeysEnabled ? 'checked' : ''}>
+                    <span>Włącz skróty klawiszowe [1], [2], [3] przy otwartym Salvage</span>
+                </label>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rps-chk-key1all" ${cfg.key1AllBags ? 'checked' : ''}>
+                    <span>Klawisz [1] dobiera ze wszystkich toreb (1 → 2 → 3) zamiast tylko z torby 1</span>
+                </label>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Filtry i bezpieczeństwo</div>
+            <div class="rp-card">
+                <div class="rp-row" style="justify-content:space-between;">
+                    <span>Minimalny poziom przedmiotu:</span>
+                    <input type="number" id="rps-inp-minlvl" class="rp-input" min="0" max="500" value="${Number(cfg.minLvl) || 20}" style="width:70px;text-align:center;">
+                </div>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rps-chk-upgraded" ${cfg.skipUpgraded ? 'checked' : ''}>
+                    <span>Pomijaj ulepszone przedmioty (zalecane)</span>
+                </label>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rps-chk-bound" ${cfg.skipBound ? 'checked' : ''}>
+                    <span>Pomijaj przedmioty związane (soulbound / permbound)</span>
+                </label>
+                <div class="rp-sep"></div>
+                <div class="rp-row" style="justify-content:space-between;">
+                    <span style="color:#aaa;font-size:11px;">Typy przedmiotów pobierane są z natywnych ustawień Rzemiosła.</span>
+                    <button type="button" id="rps-btn-craft-cfg" class="rp-btn secondary">Filtry Rzemiosła</button>
+                </div>
+            </div>
+        `;
+
+        const bindChk = (sel, key, cb) => {
+            const el = container.querySelector(sel);
+            el.addEventListener('change', () => {
+                cfg[key] = el.checked;
+                saveCfg();
+                if (cb) cb();
+            });
+        };
+        bindChk('#rps-chk-enabled', 'enabled', () => {
+            if (cfg.enabled) injectAutofiller();
+            else removeAutofiller();
+        });
+        bindChk('#rps-chk-hotkeys', 'hotkeysEnabled');
+        bindChk('#rps-chk-key1all', 'key1AllBags');
+        bindChk('#rps-chk-upgraded', 'skipUpgraded');
+        bindChk('#rps-chk-bound', 'skipBound');
+
+        const minLvlEl = container.querySelector('#rps-inp-minlvl');
+        minLvlEl.addEventListener('change', () => {
+            const v = Math.max(0, Math.min(500, parseInt(minLvlEl.value, 10) || 0));
+            minLvlEl.value = String(v);
+            cfg.minLvl = v;
+            saveCfg();
+        });
+
+        container.querySelector('#rps-btn-craft-cfg').addEventListener('click', () => {
+            W.Engine?.settings?.open?.('ADVANCED_CRAFTSMAN_HEADER');
+        });
+
+        ['keydown', 'keyup', 'keypress'].forEach(type => {
+            container.addEventListener(type, (e) => e.stopPropagation());
+        });
+
+        if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+    }
+
+    if (W.__ROPUCH_SETTINGS_HOST__) {
+        W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'salvage-autofiller',
+            titlePl: 'Niszczarka itemów',
+            titleEn: 'Salvage Autofiller',
+            paneClass: 'rp-pane-salvage',
+            keywords: ['niszczarka', 'salvage', 'autofiller', 'rozklad', 'item', 'torba', 'crafting', 'dodatki', 'addons'],
+            mount: (container) => mountSalvageSettingsPane(container),
+            onOpen: (container) => mountSalvageSettingsPane(container)
+        });
+    }
+
+    function startObserver() {
+        if (!document.body) return;
+        let rafPending = false;
+        const observer = new MutationObserver(() => {
+            if (!cfg.enabled || rafPending) return;
+            rafPending = true;
+            requestAnimationFrame(() => {
+                rafPending = false;
+                injectAutofiller();
+            });
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        injectAutofiller();
+    }
+
+    if (document.body) startObserver();
+    else document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+
+    // Skróty działają wyłącznie przy otwartej i widocznej zakładce Salvage
+    document.addEventListener('keydown', (e) => {
+        if (!cfg.enabled || !cfg.hotkeysEnabled) return;
+        if (e.repeat || isTypingInInput(e.target)) return;
+        if (!['1', '2', '3'].includes(e.key)) return;
+        if (!getSalvageInstance() || !isSalvageVisible()) return;
+
+        e.preventDefault();
+        if (e.key === '1') {
+            autofillSalvage(cfg.key1AllBags ? null : 1);
+        } else {
+            autofillSalvage(parseInt(e.key, 10));
+        }
+    });
+})();
+
+
+// =============================================================================
+// MODUŁ 5: Kalendarz i dobre uczynki (prototyp)
+// =============================================================================
+(function () {
+    'use strict';
+
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    const STORAGE_KEY = 'rp-calendar-good-deeds-v1';
+    const SCANNED_WORLDS_KEY = 'rp-calendar-good-deeds-scanned-v1';
+    const DEED_CATEGORY_RE = /(good\s*deeds?|uczynk)/;
+    const CALENDAR_ACTIVITY_RE = /(calendar|kalendarz)/;
+    let activeScan = null;
+    let activePane = null;
+    let selectedWorld = '*';
+    let backgroundRefreshId = '';
+    let backgroundRefreshTimer = null;
+    let lastRefreshRequestAt = 0;
+    let autoScanTimer = null;
+    let autoRefreshAttemptedCharacter = '';
+
+    function getAccountId() {
+        const accountId = W.Engine?.hero?.d?.account;
+        return accountId === undefined || accountId === null ? '' : String(accountId);
+    }
+
+    function getStoredAccounts() {
+        if (typeof GM_getValue !== 'function') {
+            throw new Error('Brak GM_getValue; dane między światami wymagają Tampermonkey.');
+        }
+        const raw = GM_getValue(STORAGE_KEY, null);
+        if (raw === null || raw === undefined || raw === '') return {};
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('Nieprawidłowy format zapisanych danych trackera.');
+        }
+        return parsed;
+    }
+
+    function getRecords() {
+        const accountId = getAccountId();
+        if (!accountId) return [];
+        const accounts = getStoredAccounts();
+        const rows = accounts[accountId];
+        return Array.isArray(rows) ? rows : [];
+    }
+
+    function saveRecords(records) {
+        const accountId = getAccountId();
+        if (!accountId) throw new Error('Nie można ustalić konta gry.');
+        if (typeof GM_setValue !== 'function') {
+            throw new Error('Brak GM_setValue; dane między światami wymagają Tampermonkey.');
+        }
+        const accounts = getStoredAccounts();
+        accounts[accountId] = records;
+        GM_setValue(STORAGE_KEY, JSON.stringify(accounts));
+    }
+
+    function getScannedWorlds() {
+        const accountId = getAccountId();
+        if (!accountId) return {};
+        if (typeof GM_getValue !== 'function') {
+            throw new Error('Brak GM_getValue; nie można zapamiętać zczytanych światów.');
+        }
+        const raw = GM_getValue(SCANNED_WORLDS_KEY, null);
+        if (raw === null || raw === undefined || raw === '') return {};
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('Nieprawidłowy format listy zczytanych światów.');
+        }
+        const worlds = parsed[accountId];
+        return worlds && typeof worlds === 'object' && !Array.isArray(worlds) ? worlds : {};
+    }
+
+    function markWorldScanned(world) {
+        const accountId = getAccountId();
+        if (!accountId) throw new Error('Nie można ustalić konta gry.');
+        if (typeof GM_getValue !== 'function' || typeof GM_setValue !== 'function') {
+            throw new Error('Brak pamięci Tampermonkey; nie można zapamiętać zczytanego świata.');
+        }
+
+        const raw = GM_getValue(SCANNED_WORLDS_KEY, null);
+        const accounts = raw === null || raw === undefined || raw === ''
+            ? {}
+            : typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!accounts || typeof accounts !== 'object' || Array.isArray(accounts)) {
+            throw new Error('Nieprawidłowy format listy zczytanych światów.');
+        }
+        const worlds = accounts[accountId] && typeof accounts[accountId] === 'object' && !Array.isArray(accounts[accountId])
+            ? accounts[accountId]
+            : {};
+        worlds[String(world).toLowerCase()] = Date.now();
+        accounts[accountId] = worlds;
+        GM_setValue(SCANNED_WORLDS_KEY, JSON.stringify(accounts));
+    }
+
+    function normalizeText(value) {
+        return String(value || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+    }
+
+    function readStatus(activities) {
+        if (!activities.length) return null;
+        if (activities.some(activity => activity.isDone === true)) return true;
+        if (activities.every(activity => activity.isDone === false)) return false;
+        return null;
+    }
+
+    function extractStatuses(data) {
+        const activities = Array.isArray(data.activities) ? data.activities : [];
+        const categories = Array.isArray(data.categories) ? data.categories : [];
+        const calendarActivities = activities.filter(activity =>
+            CALENDAR_ACTIVITY_RE.test(normalizeText(activity.name))
+        );
+        const deedCategoryIds = categories
+            .filter(category => DEED_CATEGORY_RE.test(normalizeText(category.name)))
+            .map(category => String(category.id));
+        const deedActivities = activities.filter(activity =>
+            deedCategoryIds.includes(String(activity.category))
+        );
+
+        return {
+            calendar: readStatus(calendarActivities),
+            goodDeed: readStatus(deedActivities)
+        };
+    }
+
+    function saveActivityData(data) {
+        const engine = W.Engine;
+        const targetId = data && data.targetId;
+        if (targetId === undefined || targetId === null) return false;
+
+        const charData = engine?.characterList?.getCharacter?.(targetId);
+        if (!charData) return false;
+
+        const statuses = extractStatuses(data);
+        const records = getRecords();
+        const id = String(targetId);
+        const existingIndex = records.findIndex(record =>
+            String(record.id) === id && String(record.world).toLowerCase() === String(charData.world).toLowerCase()
+        );
+        const record = {
+            id,
+            name: String(charData.nick || `Postać ${id}`),
+            level: Number(charData.lvl) || null,
+            world: String(charData.world || ''),
+            calendar: statuses.calendar,
+            goodDeed: statuses.goodDeed,
+            scannedAt: Date.now()
+        };
+
+        if (existingIndex < 0) records.push(record);
+        else records[existingIndex] = record;
+        saveRecords(records);
+        refreshRelogAvatarDecorations();
+        return true;
+    }
+
+    function currentWorld() {
+        try {
+            return String(W.Engine.worldConfig.getWorldName() || '');
+        } catch (error) {
+            console.error('[RopuchAddons] Nie udało się ustalić świata:', error);
+            return '';
+        }
+    }
+
+    function refreshCurrentCharacter() {
+        if (activeScan || backgroundRefreshId) return false;
+        const engine = W.Engine;
+        const characterId = engine?.hero?.d?.id;
+        const character = engine?.characterList?.getCharacter?.(characterId);
+        if (!characterId || !character || typeof W._g !== 'function') return false;
+        if (Date.now() - lastRefreshRequestAt < 1200) return false;
+
+        backgroundRefreshId = String(characterId);
+        lastRefreshRequestAt = Date.now();
+        lastScanStatus = `Odświeżam status postaci ${character.nick}...`;
+        backgroundRefreshTimer = setTimeout(() => {
+            if (backgroundRefreshId !== String(characterId)) return;
+            backgroundRefreshId = '';
+            backgroundRefreshTimer = null;
+            lastScanStatus = `Automatyczne odświeżenie ${character.nick} nie odpowiedziało.`;
+            updatePane();
+        }, 8000);
+
+        try {
+            W._g(`activities&action=show&targetId=${encodeURIComponent(characterId)}`);
+        } catch (error) {
+            clearTimeout(backgroundRefreshTimer);
+            backgroundRefreshId = '';
+            backgroundRefreshTimer = null;
+            lastScanStatus = `Nie udało się odświeżyć ${character.nick}: ${error.message || error}`;
+            console.error('[RopuchAddons] Automatyczne odświeżanie aktywności nie powiodło się:', error);
+        }
+        updatePane();
+        return true;
+    }
+
+    function updatePane() {
+        if (activePane && activePane.isConnected) renderPane(activePane);
+    }
+
+    function scanNextCharacter() {
+        if (!activeScan) return;
+        if (activeScan.index >= activeScan.targets.length) {
+            const result = activeScan;
+            activeScan = null;
+            const action = result.automatic ? 'Automatycznie odczytano' : 'Odczytano';
+            lastScanStatus = `${action} ${result.read} z ${result.targets.length} postaci; błędy: ${result.failed}.`;
+            if (result.failed === 0 && result.read === result.targets.length) {
+                try {
+                    markWorldScanned(result.world);
+                    lastScanStatus += ` Świat ${result.world} zapamiętany.`;
+                } catch (error) {
+                    lastScanStatus += ` Nie udało się zapamiętać skanu: ${error.message || error}`;
+                    console.error('[RopuchAddons] Nie udało się zapamiętać zczytanego świata:', error);
+                }
+            } else {
+                lastScanStatus += ' Niepełny odczyt — przy następnym logowaniu skan spróbuje ponownie.';
+            }
+            updatePane();
+            return;
+        }
+
+        const character = activeScan.targets[activeScan.index];
+        activeScan.expectedId = String(character.id);
+        activeScan.timer = setTimeout(() => {
+            if (!activeScan || activeScan.expectedId !== String(character.id)) return;
+            activeScan.failed += 1;
+            activeScan.index += 1;
+            activeScan.expectedId = '';
+            activeScan.status = `Odczytywanie ${activeScan.index}/${activeScan.targets.length}: pominięto ${character.nick} (brak odpowiedzi).`;
+            updatePane();
+            scanNextCharacter();
+        }, 8000);
+
+        try {
+            W._g(`activities&action=show&targetId=${encodeURIComponent(character.id)}`);
+        } catch (error) {
+            clearTimeout(activeScan.timer);
+            activeScan.failed += 1;
+            activeScan.index += 1;
+            activeScan.expectedId = '';
+            activeScan.status = `Nie udało się odczytać ${character.nick}: ${error.message || error}`;
+            console.error('[RopuchAddons] Błąd odczytu aktywności:', error);
+            updatePane();
+            scanNextCharacter();
+        }
+    }
+
+    function startWorldScan(automatic = false) {
+        if (activeScan) return;
+        const engine = W.Engine;
+        const world = currentWorld();
+        const accountId = getAccountId();
+        if (!accountId) {
+            lastScanStatus = 'Nie udało się ustalić konta gry.';
+            updatePane();
+            return;
+        }
+        if (!world || !engine?.characterList?.getCharactersByWorld) {
+            lastScanStatus = 'Lista postaci lub świat nie są jeszcze dostępne.';
+            updatePane();
+            return;
+        }
+
+        const targets = engine.characterList.getCharactersByWorld(world)
+            .slice()
+            .sort((a, b) => String(a.nick).localeCompare(String(b.nick), 'pl'));
+        if (!targets.length) {
+            lastScanStatus = `Nie znaleziono postaci na świecie ${world}.`;
+            updatePane();
+            return;
+        }
+
+        activeScan = {
+            targets,
+            world,
+            automatic,
+            index: 0,
+            read: 0,
+            failed: 0,
+            expectedId: '',
+            timer: null,
+            status: `Rozpoczynam odczyt świata ${world} (${targets.length} postaci)...`
+        };
+        updatePane();
+        scanNextCharacter();
+    }
+
+    function scheduleFirstWorldScan() {
+        if (autoScanTimer) return;
+        autoScanTimer = setTimeout(() => {
+            autoScanTimer = null;
+            if (activeScan || backgroundRefreshId) {
+                scheduleFirstWorldScan();
+                return;
+            }
+
+            const engine = W.Engine;
+            const world = currentWorld();
+            const accountId = getAccountId();
+            const characterId = engine?.hero?.d?.id;
+            const characters = world && engine?.characterList?.getCharactersByWorld
+                ? engine.characterList.getCharactersByWorld(world)
+                : [];
+            if (!accountId || !characterId || !characters.some(character => String(character.id) === String(characterId))) {
+                scheduleFirstWorldScan();
+                return;
+            }
+
+            if (typeof W._g !== 'function') {
+                scheduleFirstWorldScan();
+                return;
+            }
+
+            const worldKey = world.toLowerCase();
+            const characterKey = `${worldKey}:${characterId}`;
+            if (autoRefreshAttemptedCharacter === characterKey) return;
+            autoRefreshAttemptedCharacter = characterKey;
+
+            try {
+                if (getScannedWorlds()[worldKey]) {
+                    const currentCharacter = characters.find(character => String(character.id) === String(characterId));
+                    lastScanStatus = `Sprawdzam statusy postaci ${currentCharacter?.nick || characterId} po zalogowaniu.`;
+                    if (!refreshCurrentCharacter()) {
+                        autoRefreshAttemptedCharacter = '';
+                        scheduleFirstWorldScan();
+                    }
+                    return;
+                }
+            } catch (error) {
+                lastScanStatus = `Nie można sprawdzić historii skanów: ${error.message || error}`;
+                console.error('[RopuchAddons] Nie udało się odczytać historii skanów:', error);
+                updatePane();
+                return;
+            }
+
+            lastScanStatus = `Pierwsze logowanie na świecie ${world}: rozpoczynam automatyczny odczyt.`;
+            updatePane();
+            startWorldScan(true);
+        }, 1000);
+    }
+
+    function installActivityHook() {
+        const dispatcher = W.Engine?.communication?.dispatcher;
+        if (!dispatcher || typeof dispatcher.on_activities !== 'function') return false;
+        if (dispatcher.on_activities.__rpCalendarTracker) return true;
+
+        const original = dispatcher.on_activities;
+        const wrapped = function (payload) {
+            const data = payload && payload.show;
+            if (!data) return original.call(this, payload);
+
+            const isExpectedResponse = activeScan &&
+                activeScan.expectedId &&
+                String(data.targetId) === activeScan.expectedId;
+            const isBackgroundRefresh = backgroundRefreshId &&
+                String(data.targetId) === backgroundRefreshId;
+            const isScanTargetResponse = activeScan &&
+                activeScan.targets.some(character => String(character.id) === String(data.targetId));
+            let previousRecord = null;
+            let statusesMatch = false;
+            if (isBackgroundRefresh) {
+                try {
+                    const character = W.Engine?.characterList?.getCharacter?.(data.targetId);
+                    previousRecord = getRecords().find(record =>
+                        String(record.id) === String(data.targetId) &&
+                        String(record.world).toLowerCase() === String(character?.world || '').toLowerCase()
+                    ) || null;
+                    const incomingStatuses = extractStatuses(data);
+                    statusesMatch = Boolean(previousRecord) &&
+                        (incomingStatuses.calendar !== null || incomingStatuses.goodDeed !== null) &&
+                        previousRecord.calendar === incomingStatuses.calendar &&
+                        previousRecord.goodDeed === incomingStatuses.goodDeed;
+                } catch (error) {
+                    console.error('[RopuchAddons] Nie udało się porównać zapisanych statusów:', error);
+                }
+            }
+            let saved = false;
+
+            try {
+                saved = saveActivityData(data);
+                if (isExpectedResponse) {
+                    if (saved) activeScan.read += 1;
+                    else activeScan.failed += 1;
+                }
+            } catch (error) {
+                console.error('[RopuchAddons] Nie udało się zapisać statusów:', error);
+                if (isExpectedResponse) activeScan.failed += 1;
+            }
+
+            if (isBackgroundRefresh && !isExpectedResponse) {
+                clearTimeout(backgroundRefreshTimer);
+                backgroundRefreshId = '';
+                backgroundRefreshTimer = null;
+                const character = W.Engine?.characterList?.getCharacter?.(data.targetId);
+                lastScanStatus = saved
+                    ? previousRecord
+                        ? statusesMatch
+                            ? `Statusy postaci ${character?.nick || data.targetId} są zgodne z zapisanymi.`
+                            : `Statusy postaci ${character?.nick || data.targetId} różniły się — zapisano aktualne.`
+                        : `Sprawdzono i zapisano statusy postaci ${character?.nick || data.targetId}.`
+                    : `Nie udało się zapisać statusu postaci ${data.targetId}.`;
+                const passthrough = Object.assign({}, payload);
+                delete passthrough.show;
+                const result = original.call(this, passthrough);
+                updatePane();
+                return result;
+            }
+
+            if (isScanTargetResponse && !isExpectedResponse) {
+                const passthrough = Object.assign({}, payload);
+                delete passthrough.show;
+                return original.call(this, passthrough);
+            }
+
+            if (isExpectedResponse && isBackgroundRefresh) {
+                clearTimeout(backgroundRefreshTimer);
+                backgroundRefreshId = '';
+                backgroundRefreshTimer = null;
+            }
+
+            if (!isExpectedResponse) {
+                updatePane();
+                return original.call(this, payload);
+            }
+
+            clearTimeout(activeScan.timer);
+            activeScan.index += 1;
+            activeScan.expectedId = '';
+            activeScan.status = `Odczytywanie ${activeScan.index}/${activeScan.targets.length}...`;
+
+            const passthrough = Object.assign({}, payload);
+            delete passthrough.show;
+            const result = original.call(this, passthrough);
+            updatePane();
+            setTimeout(scanNextCharacter, 450);
+            return result;
+        };
+        wrapped.__rpCalendarTracker = true;
+        dispatcher.on_activities = wrapped;
+
+        ['on_rewards_calendar', 'after_on_quests', 'after_on_questJournalRewards'].forEach(methodName => {
+            const handler = dispatcher[methodName];
+            if (typeof handler !== 'function' || handler.__rpCalendarRefreshHook) return;
+            const wrappedHandler = function (...args) {
+                const result = handler.apply(this, args);
+                setTimeout(refreshCurrentCharacter, 300);
+                return result;
+            };
+            wrappedHandler.__rpCalendarRefreshHook = true;
+            dispatcher[methodName] = wrappedHandler;
+        });
+
+        return true;
+    }
+
+    function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, character => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        })[character]);
+    }
+
+    function statusBadge(value) {
+        const label = value === true ? 'TAK' : value === false ? 'NIE' : '?';
+        const color = value === true ? '#80d878' : value === false ? '#dc7777' : '#aaa';
+        const title = value === true ? 'Zrobione' : value === false ? 'Niezrobione' : 'Brak odczytu';
+        return `<span title="${title}" style="display:inline-block;min-width:34px;text-align:center;padding:2px 5px;border:1px solid ${color};border-radius:3px;color:${color};font-weight:bold;">${label}</span>`;
+    }
+
+    function statusText(value) {
+        return value === true ? 'Zrobione' : value === false ? 'Niezrobione' : 'Nie zczytano';
+    }
+
+    function statusColor(value) {
+        return value === true ? '#55d66b' : value === false ? '#f05252' : '#777';
+    }
+
+    function getRelogCharacter(avatar) {
+        const group = avatar.closest('.relogger__char-group[data-world]');
+        const engine = W.Engine;
+        const list = engine?.characterList?.getList?.();
+        if (!group || !Array.isArray(list)) return null;
+
+        const world = group.getAttribute('data-world');
+        const characters = list
+            .filter(character => String(character.world) === world)
+            .slice()
+            .sort((a, b) => a.lvl - b.lvl || a.nick.localeCompare(b.nick));
+        const avatars = group.querySelectorAll('.relogger__one-character');
+        const index = Array.prototype.indexOf.call(avatars, avatar);
+        return index < 0 ? null : characters[index] || null;
+    }
+
+    function installRelogAvatarStyles() {
+        if (document.getElementById('rp-calendar-avatar-status-css')) return;
+        const style = document.createElement('style');
+        style.id = 'rp-calendar-avatar-status-css';
+        style.textContent = `
+            .relogger-window .relogger__one-character.rp-calendar-avatar-status {
+                position: relative !important;
+                overflow: visible !important;
+                box-shadow: none !important;
+            }
+            .relogger-window .relogger__one-character.rp-calendar-avatar-status::before,
+            .relogger-window .relogger__one-character.rp-calendar-avatar-status::after {
+                content: '';
+                position: absolute;
+                z-index: 4;
+                bottom: -5px;
+                width: 15px;
+                height: 4px;
+                border: 1px solid #17120f;
+                border-radius: 1px;
+                box-sizing: border-box;
+                pointer-events: none;
+            }
+            .relogger-window .relogger__one-character.rp-calendar-avatar-status::before {
+                left: calc(50% - 16px);
+                background: var(--rp-calendar-status-color);
+            }
+            .relogger-window .relogger__one-character.rp-calendar-avatar-status::after {
+                right: calc(50% - 16px);
+                background: var(--rp-deed-status-color);
+            }
+        `;
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    function applyRelogAvatarStatus(avatar, record) {
+        const calendar = record?.calendar ?? null;
+        const goodDeed = record?.goodDeed ?? null;
+
+        installRelogAvatarStyles();
+        avatar.classList.add('rp-calendar-avatar-status');
+        avatar.style.boxShadow = 'none';
+        avatar.style.setProperty('--rp-calendar-status-color', statusColor(calendar));
+        avatar.style.setProperty('--rp-deed-status-color', statusColor(goodDeed));
+        const skin = avatar.querySelector('.img-avatar-correct');
+        if (skin) skin.style.boxShadow = 'none';
+        const tile = avatar.querySelector('.table-cell-img-avatar') || avatar;
+        tile.style.boxShadow = 'none';
+    }
+
+    function refreshRelogAvatarDecorations() {
+        const avatars = document.querySelectorAll('.relogger-window .relogger__one-character');
+        if (!avatars.length) return;
+
+        let records = [];
+        try {
+            records = getRecords();
+        } catch (error) {
+            console.error('[RopuchAddons] Nie udało się odczytać statusów avatarów:', error);
+        }
+
+        avatars.forEach(avatar => {
+            const character = getRelogCharacter(avatar);
+            if (!character) return;
+            const record = records.find(item =>
+                String(item.id) === String(character.id) &&
+                String(item.world).toLowerCase() === String(character.world).toLowerCase()
+            ) || null;
+            applyRelogAvatarStatus(avatar, record);
+        });
+    }
+
+    function updateRelogTooltip(avatar) {
+        const character = getRelogCharacter(avatar);
+        if (!character) return;
+
+        let record = null;
+        try {
+            record = getRecords().find(item =>
+                String(item.id) === String(character.id) &&
+                String(item.world).toLowerCase() === String(character.world).toLowerCase()
+            ) || null;
+        } catch (error) {
+            console.error('[RopuchAddons] Nie udało się odczytać statusów do dymku:', error);
+        }
+
+        applyRelogAvatarStatus(avatar, record);
+        const level = Number(character.lvl) || record?.level || '?';
+        const tip = `<b>${escapeHtml(character.nick)} (${level} lvl)</b><br>` +
+            `Kalendarz: <b style="color:${statusColor(record?.calendar)}">${statusText(record?.calendar)}</b><br>` +
+            `Dobry uczynek: <b style="color:${statusColor(record?.goodDeed)}">${statusText(record?.goodDeed)}</b>` +
+            (record?.scannedAt ? `<br><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
+
+        if (typeof W.$ === 'function' && typeof W.$.fn?.tip === 'function') {
+            W.$(avatar).tip(tip);
+        } else {
+            avatar.title = tip.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '');
+        }
+    }
+
+    function observeRelogWindow() {
+        if (!document.documentElement || typeof MutationObserver !== 'function') return;
+        let discoveryObserver;
+        const connectToAlertLayer = () => {
+            const layer = W.Engine?.interface?.get$alertsLayer?.();
+            const alertLayerElement = layer?.[0] ||
+                (layer?.nodeType === 1 ? layer : null) ||
+                document.querySelector('.alerts-layer');
+            if (!alertLayerElement) return false;
+
+            discoveryObserver?.disconnect();
+            const relogObserver = new MutationObserver(mutations => {
+                const relogAdded = mutations.some(mutation =>
+                    Array.from(mutation.addedNodes).some(node =>
+                        node.nodeType === 1 &&
+                        (node.matches?.('.relogger-window') || node.querySelector?.('.relogger-window'))
+                    )
+                );
+                if (relogAdded) requestAnimationFrame(refreshRelogAvatarDecorations);
+            });
+            relogObserver.observe(alertLayerElement, { childList: true });
+            refreshRelogAvatarDecorations();
+            return true;
+        };
+
+        if (connectToAlertLayer()) return;
+        discoveryObserver = new MutationObserver(() => {
+            if (connectToAlertLayer()) discoveryObserver.disconnect();
+        });
+        discoveryObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    }
+
+    if (document.documentElement) observeRelogWindow();
+    else document.addEventListener('DOMContentLoaded', observeRelogWindow, { once: true });
+
+    document.addEventListener('mouseover', event => {
+        const target = event.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const avatar = target.closest('.relogger__one-character');
+        if (!avatar || !avatar.closest('.relogger-window')) return;
+        updateRelogTooltip(avatar);
+    }, true);
+
+    function renderPane(container) {
+        activePane = container;
+        let records = [];
+        let readError = '';
+        try {
+            records = getRecords();
+        } catch (error) {
+            readError = error.message || String(error);
+            console.error('[RopuchAddons] Nie udało się odczytać zapisanych danych:', error);
+        }
+
+        const worlds = Array.from(new Set(records.map(record => record.world).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pl'));
+        if (selectedWorld !== '*' && !worlds.includes(selectedWorld)) selectedWorld = '*';
+        const visibleRecords = records
+            .filter(record => selectedWorld === '*' || record.world === selectedWorld)
+            .sort((a, b) => String(a.world).localeCompare(String(b.world), 'pl') || String(a.name).localeCompare(String(b.name), 'pl'));
+        const calendarCount = records.filter(record => record.calendar === true).length;
+        const deedCount = records.filter(record => record.goodDeed === true).length;
+        const worldOptions = ['<option value="*">Wszystkie światy</option>']
+            .concat(worlds.map(world => `<option value="${escapeHtml(world)}"${selectedWorld === world ? ' selected' : ''}>${escapeHtml(world)}</option>`))
+            .join('');
+        const rowsHtml = visibleRecords.length
+            ? visibleRecords.map(record => {
+                const character = W.Engine?.characterList?.getCharacter?.(record.id);
+                const level = record.level || character?.lvl || '?';
+                const scannedAt = record.scannedAt ? new Date(record.scannedAt).toLocaleString('pl-PL') : 'Brak daty odczytu';
+                return `
+                <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(0,1fr) 78px 94px;gap:5px;align-items:center;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.08);">
+                    <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(record.name)} (${escapeHtml(level)} lvl)</b><small style="display:block;color:#999;white-space:nowrap;">${escapeHtml(record.world)}</small></span>
+                    <span>${statusBadge(record.calendar)}</span>
+                    <span>${statusBadge(record.goodDeed)}</span>
+                </div>`;
+            })
+                .join('')
+            : '<div style="padding:8px;color:#aaa;">Brak zapisanych wyników dla tego filtra.</div>';
+
+        container.innerHTML = `
+            <div class="rp-card">
+                <div class="rp-row">
+                    <strong>Aktywności postaci</strong>
+                    <button type="button" class="rp-btn" data-rp-scan ${activeScan ? 'disabled' : ''}>${activeScan ? 'Zczytywanie...' : 'Zczytaj ten świat'}</button>
+                </div>
+                <div style="color:#aaa;font-size:11px;">Przy pierwszym logowaniu na świat postacie zczytają się automatycznie. Wyniki są wspólne dla wszystkich światów; przycisk pozwala odświeżyć je ponownie.</div>
+                <div style="color:#888;font-size:10px;">Relog: mały lewy kafelek oznacza kalendarz, prawy dobry uczynek (zielony = zrobione, czerwony = do zrobienia, szary = brak danych).</div>
+                <div class="rp-row" style="margin-top:7px;">
+                    <span>Postacie: <b>${records.length}</b></span>
+                    <span>Kalendarz: <b>${calendarCount}</b></span>
+                    <span>Dobre uczynki: <b>${deedCount}</b></span>
+                </div>
+                <div class="rp-sep"></div>
+                <div data-rp-progress style="min-height:16px;color:#b9d6a8;font-size:11px;">${escapeHtml(activeScan?.status || lastScanStatus || readError)}</div>
+            </div>
+            <div class="rp-card">
+                <div class="rp-row">
+                    <label for="rp-calendar-world-filter">Świat:</label>
+                    <select id="rp-calendar-world-filter">${worldOptions}</select>
+                    <button type="button" class="rp-btn danger" data-rp-clear>Wyczyść zapisane</button>
+                </div>
+                <div style="display:grid;grid-template-columns:minmax(0,1fr) 78px 94px;gap:5px;padding:4px;font-weight:bold;color:#ddd;white-space:nowrap;">
+                    <span>Postać / świat</span><span>Kalendarz</span><span>Dobry uczynek</span>
+                </div>
+                ${rowsHtml}
+            </div>`;
+
+        const scanButton = container.querySelector('[data-rp-scan]');
+        if (scanButton) scanButton.addEventListener('click', startWorldScan);
+
+        const worldFilter = container.querySelector('#rp-calendar-world-filter');
+        if (worldFilter) worldFilter.addEventListener('change', () => {
+            selectedWorld = worldFilter.value;
+            renderPane(container);
+        });
+
+        const clearButton = container.querySelector('[data-rp-clear]');
+        if (clearButton) clearButton.addEventListener('click', () => {
+            if (!W.confirm('Usunąć zapisane wyniki tego konta?')) return;
+            try {
+                const accounts = getStoredAccounts();
+                delete accounts[getAccountId()];
+                GM_setValue(STORAGE_KEY, JSON.stringify(accounts));
+                refreshRelogAvatarDecorations();
+                lastScanStatus = 'Zapisane wyniki usunięto.';
+                renderPane(container);
+            } catch (error) {
+                console.error('[RopuchAddons] Nie udało się wyczyścić wyników:', error);
+                lastScanStatus = `Błąd czyszczenia: ${error.message || error}`;
+                renderPane(container);
+            }
+        });
+
+        if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+    }
+
+    let lastScanStatus = '';
+
+    if (W.__ROPUCH_SETTINGS_HOST__) {
+        W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'calendar-good-deeds',
+            titlePl: 'Kalendarz i dobre uczynki',
+            titleEn: 'Calendar & Good Deeds',
+            paneClass: 'rp-pane-calendar-good-deeds',
+            keywords: ['kalendarz', 'calendar', 'dobre uczynki', 'good deeds', 'aktywności', 'postacie', 'światy'],
+            mount: renderPane,
+            onOpen: renderPane
+        });
+    }
+
+    const hookTimer = setInterval(() => {
+        if (installActivityHook()) {
+            clearInterval(hookTimer);
+            scheduleFirstWorldScan();
+        }
+    }, 350);
+})();
