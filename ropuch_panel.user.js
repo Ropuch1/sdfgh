@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.2.5
+// @version      1.2.6
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -6203,19 +6203,20 @@
         wrapped.__rpCalendarTracker = true;
         dispatcher.on_activities = wrapped;
 
-        const loginHandler = dispatcher.on_login;
-        if (typeof loginHandler === 'function' && !loginHandler.__rpCalendarLoginHook) {
-            const wrappedLogin = function (...args) {
-                const result = loginHandler.apply(this, args);
+        ['on_login', 'on_worldConfig'].forEach(methodName => {
+            const handler = dispatcher[methodName];
+            if (typeof handler !== 'function' || handler.__rpCalendarLoginHook) return;
+            const wrappedHandler = function (...args) {
+                const result = handler.apply(this, args);
                 autoRefreshAttemptedCharacter = '';
                 lastScanStatus = 'Wykryto logowanie — sprawdzam statusy aktywnej postaci...';
                 updatePane();
                 setTimeout(scheduleFirstWorldScan, 500);
                 return result;
             };
-            wrappedLogin.__rpCalendarLoginHook = true;
-            dispatcher.on_login = wrappedLogin;
-        }
+            wrappedHandler.__rpCalendarLoginHook = true;
+            dispatcher[methodName] = wrappedHandler;
+        });
 
         ['on_rewards_calendar', 'after_on_quests', 'after_on_questJournalRewards'].forEach(methodName => {
             const handler = dispatcher[methodName];
