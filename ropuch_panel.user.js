@@ -4,8 +4,8 @@
 // @version      1.2.4
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
-// @downloadURL  https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/main/ropuch_panel.user.js
-// @updateURL    https://raw.githubusercontent.com/Ropuch1/sdfgh/refs/heads/main/ropuch_panel.user.js
+// @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
+// @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @match        http*://*.margonem.pl/*
 // @match        http*://*.margonem.com/*
 // @exclude      http*://margonem.*/*
