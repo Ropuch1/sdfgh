@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.2.6
+// @version      1.2.7
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -5776,7 +5776,10 @@
     let backgroundRefreshTimer = null;
     let lastRefreshRequestAt = 0;
     let autoScanTimer = null;
+    let autoLoginMonitorTimer = null;
     let autoRefreshAttemptedCharacter = '';
+    let observedLoginKey = '';
+    let lastAutoLoginTriggerAt = 0;
 
     function getAccountId() {
         const accountId = W.Engine?.hero?.d?.account;
@@ -6104,6 +6107,43 @@
         }, 1000);
     }
 
+    function triggerAutoLoginCheck() {
+        if (activeScan || backgroundRefreshId) {
+            scheduleFirstWorldScan();
+            return;
+        }
+
+        const now = Date.now();
+        if (now - lastAutoLoginTriggerAt < 3000) return;
+        lastAutoLoginTriggerAt = now;
+        autoRefreshAttemptedCharacter = '';
+        scheduleFirstWorldScan();
+    }
+
+    function monitorLoggedInCharacter() {
+        if (autoLoginMonitorTimer) return;
+        autoLoginMonitorTimer = setTimeout(() => {
+            autoLoginMonitorTimer = null;
+            const engine = W.Engine;
+            const characterId = engine?.hero?.d?.id;
+            if (!characterId) {
+                observedLoginKey = '';
+            } else {
+                const accountId = getAccountId();
+                const world = currentWorld();
+                const character = engine?.characterList?.getCharacter?.(characterId);
+                if (accountId && world && character) {
+                    const loginKey = `${accountId}:${world.toLowerCase()}:${characterId}`;
+                    if (loginKey !== observedLoginKey) {
+                        observedLoginKey = loginKey;
+                        triggerAutoLoginCheck();
+                    }
+                }
+            }
+            monitorLoggedInCharacter();
+        }, 1000);
+    }
+
     function installActivityHook() {
         const dispatcher = W.Engine?.communication?.dispatcher;
         if (!dispatcher || typeof dispatcher.on_activities !== 'function') return false;
@@ -6208,10 +6248,9 @@
             if (typeof handler !== 'function' || handler.__rpCalendarLoginHook) return;
             const wrappedHandler = function (...args) {
                 const result = handler.apply(this, args);
-                autoRefreshAttemptedCharacter = '';
                 lastScanStatus = 'Wykryto logowanie — sprawdzam statusy aktywnej postaci...';
                 updatePane();
-                setTimeout(scheduleFirstWorldScan, 500);
+                triggerAutoLoginCheck();
                 return result;
             };
             wrappedHandler.__rpCalendarLoginHook = true;
@@ -6527,7 +6566,7 @@
     const hookTimer = setInterval(() => {
         if (installActivityHook()) {
             clearInterval(hookTimer);
-            scheduleFirstWorldScan();
+            monitorLoggedInCharacter();
         }
     }, 350);
 })();
