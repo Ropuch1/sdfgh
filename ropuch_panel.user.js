@@ -5781,6 +5781,7 @@
     let observedLoginKey = '';
     let lastAutoLoginSignature = '';
     let lastAutoLoginTriggerAt = 0;
+    let activityStateRefreshTimer = null;
 
     function getAccountId() {
         const accountId = W.Engine?.hero?.d?.account;
@@ -6063,6 +6064,13 @@
         }, 1000);
     }
 
+    function scheduleActivityStateRefresh() {
+        if (activityStateRefreshTimer) return;
+        activityStateRefreshTimer = setInterval(() => {
+            if (!activeScan && !backgroundRefreshId) refreshCurrentCharacter();
+        }, 60000);
+    }
+
     function triggerAutoLoginCheck(force = false) {
         const now = Date.now();
         const accountId = getAccountId();
@@ -6288,7 +6296,7 @@
                 z-index: 4;
                 bottom: -5px;
                 left: 50%;
-                width: 57px;
+                width: 34px;
                 height: 6px;
                 transform: translateX(-50%);
                 display: flex;
@@ -6540,6 +6548,7 @@
         if (installActivityHook()) {
             clearInterval(hookTimer);
             monitorLoggedInCharacter();
+            scheduleActivityStateRefresh();
         }
     }, 350);
 })();
