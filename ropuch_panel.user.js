@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.3.2
+// @version      1.3.3
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -5782,6 +5782,8 @@
     let lastAutoLoginSignature = '';
     let lastAutoLoginTriggerAt = 0;
     let activityStateRefreshTimer = null;
+    let pendingActivityRefresh = false;
+    let activityRefreshRetryTimer = null;
 
     function getAccountId() {
         const accountId = W.Engine?.hero?.d?.account;
@@ -5928,6 +5930,7 @@
             backgroundRefreshTimer = null;
             lastScanStatus = `Automatyczne odświeżenie ${character.nick} nie odpowiedziało.`;
             updatePane();
+            flushPendingActivityRefresh();
         }, 8000);
 
         try {
@@ -5938,9 +5941,36 @@
             backgroundRefreshTimer = null;
             lastScanStatus = `Nie udało się odświeżyć ${character.nick}: ${error.message || error}`;
             console.error('[RopuchAddons] Automatyczne odświeżanie aktywności nie powiodło się:', error);
+            flushPendingActivityRefresh();
         }
         updatePane();
         return true;
+    }
+
+    function scheduleCurrentCharacterRefresh(delay = 300) {
+        pendingActivityRefresh = true;
+        if (activityRefreshRetryTimer) clearTimeout(activityRefreshRetryTimer);
+        activityRefreshRetryTimer = setTimeout(() => {
+            activityRefreshRetryTimer = null;
+            flushPendingActivityRefresh();
+        }, delay);
+    }
+
+    function flushPendingActivityRefresh() {
+        if (!pendingActivityRefresh || activeScan || backgroundRefreshId) return;
+        const remainingThrottle = 1200 - (Date.now() - lastRefreshRequestAt);
+        if (remainingThrottle > 0) {
+            if (!activityRefreshRetryTimer) {
+                activityRefreshRetryTimer = setTimeout(() => {
+                    activityRefreshRetryTimer = null;
+                    flushPendingActivityRefresh();
+                }, remainingThrottle);
+            }
+            return;
+        }
+
+        pendingActivityRefresh = false;
+        refreshCurrentCharacter();
     }
 
     function updatePane() {
@@ -5960,6 +5990,7 @@
                 lastScanStatus += ' Niepełny odczyt — przy następnym logowaniu skan spróbuje ponownie.';
             }
             updatePane();
+            flushPendingActivityRefresh();
             return;
         }
 
@@ -6176,6 +6207,7 @@
                 delete passthrough.show;
                 const result = original.call(this, passthrough);
                 updatePane();
+                flushPendingActivityRefresh();
                 return result;
             }
 
@@ -6230,7 +6262,7 @@
             if (typeof handler !== 'function' || handler.__rpCalendarRefreshHook) return;
             const wrappedHandler = function (...args) {
                 const result = handler.apply(this, args);
-                setTimeout(refreshCurrentCharacter, 300);
+                scheduleCurrentCharacterRefresh();
                 return result;
             };
             wrappedHandler.__rpCalendarRefreshHook = true;
