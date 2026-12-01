@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.2.9
+// @version      1.3.2
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -6299,23 +6299,24 @@
             .relogger-window .rp-calendar-avatar-statusbars {
                 position: absolute;
                 z-index: 4;
-                bottom: -7px;
+                bottom: -6px;
                 left: 50%;
-                width: 34px;
-                height: 6px;
+                width: 26px;
+                height: 7px;
                 transform: translateX(-50%);
                 display: flex;
                 justify-content: center;
-                gap: 2px;
+                gap: 1px;
                 pointer-events: none;
             }
             .relogger-window .rp-calendar-avatar-statusbars span {
                 display: block;
                 flex: 1;
-                height: 5px;
-                border: 1px solid #17120f;
-                border-radius: 1px;
+                height: 6px;
+                border: 1px solid #080808;
+                border-radius: 2px;
                 box-sizing: border-box;
+                box-shadow: 0 0 2px rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.9);
             }
         `;
         (document.head || document.documentElement).appendChild(style);
@@ -6337,27 +6338,15 @@
             avatar.appendChild(statusBars);
         }
         const bars = statusBars.querySelectorAll(':scope > span');
-        const visibleValues = [calendar, goodDeed, elite3].filter(value => value !== true);
         [calendar, goodDeed, elite3].forEach((value, index) => {
             if (!bars[index]) return;
-            if (value === true) {
-                bars[index].style.display = 'none';
-                return;
-            }
             bars[index].style.display = 'block';
             bars[index].style.background = statusColor(value);
         });
-        const visibleCount = visibleValues.length;
-        const barWidth = visibleCount === 1 ? 30 : visibleCount === 2 ? 15 : 10;
-        const groupWidth = visibleCount === 0
-            ? 0
-            : visibleCount === 1
-                ? barWidth
-                : barWidth * visibleCount + 2 * (visibleCount - 1);
-        statusBars.style.width = `${groupWidth}px`;
+        statusBars.style.width = '26px';
         bars.forEach(bar => {
-            bar.style.flex = visibleCount > 0 ? `0 0 ${barWidth}px` : '0';
-            bar.style.width = `${barWidth}px`;
+            bar.style.flex = '0 0 8px';
+            bar.style.width = '8px';
         });
         const skin = avatar.querySelector('.img-avatar-correct');
         if (skin) skin.style.boxShadow = 'none';
