@@ -6252,9 +6252,14 @@
 
     function statusBadge(value) {
         const label = value === true ? 'TAK' : value === false ? 'NIE' : '?';
-        const color = value === true ? '#80d878' : value === false ? '#dc7777' : '#aaa';
+        const color = value === true ? '#55d66b' : value === false ? '#f05252' : '#777';
         const title = value === true ? 'Zrobione' : value === false ? 'Niezrobione' : 'Brak odczytu';
-        return `<span title="${title}" style="display:inline-block;min-width:34px;text-align:center;padding:2px 5px;border:1px solid ${color};border-radius:3px;color:${color};font-weight:bold;">${label}</span>`;
+        const background = value === true
+            ? 'rgba(85,214,107,.12)'
+            : value === false
+                ? 'rgba(240,82,82,.12)'
+                : 'rgba(170,170,170,.10)';
+        return `<span title="${title}" style="display:inline-flex;align-items:center;justify-content:center;min-width:48px;height:22px;text-align:center;padding:0 6px;border:1px solid ${color};border-radius:4px;background:${background};color:${color};font-weight:bold;letter-spacing:.2px;box-shadow:0 0 0 1px rgba(0,0,0,.12) inset;">${label}</span>`;
     }
 
     function statusText(value) {
@@ -6462,7 +6467,7 @@
                 const level = record.level || character?.lvl || '?';
                 const scannedAt = record.scannedAt ? new Date(record.scannedAt).toLocaleString('pl-PL') : 'Brak daty odczytu';
                 return `
-                <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(0,1fr) 78px 94px 68px;gap:5px;align-items:center;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.08);">
+                <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(72px,1fr) 58px 58px 58px;gap:4px;align-items:center;padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.018);">
                     <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(record.name)} (${escapeHtml(level)} lvl)</b><small style="display:block;color:#999;white-space:nowrap;">${escapeHtml(record.world)}</small></span>
                     <span>${statusBadge(record.calendar)}</span>
                     <span>${statusBadge(record.goodDeed)}</span>
@@ -6495,8 +6500,8 @@
                     <select id="rp-calendar-world-filter">${worldOptions}</select>
                     <button type="button" class="rp-btn danger" data-rp-clear>Wyczyść zapisane</button>
                 </div>
-                <div style="display:grid;grid-template-columns:minmax(0,1fr) 78px 94px 68px;gap:5px;padding:4px;font-weight:bold;color:#ddd;white-space:nowrap;">
-                    <span>Postać / świat</span><span>Kalendarz</span><span>Dobry uczynek</span><span>Elita III</span>
+                <div style="display:grid;grid-template-columns:minmax(72px,1fr) 58px 58px 58px;gap:4px;padding:5px 4px 6px;font-weight:bold;color:#ddd;text-align:center;border-bottom:1px solid rgba(255,255,255,.12);">
+                    <span style="text-align:left;">Postać / świat</span><span>Kalendarz</span><span>Uczynek</span><span>Elita III</span>
                 </div>
                 ${rowsHtml}
             </div>`;
