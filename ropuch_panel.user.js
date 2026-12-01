@@ -5766,7 +5766,6 @@
 
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     const STORAGE_KEY = 'rp-calendar-good-deeds-v1';
-    const SCANNED_WORLDS_KEY = 'rp-calendar-good-deeds-scanned-v1';
     const DEED_CATEGORY_RE = /(good\s*deeds?|uczynk)/;
     const CALENDAR_ACTIVITY_RE = /(calendar|kalendarz)/;
     let activeScan = null;
@@ -5777,8 +5776,9 @@
     let lastRefreshRequestAt = 0;
     let autoScanTimer = null;
     let autoLoginMonitorTimer = null;
-    let autoRefreshAttemptedKey = '';
+    let autoScanAttemptedKey = '';
     let observedLoginKey = '';
+    let lastAutoLoginSignature = '';
     let lastAutoLoginTriggerAt = 0;
 
     function getAccountId() {
@@ -5816,44 +5816,6 @@
         const accounts = getStoredAccounts();
         accounts[accountId] = records;
         GM_setValue(STORAGE_KEY, JSON.stringify(accounts));
-    }
-
-    function getScannedWorlds() {
-        const accountId = getAccountId();
-        if (!accountId) return {};
-        if (typeof GM_getValue !== 'function') {
-            throw new Error('Brak GM_getValue; nie można zapamiętać zczytanych światów.');
-        }
-        const raw = GM_getValue(SCANNED_WORLDS_KEY, null);
-        if (raw === null || raw === undefined || raw === '') return {};
-        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error('Nieprawidłowy format listy zczytanych światów.');
-        }
-        const worlds = parsed[accountId];
-        return worlds && typeof worlds === 'object' && !Array.isArray(worlds) ? worlds : {};
-    }
-
-    function markWorldScanned(world) {
-        const accountId = getAccountId();
-        if (!accountId) throw new Error('Nie można ustalić konta gry.');
-        if (typeof GM_getValue !== 'function' || typeof GM_setValue !== 'function') {
-            throw new Error('Brak pamięci Tampermonkey; nie można zapamiętać zczytanego świata.');
-        }
-
-        const raw = GM_getValue(SCANNED_WORLDS_KEY, null);
-        const accounts = raw === null || raw === undefined || raw === ''
-            ? {}
-            : typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (!accounts || typeof accounts !== 'object' || Array.isArray(accounts)) {
-            throw new Error('Nieprawidłowy format listy zczytanych światów.');
-        }
-        const worlds = accounts[accountId] && typeof accounts[accountId] === 'object' && !Array.isArray(accounts[accountId])
-            ? accounts[accountId]
-            : {};
-        worlds[String(world).toLowerCase()] = Date.now();
-        accounts[accountId] = worlds;
-        GM_setValue(SCANNED_WORLDS_KEY, JSON.stringify(accounts));
     }
 
     function normalizeText(value) {
@@ -5986,13 +5948,7 @@
             const action = result.automatic ? 'Automatycznie odczytano' : 'Odczytano';
             lastScanStatus = `${action} ${result.read} z ${result.targets.length} postaci; błędy: ${result.failed}.`;
             if (result.failed === 0 && result.read === result.targets.length) {
-                try {
-                    markWorldScanned(result.world);
-                    lastScanStatus += ` Świat ${result.world} zapamiętany.`;
-                } catch (error) {
-                    lastScanStatus += ` Nie udało się zapamiętać skanu: ${error.message || error}`;
-                    console.error('[RopuchAddons] Nie udało się zapamiętać zczytanego świata:', error);
-                }
+                lastScanStatus += ` Pełny skan świata ${result.world} zakończony.`;
             } else {
                 lastScanStatus += ' Niepełny odczyt — przy następnym logowaniu skan spróbuje ponownie.';
             }
@@ -6092,47 +6048,28 @@
 
             const worldKey = world.toLowerCase();
             const attemptKey = `${accountId}:${worldKey}:${characterId || 'world'}`;
-            if (autoRefreshAttemptedKey === attemptKey) return;
-            autoRefreshAttemptedKey = attemptKey;
+            if (autoScanAttemptedKey === attemptKey) return;
+            autoScanAttemptedKey = attemptKey;
 
-            try {
-                if (getScannedWorlds()[worldKey]) {
-                    if (characterId) {
-                        const currentCharacter = characters.find(character => String(character.id) === String(characterId));
-                        lastScanStatus = `Sprawdzam statusy postaci ${currentCharacter?.nick || characterId} po zalogowaniu.`;
-                        if (!refreshCurrentCharacter()) {
-                            autoRefreshAttemptedKey = '';
-                            scheduleFirstWorldScan();
-                        }
-                    } else {
-                        lastScanStatus = `Świat ${world} jest już zczytany; odświeżę postać po zalogowaniu.`;
-                        updatePane();
-                    }
-                    return;
-                }
-            } catch (error) {
-                lastScanStatus = `Nie można sprawdzić historii skanów: ${error.message || error}`;
-                console.error('[RopuchAddons] Nie udało się odczytać historii skanów:', error);
-                updatePane();
-                return;
-            }
-
-            lastScanStatus = `Wykryto nowy świat ${world}: rozpoczynam automatyczny odczyt.`;
+            lastScanStatus = `Logowanie na świecie ${world}: rozpoczynam automatyczny skan postaci.`;
             updatePane();
             startWorldScan(true);
         }, 1000);
     }
 
-    function triggerAutoLoginCheck() {
-        if (activeScan || backgroundRefreshId) {
-            scheduleFirstWorldScan();
-            return;
-        }
-
+    function triggerAutoLoginCheck(force = false) {
         const now = Date.now();
-        if (now - lastAutoLoginTriggerAt < 3000) return;
+        const accountId = getAccountId();
+        const world = currentWorld();
+        const characterId = W.Engine?.hero?.d?.id || 'world';
+        const signature = `${accountId}:${world.toLowerCase()}:${characterId}`;
+        if (!force && signature === lastAutoLoginSignature && now - lastAutoLoginTriggerAt < 5000) return;
+
+        lastAutoLoginSignature = signature;
         lastAutoLoginTriggerAt = now;
-        autoRefreshAttemptedKey = '';
+        if (activeScan && normalizeText(activeScan.world).trim() === normalizeText(world).trim()) return;
+
+        autoScanAttemptedKey = '';
         scheduleFirstWorldScan();
     }
 
@@ -6264,9 +6201,9 @@
             if (typeof handler !== 'function' || handler.__rpCalendarLoginHook) return;
             const wrappedHandler = function (...args) {
                 const result = handler.apply(this, args);
-                lastScanStatus = 'Wykryto logowanie — sprawdzam statusy aktywnej postaci...';
+                lastScanStatus = 'Wykryto logowanie — sprawdzam postacie na aktualnym świecie...';
                 updatePane();
-                triggerAutoLoginCheck();
+                triggerAutoLoginCheck(methodName === 'on_login');
                 return result;
             };
             wrappedHandler.__rpCalendarLoginHook = true;
@@ -6514,7 +6451,7 @@
                     <strong>Aktywności postaci</strong>
                     <button type="button" class="rp-btn" data-rp-scan ${activeScan ? 'disabled' : ''}>${activeScan ? 'Zczytywanie...' : 'Zczytaj ten świat'}</button>
                 </div>
-                <div style="color:#aaa;font-size:11px;">Na nowym świecie postacie zczytają się automatycznie, gdy dostępne będą konto i lista postaci. Przy kolejnych logowaniach odświeżana jest aktywna postać; przycisk pozwala ponowić skan świata.</div>
+                <div style="color:#aaa;font-size:11px;">Przy każdym logowaniu lub relogowaniu skanowane są wszystkie postacie dostępne na aktualnym świecie. Przycisk pozwala ponowić skan ręcznie.</div>
                 <div style="color:#888;font-size:10px;">Relog: mały lewy kafelek oznacza kalendarz, prawy dobry uczynek (zielony = zrobione, czerwony = do zrobienia, szary = brak danych).</div>
                 <div class="rp-row" style="margin-top:7px;">
                     <span>Postacie: <b>${records.length}</b></span>
