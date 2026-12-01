@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.2.8
+// @version      1.2.9
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -6299,19 +6299,20 @@
             .relogger-window .rp-calendar-avatar-statusbars {
                 position: absolute;
                 z-index: 4;
-                bottom: -5px;
+                bottom: -7px;
                 left: 50%;
                 width: 34px;
                 height: 6px;
                 transform: translateX(-50%);
                 display: flex;
+                justify-content: center;
                 gap: 2px;
                 pointer-events: none;
             }
             .relogger-window .rp-calendar-avatar-statusbars span {
                 display: block;
                 flex: 1;
-                height: 4px;
+                height: 5px;
                 border: 1px solid #17120f;
                 border-radius: 1px;
                 box-sizing: border-box;
@@ -6336,8 +6337,27 @@
             avatar.appendChild(statusBars);
         }
         const bars = statusBars.querySelectorAll(':scope > span');
+        const visibleValues = [calendar, goodDeed, elite3].filter(value => value !== true);
         [calendar, goodDeed, elite3].forEach((value, index) => {
-            if (bars[index]) bars[index].style.background = statusColor(value);
+            if (!bars[index]) return;
+            if (value === true) {
+                bars[index].style.display = 'none';
+                return;
+            }
+            bars[index].style.display = 'block';
+            bars[index].style.background = statusColor(value);
+        });
+        const visibleCount = visibleValues.length;
+        const barWidth = visibleCount === 1 ? 30 : visibleCount === 2 ? 15 : 10;
+        const groupWidth = visibleCount === 0
+            ? 0
+            : visibleCount === 1
+                ? barWidth
+                : barWidth * visibleCount + 2 * (visibleCount - 1);
+        statusBars.style.width = `${groupWidth}px`;
+        bars.forEach(bar => {
+            bar.style.flex = visibleCount > 0 ? `0 0 ${barWidth}px` : '0';
+            bar.style.width = `${barWidth}px`;
         });
         const skin = avatar.querySelector('.img-avatar-correct');
         if (skin) skin.style.boxShadow = 'none';
