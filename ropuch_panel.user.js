@@ -5768,6 +5768,7 @@
     const STORAGE_KEY = 'rp-calendar-good-deeds-v1';
     const DEED_CATEGORY_RE = /(good\s*deeds?|uczynk)/;
     const CALENDAR_ACTIVITY_RE = /(calendar|kalendarz)/;
+    const ELITE3_ACTIVITY_RE = /(elita\s*(iii|3)|elite\s*(iii|3))/;
     let activeScan = null;
     let activePane = null;
     let selectedWorld = '*';
@@ -5844,10 +5845,14 @@
         const deedActivities = activities.filter(activity =>
             deedCategoryIds.includes(String(activity.category))
         );
+        const elite3Activities = activities.filter(activity =>
+            ELITE3_ACTIVITY_RE.test(normalizeText(activity.name))
+        );
 
         return {
             calendar: readStatus(calendarActivities),
-            goodDeed: readStatus(deedActivities)
+            goodDeed: readStatus(deedActivities),
+            elite3: readStatus(elite3Activities)
         };
     }
 
@@ -5872,6 +5877,7 @@
             world: String(charData.world || ''),
             calendar: statuses.calendar,
             goodDeed: statuses.goodDeed,
+            elite3: statuses.elite3,
             scannedAt: Date.now()
         };
 
@@ -6125,9 +6131,10 @@
                     ) || null;
                     const incomingStatuses = extractStatuses(data);
                     statusesMatch = Boolean(previousRecord) &&
-                        (incomingStatuses.calendar !== null || incomingStatuses.goodDeed !== null) &&
+                        (incomingStatuses.calendar !== null || incomingStatuses.goodDeed !== null || incomingStatuses.elite3 !== null) &&
                         previousRecord.calendar === incomingStatuses.calendar &&
-                        previousRecord.goodDeed === incomingStatuses.goodDeed;
+                        previousRecord.goodDeed === incomingStatuses.goodDeed &&
+                        previousRecord.elite3 === incomingStatuses.elite3;
                 } catch (error) {
                     console.error('[RopuchAddons] Nie udało się porównać zapisanych statusów:', error);
                 }
@@ -6276,26 +6283,25 @@
                 overflow: visible !important;
                 box-shadow: none !important;
             }
-            .relogger-window .relogger__one-character.rp-calendar-avatar-status::before,
-            .relogger-window .relogger__one-character.rp-calendar-avatar-status::after {
-                content: '';
+            .relogger-window .rp-calendar-avatar-statusbars {
                 position: absolute;
                 z-index: 4;
                 bottom: -5px;
-                width: 15px;
+                left: 50%;
+                width: 57px;
+                height: 6px;
+                transform: translateX(-50%);
+                display: flex;
+                gap: 2px;
+                pointer-events: none;
+            }
+            .relogger-window .rp-calendar-avatar-statusbars span {
+                display: block;
+                flex: 1;
                 height: 4px;
                 border: 1px solid #17120f;
                 border-radius: 1px;
                 box-sizing: border-box;
-                pointer-events: none;
-            }
-            .relogger-window .relogger__one-character.rp-calendar-avatar-status::before {
-                left: calc(50% - 16px);
-                background: var(--rp-calendar-status-color);
-            }
-            .relogger-window .relogger__one-character.rp-calendar-avatar-status::after {
-                right: calc(50% - 16px);
-                background: var(--rp-deed-status-color);
             }
         `;
         (document.head || document.documentElement).appendChild(style);
@@ -6304,12 +6310,22 @@
     function applyRelogAvatarStatus(avatar, record) {
         const calendar = record?.calendar ?? null;
         const goodDeed = record?.goodDeed ?? null;
+        const elite3 = record?.elite3 ?? null;
 
         installRelogAvatarStyles();
         avatar.classList.add('rp-calendar-avatar-status');
         avatar.style.boxShadow = 'none';
-        avatar.style.setProperty('--rp-calendar-status-color', statusColor(calendar));
-        avatar.style.setProperty('--rp-deed-status-color', statusColor(goodDeed));
+        let statusBars = avatar.querySelector(':scope > .rp-calendar-avatar-statusbars');
+        if (!statusBars) {
+            statusBars = document.createElement('span');
+            statusBars.className = 'rp-calendar-avatar-statusbars';
+            statusBars.innerHTML = '<span></span><span></span><span></span>';
+            avatar.appendChild(statusBars);
+        }
+        const bars = statusBars.querySelectorAll(':scope > span');
+        [calendar, goodDeed, elite3].forEach((value, index) => {
+            if (bars[index]) bars[index].style.background = statusColor(value);
+        });
         const skin = avatar.querySelector('.img-avatar-correct');
         if (skin) skin.style.boxShadow = 'none';
         const tile = avatar.querySelector('.table-cell-img-avatar') || avatar;
@@ -6356,7 +6372,8 @@
         const level = Number(character.lvl) || record?.level || '?';
         const tip = `<b>${escapeHtml(character.nick)} (${level} lvl)</b><br>` +
             `Kalendarz: <b style="color:${statusColor(record?.calendar)}">${statusText(record?.calendar)}</b><br>` +
-            `Dobry uczynek: <b style="color:${statusColor(record?.goodDeed)}">${statusText(record?.goodDeed)}</b>` +
+            `Dobry uczynek: <b style="color:${statusColor(record?.goodDeed)}">${statusText(record?.goodDeed)}</b><br>` +
+            `Elita III: <b style="color:${statusColor(record?.elite3)}">${statusText(record?.elite3)}</b>` +
             (record?.scannedAt ? `<br><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
 
         if (typeof W.$ === 'function' && typeof W.$.fn?.tip === 'function') {
@@ -6427,6 +6444,7 @@
             .sort((a, b) => String(a.world).localeCompare(String(b.world), 'pl') || String(a.name).localeCompare(String(b.name), 'pl'));
         const calendarCount = records.filter(record => record.calendar === true).length;
         const deedCount = records.filter(record => record.goodDeed === true).length;
+        const elite3Count = records.filter(record => record.elite3 === true).length;
         const worldOptions = ['<option value="*">Wszystkie światy</option>']
             .concat(worlds.map(world => `<option value="${escapeHtml(world)}"${selectedWorld === world ? ' selected' : ''}>${escapeHtml(world)}</option>`))
             .join('');
@@ -6436,10 +6454,11 @@
                 const level = record.level || character?.lvl || '?';
                 const scannedAt = record.scannedAt ? new Date(record.scannedAt).toLocaleString('pl-PL') : 'Brak daty odczytu';
                 return `
-                <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(0,1fr) 78px 94px;gap:5px;align-items:center;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.08);">
+                <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(0,1fr) 78px 94px 68px;gap:5px;align-items:center;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.08);">
                     <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(record.name)} (${escapeHtml(level)} lvl)</b><small style="display:block;color:#999;white-space:nowrap;">${escapeHtml(record.world)}</small></span>
                     <span>${statusBadge(record.calendar)}</span>
                     <span>${statusBadge(record.goodDeed)}</span>
+                    <span>${statusBadge(record.elite3)}</span>
                 </div>`;
             })
                 .join('')
@@ -6452,11 +6471,12 @@
                     <button type="button" class="rp-btn" data-rp-scan ${activeScan ? 'disabled' : ''}>${activeScan ? 'Zczytywanie...' : 'Zczytaj ten świat'}</button>
                 </div>
                 <div style="color:#aaa;font-size:11px;">Przy każdym logowaniu lub relogowaniu skanowane są wszystkie postacie dostępne na aktualnym świecie. Przycisk pozwala ponowić skan ręcznie.</div>
-                <div style="color:#888;font-size:10px;">Relog: mały lewy kafelek oznacza kalendarz, prawy dobry uczynek (zielony = zrobione, czerwony = do zrobienia, szary = brak danych).</div>
+                <div style="color:#888;font-size:10px;">Relog: trzy małe paski oznaczają kalendarz, dobry uczynek i elitę III (zielony = zrobione, czerwony = do zrobienia, szary = brak danych).</div>
                 <div class="rp-row" style="margin-top:7px;">
                     <span>Postacie: <b>${records.length}</b></span>
                     <span>Kalendarz: <b>${calendarCount}</b></span>
                     <span>Dobre uczynki: <b>${deedCount}</b></span>
+                    <span>Elita III: <b>${elite3Count}</b></span>
                 </div>
                 <div class="rp-sep"></div>
                 <div data-rp-progress style="min-height:16px;color:#b9d6a8;font-size:11px;">${escapeHtml(activeScan?.status || lastScanStatus || readError)}</div>
@@ -6467,8 +6487,8 @@
                     <select id="rp-calendar-world-filter">${worldOptions}</select>
                     <button type="button" class="rp-btn danger" data-rp-clear>Wyczyść zapisane</button>
                 </div>
-                <div style="display:grid;grid-template-columns:minmax(0,1fr) 78px 94px;gap:5px;padding:4px;font-weight:bold;color:#ddd;white-space:nowrap;">
-                    <span>Postać / świat</span><span>Kalendarz</span><span>Dobry uczynek</span>
+                <div style="display:grid;grid-template-columns:minmax(0,1fr) 78px 94px 68px;gap:5px;padding:4px;font-weight:bold;color:#ddd;white-space:nowrap;">
+                    <span>Postać / świat</span><span>Kalendarz</span><span>Dobry uczynek</span><span>Elita III</span>
                 </div>
                 ${rowsHtml}
             </div>`;
