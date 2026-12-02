@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.5.0
+// @version      1.5.1
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -7280,7 +7280,7 @@
             if (mapVisibility > 0) return mapVisibility;
             const wr = Number(E.warShadow?.warRangeAndMargin ?? 0);
             const wm = Number(E.warShadow?.magin ?? 0);
-            if (wr > 0) return Math.max(1, wr - wm);
+            if (wr > wm) return wr - wm;
             return Number(E.map?.d?.visibility ?? 0);
         };
 
