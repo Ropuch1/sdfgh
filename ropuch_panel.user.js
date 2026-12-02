@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.4.2
+// @version      1.4.9
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.4.2';
-    console.info('[RopuchAddons] Panel Dodatków v1.4.2 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.4.9';
+    console.info('[RopuchAddons] Panel Dodatków v1.4.9 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -5727,14 +5727,25 @@
 
     function startObserver() {
         if (!document.body) return;
-        let rafPending = false;
-        const observer = new MutationObserver(() => {
-            if (!cfg.enabled || rafPending) return;
-            rafPending = true;
-            requestAnimationFrame(() => {
-                rafPending = false;
+        let timer = 0;
+        const observer = new MutationObserver((mutations) => {
+            if (!cfg.enabled || timer) return;
+            let hasElementAdded = false;
+            for (let i = 0; i < mutations.length; i++) {
+                const added = mutations[i].addedNodes;
+                for (let j = 0; j < added.length; j++) {
+                    if (added[j].nodeType === 1) {
+                        hasElementAdded = true;
+                        break;
+                    }
+                }
+                if (hasElementAdded) break;
+            }
+            if (!hasElementAdded) return;
+            timer = setTimeout(() => {
+                timer = 0;
                 injectAutofiller();
-            });
+            }, 120);
         });
         observer.observe(document.body, { childList: true, subtree: true });
         injectAutofiller();
@@ -5768,6 +5779,8 @@
 
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     const STORAGE_KEY = 'rp-calendar-good-deeds-v1';
+    const SCAN_META_KEY = 'rp-calendar-scan-meta-v1';
+    const WORLD_SCAN_FRESH_MS = 30 * 60 * 1000;
     const DEED_CATEGORY_RE = /(good\s*deeds?|uczynk)/;
     const CALENDAR_ACTIVITY_RE = /(calendar|kalendarz)/;
     const ELITE3_ACTIVITY_RE = /(elit[aey]?\s*(iii|3))/;
@@ -5792,17 +5805,61 @@
         return accountId === undefined || accountId === null ? '' : String(accountId);
     }
 
-    function getStoredAccounts() {
-        if (typeof GM_getValue !== 'function') {
-            throw new Error('Brak GM_getValue; dane między światami wymagają Tampermonkey.');
-        }
-        const raw = GM_getValue(STORAGE_KEY, null);
+    function parseStoredObject(raw) {
         if (raw === null || raw === undefined || raw === '') return {};
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error('Nieprawidłowy format zapisanych danych trackera.');
-        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
         return parsed;
+    }
+
+    function readLocalStorageObject(key) {
+        try {
+            if (!W.localStorage) return {};
+            return parseStoredObject(W.localStorage.getItem(key));
+        } catch (error) {
+            return {};
+        }
+    }
+
+    function writeLocalStorageObject(key, value) {
+        try {
+            if (W.localStorage) W.localStorage.setItem(key, JSON.stringify(value));
+        } catch (error) {}
+    }
+
+    function mergeAccountRecords(primaryRows, secondaryRows) {
+        const merged = new Map();
+        const addRow = (row) => {
+            if (!row || row.id === undefined || row.id === null) return;
+            const key = `${String(row.id)}::${String(row.world || '').toLowerCase()}`;
+            const existing = merged.get(key);
+            if (!existing || (Number(row.scannedAt) || 0) > (Number(existing.scannedAt) || 0)) {
+                merged.set(key, row);
+            }
+        };
+        if (Array.isArray(primaryRows)) primaryRows.forEach(addRow);
+        if (Array.isArray(secondaryRows)) secondaryRows.forEach(addRow);
+        return Array.from(merged.values());
+    }
+
+    function getStoredAccounts() {
+        const gmRaw = typeof GM_getValue === 'function' ? GM_getValue(STORAGE_KEY, null) : null;
+        const gmAccounts = parseStoredObject(gmRaw);
+        const lsAccounts = readLocalStorageObject(STORAGE_KEY);
+        const allAccountIds = new Set([...Object.keys(gmAccounts), ...Object.keys(lsAccounts)]);
+        const result = {};
+        allAccountIds.forEach(accountId => {
+            result[accountId] = mergeAccountRecords(gmAccounts[accountId], lsAccounts[accountId]);
+        });
+        return result;
+    }
+
+    function saveStoredAccounts(accounts) {
+        const serialized = JSON.stringify(accounts);
+        if (typeof GM_setValue === 'function') {
+            GM_setValue(STORAGE_KEY, serialized);
+        }
+        writeLocalStorageObject(STORAGE_KEY, accounts);
     }
 
     function getRecords() {
@@ -5816,12 +5873,66 @@
     function saveRecords(records) {
         const accountId = getAccountId();
         if (!accountId) throw new Error('Nie można ustalić konta gry.');
-        if (typeof GM_setValue !== 'function') {
-            throw new Error('Brak GM_setValue; dane między światami wymagają Tampermonkey.');
-        }
         const accounts = getStoredAccounts();
         accounts[accountId] = records;
-        GM_setValue(STORAGE_KEY, JSON.stringify(accounts));
+        saveStoredAccounts(accounts);
+    }
+
+    function getScanMeta() {
+        const gmRaw = typeof GM_getValue === 'function' ? GM_getValue(SCAN_META_KEY, null) : null;
+        const gmMeta = parseStoredObject(gmRaw);
+        const lsMeta = readLocalStorageObject(SCAN_META_KEY);
+        const merged = Object.assign({}, lsMeta, gmMeta);
+        Object.keys(lsMeta).forEach(key => {
+            if ((Number(lsMeta[key]) || 0) > (Number(merged[key]) || 0)) merged[key] = lsMeta[key];
+        });
+        return merged;
+    }
+
+    function markWorldScanned(accountId, world) {
+        if (!accountId || !world) return;
+        const key = `${accountId}:${String(world).toLowerCase()}`;
+        const meta = getScanMeta();
+        meta[key] = Date.now();
+        if (typeof GM_setValue === 'function') {
+            GM_setValue(SCAN_META_KEY, JSON.stringify(meta));
+        }
+        writeLocalStorageObject(SCAN_META_KEY, meta);
+    }
+
+    function clearWorldScanMeta(accountId, world = '*') {
+        if (!accountId) return;
+        const meta = getScanMeta();
+        if (world === '*') {
+            const prefix = `${accountId}:`;
+            Object.keys(meta).forEach(key => {
+                if (key.startsWith(prefix)) delete meta[key];
+            });
+        } else {
+            delete meta[`${accountId}:${String(world).toLowerCase()}`];
+        }
+        if (typeof GM_setValue === 'function') {
+            GM_setValue(SCAN_META_KEY, JSON.stringify(meta));
+        }
+        writeLocalStorageObject(SCAN_META_KEY, meta);
+    }
+
+    function isWorldScanFresh(accountId, world) {
+        if (!accountId || !world) return false;
+        const key = `${accountId}:${String(world).toLowerCase()}`;
+        const ts = Number(getScanMeta()[key]) || 0;
+        if (!ts) return false;
+        const now = Date.now();
+        if (now - ts > WORLD_SCAN_FRESH_MS) return false;
+        if (new Date(ts).toDateString() !== new Date(now).toDateString()) return false;
+        const characters = getCharactersForWorld(W.Engine, world);
+        const records = getRecords();
+        const worldKey = String(world).toLowerCase();
+        return characters.every(ch => {
+            if (!isActivityApplicable('goodDeed', ch?.lvl)) return true;
+            const rec = records.find(r => String(r.id) === String(ch.id) && String(r.world).toLowerCase() === worldKey);
+            return rec && typeof rec.goodDeedDone === 'number' && typeof rec.goodDeedTotal === 'number';
+        });
     }
 
     function stripActivityTags(value) {
@@ -5839,11 +5950,43 @@
             .toLowerCase();
     }
 
-    function readStatus(activities) {
+    function readStatus(activities, requireAll = false) {
         if (!activities.length) return null;
+        if (requireAll) {
+            if (activities.every(activity => activity.isDone === true)) return true;
+            if (activities.some(activity => activity.isDone === false)) return false;
+            return null;
+        }
         if (activities.some(activity => activity.isDone === true)) return true;
         if (activities.every(activity => activity.isDone === false)) return false;
         return null;
+    }
+
+    function getMargonemDayKey(ms = Date.now()) {
+        const shifted = new Date(ms - (5 * 60 + 25) * 60 * 1000);
+        const y = shifted.getFullYear();
+        const m = String(shifted.getMonth() + 1).padStart(2, '0');
+        const d = String(shifted.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
+    function getDeedDoneToday(record) {
+        if (!record || record.deedDayKey !== getMargonemDayKey()) return 0;
+        if (typeof record.goodDeedDone !== 'number' || typeof record.deedDayStartDone !== 'number') return 0;
+        return Math.max(0, record.goodDeedDone - record.deedDayStartDone);
+    }
+
+    function isDeedLimitReached(record) {
+        return Boolean(record && record.goodDeed === false && getDeedDoneToday(record) >= 3);
+    }
+
+    function isDeedOrange(record) {
+        if (!record || record.goodDeed !== false) return false;
+        if (isDeedLimitReached(record)) return true;
+        return typeof record.goodDeedDone === 'number' &&
+            typeof record.goodDeedTotal === 'number' &&
+            record.goodDeedDone > 0 &&
+            record.goodDeedDone < record.goodDeedTotal;
     }
 
     function summarizeMatchedActivity(activity, categoriesById) {
@@ -5878,10 +6021,17 @@
             ELITE3_ACTIVITY_RE.test(normalizeText(activity.name))
         );
 
+        const goodDeedDone = deedActivities.length
+            ? deedActivities.filter(activity => activity.isDone === true).length
+            : null;
+        const goodDeedTotal = deedActivities.length ? deedActivities.length : null;
+
         const statuses = {
-            calendar: readStatus(calendarActivities),
-            goodDeed: readStatus(deedActivities),
-            elite3: readStatus(elite3Activities)
+            calendar: readStatus(calendarActivities, false),
+            goodDeed: readStatus(deedActivities, true),
+            goodDeedDone,
+            goodDeedTotal,
+            elite3: readStatus(elite3Activities, false)
         };
 
         return {
@@ -5918,6 +6068,47 @@
         return `${hh}:${mm}:${ss}.${mmm}`;
     }
 
+    const ACTIVITY_MIN_LEVEL = {
+        calendar: 25,
+        goodDeed: 25,
+        elite3: 40
+    };
+
+    function isActivityApplicable(field, level) {
+        const minLevel = ACTIVITY_MIN_LEVEL[field];
+        if (!minLevel) return true;
+        const lvl = Number(level);
+        if (!Number.isFinite(lvl) || lvl <= 0) return true;
+        return lvl >= minLevel;
+    }
+
+    function isFieldPending(record, field, level) {
+        if (!isActivityApplicable(field, level)) return false;
+        if (field === 'goodDeed' && isDeedLimitReached(record)) return false;
+        return !record || record[field] !== true;
+    }
+
+    function hasAnyMissingRead(record, level) {
+        return ['calendar', 'goodDeed', 'elite3'].some(field =>
+            isActivityApplicable(field, level) && (!record || record[field] === null)
+        );
+    }
+
+    function hasAnyTodo(record, level) {
+        return ['calendar', 'goodDeed', 'elite3'].some(field =>
+            isFieldPending(record, field, level)
+        );
+    }
+
+    function getCurrentHeroLevel(record = null) {
+        const heroLvl = Number(W.Engine?.hero?.d?.lvl);
+        if (Number.isFinite(heroLvl) && heroLvl > 0) return heroLvl;
+        const charId = W.Engine?.hero?.d?.id;
+        const charLvl = Number(W.Engine?.characterList?.getCharacter?.(charId)?.lvl);
+        if (Number.isFinite(charLvl) && charLvl > 0) return charLvl;
+        return Number(record?.level) || null;
+    }
+
     let lastTriggerEvent = { type: '', at: 0, timestamp: '' };
     let pendingFollowupVerify = null;
 
@@ -5948,7 +6139,6 @@
         const now = Date.now();
         const timestamp = formatTimestamp(now);
         lastTriggerEvent = { type, at: now, timestamp };
-        console.info(`[RopuchAddons][Aktywności][${timestamp}] ${message}`);
     }
 
     function formatConsoleBadge(value) {
@@ -5965,12 +6155,24 @@
 
         const now = Date.now();
         const timestamp = formatTimestamp(now);
-        const { calendar, goodDeed, elite3, details } = extractStatuses(data);
+        const { calendar, goodDeed, goodDeedDone, goodDeedTotal, elite3, details } = extractStatuses(data);
         const records = getRecords();
         const id = String(targetId);
         const existingIndex = records.findIndex(record =>
             String(record.id) === id && String(record.world).toLowerCase() === String(charData.world).toLowerCase()
         );
+        const existingRecord = existingIndex >= 0 ? records[existingIndex] : null;
+        const dayKey = getMargonemDayKey(now);
+        let deedDayStartDone = null;
+        if (typeof goodDeedDone === 'number') {
+            if (existingRecord && existingRecord.deedDayKey === dayKey && typeof existingRecord.deedDayStartDone === 'number') {
+                deedDayStartDone = Math.min(existingRecord.deedDayStartDone, goodDeedDone);
+            } else if (existingRecord && typeof existingRecord.goodDeedDone === 'number') {
+                deedDayStartDone = Math.min(existingRecord.goodDeedDone, goodDeedDone);
+            } else {
+                deedDayStartDone = goodDeedDone;
+            }
+        }
         const record = {
             id,
             name: String(charData.nick || `Postać ${id}`),
@@ -5978,6 +6180,10 @@
             world: String(charData.world || ''),
             calendar,
             goodDeed,
+            goodDeedDone,
+            goodDeedTotal,
+            deedDayKey: dayKey,
+            deedDayStartDone,
             elite3,
             scannedAt: now
         };
@@ -5987,8 +6193,15 @@
         saveRecords(records);
         refreshRelogAvatarDecorations();
 
-        const hasUnknown = calendar === null || goodDeed === null || elite3 === null;
-        if (source !== 'skan-świata' || hasUnknown) {
+        const statusChanged = !existingRecord ||
+            existingRecord.calendar !== record.calendar ||
+            existingRecord.goodDeed !== record.goodDeed ||
+            existingRecord.goodDeedDone !== record.goodDeedDone ||
+            existingRecord.goodDeedTotal !== record.goodDeedTotal ||
+            existingRecord.elite3 !== record.elite3;
+
+        const hasUnknown = hasAnyMissingRead(record, record.level);
+        if ((source !== 'skan-świata' && (source !== 'auto-odświeżenie' || statusChanged)) || hasUnknown) {
             const elapsedMs = lastTriggerEvent.at && (now - lastTriggerEvent.at) <= 120000
                 ? now - lastTriggerEvent.at
                 : null;
@@ -5996,9 +6209,19 @@
                 ? ` | od ${lastTriggerEvent.type} (${lastTriggerEvent.timestamp}): ${elapsedMs} ms (${(elapsedMs / 1000).toFixed(2)} s)`
                 : '';
 
+            const doneToday = getDeedDoneToday(record);
+            const fmtField = (field, val) => {
+                if (!isActivityApplicable(field, record.level)) return `— (<${ACTIVITY_MIN_LEVEL[field]} lvl)`;
+                if (field === 'goodDeed' && typeof goodDeedDone === 'number' && typeof goodDeedTotal === 'number') {
+                    const base = `${formatConsoleBadge(val)} [${goodDeedDone}/${goodDeedTotal}]`;
+                    return isDeedLimitReached(record) ? `${base} (limit +${doneToday} dziś)` : (doneToday > 0 ? `${base} (+${doneToday} dziś)` : base);
+                }
+                return formatConsoleBadge(val);
+            };
+
             console.info(
                 `[RopuchAddons][Aktywności][${timestamp}][${source}] ${record.name} (${record.world}, id=${record.id}) => ` +
-                `Kalendarz: ${formatConsoleBadge(calendar)}, Uczynek: ${formatConsoleBadge(goodDeed)}, Elita III: ${formatConsoleBadge(elite3)}${timingText}`,
+                `Kalendarz: ${fmtField('calendar', calendar)}, Uczynek: ${fmtField('goodDeed', goodDeed)}, Elita III: ${fmtField('elite3', elite3)}${timingText}`,
                 hasUnknown ? details : {
                     timing: {
                         timestamp,
@@ -6123,6 +6346,7 @@
             if (result.failed === 0 && result.read === result.targets.length) {
                 lastScanStatus += ` Pełny skan świata ${result.world} zakończony.`;
                 scannedWorldsThisSession.add(`${getAccountId()}:${String(result.world || '').toLowerCase()}`);
+                markWorldScanned(getAccountId(), result.world);
             } else {
                 lastScanStatus += ' Niepełny odczyt — przy następnym logowaniu skan spróbuje ponownie.';
             }
@@ -6231,9 +6455,11 @@
             if (autoScanAttemptedKey === attemptKey) return;
             autoScanAttemptedKey = attemptKey;
 
-            if (scannedWorldsThisSession.has(sessionWorldKey)) {
+            if (scannedWorldsThisSession.has(sessionWorldKey) || isWorldScanFresh(accountId, world)) {
+                scannedWorldsThisSession.add(sessionWorldKey);
                 const currentRecord = getCurrentHeroRecord();
-                if (!currentRecord || currentRecord.calendar !== true || currentRecord.goodDeed !== true || currentRecord.elite3 !== true) {
+                const level = getCurrentHeroLevel(currentRecord);
+                if (hasAnyTodo(currentRecord, level)) {
                     scheduleCurrentCharacterRefresh(400);
                 }
                 return;
@@ -6250,7 +6476,8 @@
         activityStateRefreshTimer = setInterval(() => {
             if (activeScan || backgroundRefreshId) return;
             const currentRecord = getCurrentHeroRecord();
-            if (!currentRecord || currentRecord.calendar === null || currentRecord.goodDeed === null || currentRecord.elite3 === null) {
+            const level = getCurrentHeroLevel(currentRecord);
+            if (hasAnyMissingRead(currentRecord, level)) {
                 refreshCurrentCharacter();
             }
         }, 60000);
@@ -6390,12 +6617,18 @@
                     const result = original.call(this, forwardPayload);
                     if (pendingFollowupVerify && saved) {
                         const updatedRecord = getCurrentHeroRecord();
+                        const level = getCurrentHeroLevel(updatedRecord);
                         const field = pendingFollowupVerify.field;
-                        if (updatedRecord && updatedRecord[field] === true) {
+                        const deedProgressed = field === 'goodDeed' &&
+                            updatedRecord &&
+                            typeof pendingFollowupVerify.initialDeedDone === 'number' &&
+                            typeof updatedRecord.goodDeedDone === 'number' &&
+                            updatedRecord.goodDeedDone > pendingFollowupVerify.initialDeedDone;
+                        if (!isFieldPending(updatedRecord, field, level) || deedProgressed) {
                             pendingFollowupVerify = null;
                         } else if (pendingFollowupVerify.retries > 0) {
                             pendingFollowupVerify.retries -= 1;
-                            scheduleCurrentCharacterRefresh(3500);
+                            scheduleCurrentCharacterRefresh(1300);
                         } else {
                             pendingFollowupVerify = null;
                         }
@@ -6454,21 +6687,54 @@
             const wrappedHandler = function (v, ...rest) {
                 const result = handler.apply(this, [v, ...rest]);
                 const currentRecord = getCurrentHeroRecord();
+                const level = getCurrentHeroLevel(currentRecord);
                 if (methodName === 'on_rewards_calendar') {
-                    if (!currentRecord || currentRecord.calendar !== true) {
-                        pendingFollowupVerify = { field: 'calendar', retries: 1 };
-                        recordActivityTrigger(methodName, `Wyzwalacz ${methodName} — sprawdzam kalendarz za 1.5s.`);
-                        scheduleCurrentCharacterRefresh(1500);
+                    if (isFieldPending(currentRecord, 'calendar', level)) {
+                        const isTodayOpened = Boolean(W.Engine?.rewardsCalendar?.wnd?.$?.find?.('.day.today .reward.is-open')?.length);
+                        if (isTodayOpened) {
+                            const heroId = W.Engine?.hero?.d?.id;
+                            const charData = heroId != null ? W.Engine?.characterList?.getCharacter?.(heroId) : null;
+                            if (heroId != null && charData) {
+                                const now = Date.now();
+                                const records = getRecords();
+                                const id = String(heroId);
+                                const world = String(charData.world || '');
+                                const idx = records.findIndex(r =>
+                                    String(r.id) === id && String(r.world).toLowerCase() === world.toLowerCase()
+                                );
+                                const updated = Object.assign({
+                                    id,
+                                    name: String(charData.nick || `Postać ${id}`),
+                                    level: Number(charData.lvl) || null,
+                                    world,
+                                    goodDeed: null,
+                                    elite3: null
+                                }, idx >= 0 ? records[idx] : {}, {
+                                    calendar: true,
+                                    scannedAt: now
+                                });
+                                if (idx < 0) records.push(updated);
+                                else records[idx] = updated;
+                                saveRecords(records);
+                                refreshRelogAvatarDecorations();
+                                updatePane();
+                                console.info(`[RopuchAddons][Aktywności][${formatTimestamp(now)}][kalendarz] ${updated.name} (${updated.world}, id=${updated.id}) => Kalendarz: TAK (natychmiastowo)`);
+                            }
+                        }
                     }
                     return result;
                 }
                 if (methodName === 'before_on_questsData' && !isQuestFinishPayload(v)) {
                     return result;
                 }
-                if (!currentRecord || currentRecord.goodDeed !== true) {
-                    pendingFollowupVerify = { field: 'goodDeed', retries: 1 };
-                    recordActivityTrigger(methodName, `Zakończono zadanie (${methodName}) — sprawdzam uczynek za 2.5s.`);
-                    scheduleCurrentCharacterRefresh(2500);
+                if (isFieldPending(currentRecord, 'goodDeed', level)) {
+                    pendingFollowupVerify = {
+                        field: 'goodDeed',
+                        retries: 2,
+                        initialDeedDone: typeof currentRecord?.goodDeedDone === 'number' ? currentRecord.goodDeedDone : null
+                    };
+                    recordActivityTrigger(methodName, `Zakończono zadanie (${methodName})`);
+                    scheduleCurrentCharacterRefresh(1200);
                 }
                 return result;
             };
@@ -6484,10 +6750,11 @@
                     : undefined;
                 if (fightData && fightData.endBattle) {
                     const currentRecord = getCurrentHeroRecord();
-                    if (!currentRecord || currentRecord.elite3 !== true) {
-                        pendingFollowupVerify = { field: 'elite3', retries: 1 };
-                        recordActivityTrigger('endBattle', 'Zakończono walkę (endBattle) — sprawdzam status Elity III za 2.5s.');
-                        scheduleCurrentCharacterRefresh(2500);
+                    const level = getCurrentHeroLevel(currentRecord);
+                    if (isFieldPending(currentRecord, 'elite3', level)) {
+                        pendingFollowupVerify = { field: 'elite3', retries: 2 };
+                        recordActivityTrigger('endBattle', 'Zakończono walkę (endBattle)');
+                        scheduleCurrentCharacterRefresh(1200);
                     }
                 }
                 return result;
@@ -6509,10 +6776,27 @@
         })[character]);
     }
 
-    function statusBadge(value) {
-        const label = value === true ? 'TAK' : value === false ? 'NIE' : '?';
+    function statusBadge(value, applicable = true, minLevel = 0, deedMeta = null) {
+        if (!applicable) {
+            return `<span title="Dostępne od ${minLevel} lvl" style="display:inline-flex;align-items:center;justify-content:center;min-width:48px;height:22px;text-align:center;padding:0 6px;border:1px solid #444;border-radius:4px;background:rgba(120,120,120,.06);color:#666;font-weight:bold;letter-spacing:.2px;">—</span>`;
+        }
+        const hasCounts = deedMeta && typeof deedMeta.done === 'number' && typeof deedMeta.total === 'number';
+        const limitHit = Boolean(deedMeta && deedMeta.limitHit);
+        const isPartial = Boolean(hasCounts && value === false && deedMeta.done > 0 && deedMeta.done < deedMeta.total);
+        if ((limitHit || isPartial) && hasCounts) {
+            const color = '#f5a623';
+            const title = limitHit
+                ? `Limit dzienny +3 wykorzystany (${deedMeta.done}/${deedMeta.total}, +${deedMeta.doneToday} dziś od 05:25)`
+                : `Częściowo zrobione (${deedMeta.done}/${deedMeta.total}${deedMeta.doneToday > 0 ? `, +${deedMeta.doneToday} dziś od 05:25` : ''})`;
+            return `<span title="${title}" style="display:inline-flex;align-items:center;justify-content:center;min-width:48px;height:22px;text-align:center;padding:0 5px;border:1px solid ${color};border-radius:4px;background:rgba(245,166,35,.14);color:${color};font-weight:bold;font-size:11px;letter-spacing:.2px;box-shadow:0 0 0 1px rgba(0,0,0,.12) inset;">${deedMeta.done}/${deedMeta.total}</span>`;
+        }
+        const label = hasCounts
+            ? `${deedMeta.done}/${deedMeta.total}`
+            : (value === true ? 'TAK' : value === false ? 'NIE' : '?');
         const color = value === true ? '#55d66b' : value === false ? '#f05252' : '#777';
-        const title = value === true ? 'Zrobione' : value === false ? 'Niezrobione' : 'Brak odczytu';
+        const title = hasCounts
+            ? `${value === true ? 'Zrobione' : 'Niezrobione'} (${deedMeta.done}/${deedMeta.total}${deedMeta.doneToday > 0 ? `, +${deedMeta.doneToday} dziś od 05:25` : ''})`
+            : (value === true ? 'Zrobione' : value === false ? 'Niezrobione' : 'Brak odczytu');
         const background = value === true
             ? 'rgba(85,214,107,.12)'
             : value === false
@@ -6521,11 +6805,19 @@
         return `<span title="${title}" style="display:inline-flex;align-items:center;justify-content:center;min-width:48px;height:22px;text-align:center;padding:0 6px;border:1px solid ${color};border-radius:4px;background:${background};color:${color};font-weight:bold;letter-spacing:.2px;box-shadow:0 0 0 1px rgba(0,0,0,.12) inset;">${label}</span>`;
     }
 
-    function statusText(value) {
+    function statusText(value, applicable = true, minLevel = 0, deedMeta = null) {
+        if (!applicable) return `Od ${minLevel} lvl`;
+        if (deedMeta && typeof deedMeta.done === 'number' && typeof deedMeta.total === 'number') {
+            if (deedMeta.limitHit) return `Limit +3 [${deedMeta.done}/${deedMeta.total}]`;
+            const base = value === true ? 'Zrobione' : 'Niezrobione';
+            return `${base} [${deedMeta.done}/${deedMeta.total}]${deedMeta.doneToday > 0 ? ` (+${deedMeta.doneToday} dziś)` : ''}`;
+        }
         return value === true ? 'Zrobione' : value === false ? 'Niezrobione' : 'Nie zczytano';
     }
 
-    function statusColor(value) {
+    function statusColor(value, applicable = true, limitHit = false) {
+        if (!applicable) return '#555';
+        if (limitHit) return '#f5a623';
         return value === true ? '#55d66b' : value === false ? '#f05252' : '#777';
     }
 
@@ -6581,10 +6873,13 @@
         (document.head || document.documentElement).appendChild(style);
     }
 
-    function applyRelogAvatarStatus(avatar, record) {
-        const calendar = record?.calendar ?? null;
-        const goodDeed = record?.goodDeed ?? null;
-        const elite3 = record?.elite3 ?? null;
+    function applyRelogAvatarStatus(avatar, record, level = null) {
+        const effectiveLevel = Number(level) || Number(record?.level) || null;
+        const fields = [
+            ['calendar', record?.calendar ?? null],
+            ['goodDeed', record?.goodDeed ?? null],
+            ['elite3', record?.elite3 ?? null]
+        ];
 
         installRelogAvatarStyles();
         avatar.classList.add('rp-calendar-avatar-status');
@@ -6597,10 +6892,13 @@
             avatar.appendChild(statusBars);
         }
         const bars = statusBars.querySelectorAll(':scope > span');
-        [calendar, goodDeed, elite3].forEach((value, index) => {
+        const deedOrange = isDeedOrange(record);
+        fields.forEach(([field, value], index) => {
             if (!bars[index]) return;
+            const applicable = isActivityApplicable(field, effectiveLevel);
             bars[index].style.display = 'block';
-            bars[index].style.background = statusColor(value);
+            bars[index].style.background = statusColor(value, applicable, field === 'goodDeed' && deedOrange);
+            bars[index].style.opacity = applicable ? '1' : '0.35';
         });
         statusBars.style.width = '26px';
         bars.forEach(bar => {
@@ -6631,7 +6929,7 @@
                 String(item.id) === String(character.id) &&
                 String(item.world).toLowerCase() === String(character.world).toLowerCase()
             ) || null;
-            applyRelogAvatarStatus(avatar, record);
+            applyRelogAvatarStatus(avatar, record, character.lvl);
         });
     }
 
@@ -6649,12 +6947,23 @@
             console.error('[RopuchAddons] Nie udało się odczytać statusów do dymku:', error);
         }
 
-        applyRelogAvatarStatus(avatar, record);
-        const level = Number(character.lvl) || record?.level || '?';
+        const numericLevel = Number(character.lvl) || Number(record?.level) || null;
+        applyRelogAvatarStatus(avatar, record, numericLevel);
+        const level = numericLevel || '?';
+        const calOk = isActivityApplicable('calendar', numericLevel);
+        const deedOk = isActivityApplicable('goodDeed', numericLevel);
+        const e3Ok = isActivityApplicable('elite3', numericLevel);
+        const deedMeta = record ? {
+            done: record.goodDeedDone,
+            total: record.goodDeedTotal,
+            doneToday: getDeedDoneToday(record),
+            limitHit: isDeedLimitReached(record)
+        } : null;
+        const deedOrange = isDeedOrange(record);
         const tip = `<b>${escapeHtml(character.nick)} (${level} lvl)</b><br>` +
-            `Kalendarz: <b style="color:${statusColor(record?.calendar)}">${statusText(record?.calendar)}</b><br>` +
-            `Dobry uczynek: <b style="color:${statusColor(record?.goodDeed)}">${statusText(record?.goodDeed)}</b><br>` +
-            `Elita III: <b style="color:${statusColor(record?.elite3)}">${statusText(record?.elite3)}</b>` +
+            `Kalendarz: <b style="color:${statusColor(record?.calendar, calOk)}">${statusText(record?.calendar, calOk, ACTIVITY_MIN_LEVEL.calendar)}</b><br>` +
+            `Dobry uczynek: <b style="color:${statusColor(record?.goodDeed, deedOk, deedOrange)}">${statusText(record?.goodDeed, deedOk, ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</b><br>` +
+            `Elita III: <b style="color:${statusColor(record?.elite3, e3Ok)}">${statusText(record?.elite3, e3Ok, ACTIVITY_MIN_LEVEL.elite3)}</b>` +
             (record?.scannedAt ? `<br><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
 
         if (typeof W.$ === 'function' && typeof W.$.fn?.tip === 'function') {
@@ -6735,14 +7044,21 @@
         const rowsHtml = visibleRecords.length
             ? visibleRecords.map(record => {
                 const character = W.Engine?.characterList?.getCharacter?.(record.id);
-                const level = record.level || character?.lvl || '?';
+                const numericLevel = Number(record.level) || Number(character?.lvl) || null;
+                const level = numericLevel || '?';
                 const scannedAt = record.scannedAt ? new Date(record.scannedAt).toLocaleString('pl-PL') : 'Brak daty odczytu';
+                const deedMeta = {
+                    done: record.goodDeedDone,
+                    total: record.goodDeedTotal,
+                    doneToday: getDeedDoneToday(record),
+                    limitHit: isDeedLimitReached(record)
+                };
                 return `
                 <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(72px,1fr) 58px 58px 58px;gap:4px;align-items:center;padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.018);">
                     <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(record.name)} (${escapeHtml(level)} lvl)</b><small style="display:block;color:#999;white-space:nowrap;">${escapeHtml(record.world)}</small></span>
-                    <span>${statusBadge(record.calendar)}</span>
-                    <span>${statusBadge(record.goodDeed)}</span>
-                    <span>${statusBadge(record.elite3)}</span>
+                    <span>${statusBadge(record.calendar, isActivityApplicable('calendar', numericLevel), ACTIVITY_MIN_LEVEL.calendar)}</span>
+                    <span>${statusBadge(record.goodDeed, isActivityApplicable('goodDeed', numericLevel), ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</span>
+                    <span>${statusBadge(record.elite3, isActivityApplicable('elite3', numericLevel), ACTIVITY_MIN_LEVEL.elite3)}</span>
                 </div>`;
             })
                 .join('')
@@ -6799,6 +7115,7 @@
                 const accounts = getStoredAccounts();
                 if (targetWorld === '*') {
                     delete accounts[accountId];
+                    clearWorldScanMeta(accountId, '*');
                     lastScanStatus = 'Usunięto zapisane wyniki ze wszystkich światów.';
                     console.info('[RopuchAddons][Aktywności] Wyczyszczono zapisane wyniki dla wszystkich światów.');
                 } else {
@@ -6810,10 +7127,11 @@
                     const removedCount = currentRows.length - remainingRows.length;
                     if (remainingRows.length) accounts[accountId] = remainingRows;
                     else delete accounts[accountId];
+                    clearWorldScanMeta(accountId, targetWorld);
                     lastScanStatus = `Usunięto ${removedCount} zapisanych wyników dla świata ${targetWorld}.`;
                     console.info(`[RopuchAddons][Aktywności] Wyczyszczono świat "${targetWorld}": usunięto ${removedCount}, pozostało ${remainingRows.length}.`);
                 }
-                GM_setValue(STORAGE_KEY, JSON.stringify(accounts));
+                saveStoredAccounts(accounts);
                 refreshRelogAvatarDecorations();
                 renderPane(container);
             } catch (error) {
@@ -6850,4 +7168,208 @@
             setInterval(installActivityHook, 2000);
         }
     }, 350);
+})();
+
+
+// =============================================================================
+// MODUŁ: Fog Light (Moby i herosy nie znikają poza mgłą wojny)
+// =============================================================================
+(function () {
+    'use strict';
+
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    const STORAGE_KEY = 'margo_fog_light_cfg_v1';
+
+    let cfg = {
+        enabled: true,
+        heroes: true,
+        titans: true,
+        colossus: true,
+        elite23: true,
+        elite1: false,
+        normal: false
+    };
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+                cfg = { ...cfg, ...parsed };
+            }
+        }
+    } catch (_) {}
+
+    function saveCfg() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (_) {}
+    }
+
+    function shouldKeepInFog(npc) {
+        if (!npc || !npc.d) return false;
+        const wt = Number(npc.d.wt ?? 0);
+        if (wt >= 100) return !!cfg.titans;
+        if (wt >= 90) return !!cfg.colossus;
+        if (wt >= 80) return !!cfg.heroes;
+        if (wt >= 20 && wt <= 39) return !!cfg.elite23;
+        if (wt >= 10 && wt <= 19) return !!cfg.elite1;
+        const type = Number(npc.d.type ?? -1);
+        if (type === 2 || type === 3 || wt > 0) return !!cfg.normal;
+        return false;
+    }
+
+    function mountFogLightPane(container) {
+        container.innerHTML = `
+            <div style="display:grid;gap:10px;">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
+                    <input type="checkbox" id="rp-foglight-enabled" ${cfg.enabled ? 'checked' : ''}>
+                    <span>Włącz Fog Light (wybrane typy nie znikają poza mgłą wojny)</span>
+                </label>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px 12px;padding:8px 10px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;">
+                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="heroes" ${cfg.heroes ? 'checked' : ''}><span>Herosi (wt 80–89)</span></label>
+                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="titans" ${cfg.titans ? 'checked' : ''}><span>Tytani (wt 100+)</span></label>
+                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="colossus" ${cfg.colossus ? 'checked' : ''}><span>Kolosy (wt 90–99)</span></label>
+                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="elite23" ${cfg.elite23 ? 'checked' : ''}><span>Elity II / III</span></label>
+                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="elite1" ${cfg.elite1 ? 'checked' : ''}><span>Elity</span></label>
+                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="normal" ${cfg.normal ? 'checked' : ''}><span>Zwykłe moby</span></label>
+                </div>
+                <div style="font-size:12px;opacity:.8;line-height:1.45;">
+                    Zostawia na mapie zaznaczone typy po odejściu poza mgłę wojny. Moby zabite w walce, z timerem respu (<code>respBaseSeconds</code>) lub przy zmianie mapy znikają normalnie.
+                </div>
+            </div>
+        `;
+        const chk = container.querySelector('#rp-foglight-enabled');
+        if (chk) {
+            chk.addEventListener('change', () => {
+                cfg.enabled = chk.checked;
+                saveCfg();
+            });
+        }
+        container.querySelectorAll('input[data-fl-key]').forEach(el => {
+            el.addEventListener('change', () => {
+                cfg[el.dataset.flKey] = el.checked;
+                saveCfg();
+            });
+        });
+        if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+    }
+
+    if (W.__ROPUCH_SETTINGS_HOST__) {
+        W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'fog-light',
+            titlePl: 'Fog Light',
+            titleEn: 'Fog Light',
+            paneClass: 'rp-pane-fog-light',
+            keywords: ['fog', 'light', 'mgla', 'wojny', 'moby', 'herosy', 'npcs_del', 'dodatki', 'addons'],
+            mount: mountFogLightPane,
+            onOpen: mountFogLightPane
+        });
+    }
+
+    const hookTimer = setInterval(() => {
+        const E = W.Engine;
+        if (!E || !E.communication?.parseJSON || !E.npcs?.getById || !E.npcs?.updateData_npcs_del) return;
+        clearInterval(hookTimer);
+
+        if (E.npcs.updateData_npcs_del.__rpFogLightHooked) return;
+
+        let lastMapId = E.map?.d?.id || null;
+        let isMapChanging = false;
+        let lastPacketHeroPos = null;
+
+        const isWithinHeroSight = (pos, heroPos, visibility, marginTiles = 1) => {
+            if (!pos || !heroPos) return true;
+            if (!(visibility > 0)) return true;
+            return Math.max(Math.abs(Number(pos.x) - Number(heroPos.x)), Math.abs(Number(pos.y) - Number(heroPos.y))) <= (visibility - marginTiles);
+        };
+
+        const shouldPassDelete = (id, item, data) => {
+            if (data && data.f) {
+                return true;
+            }
+            const npc = E.npcs.getById(id);
+            if (!shouldKeepInFog(npc)) return true;
+            const respSec = (item && typeof item === 'object') ? Number(item.respBaseSeconds ?? item.d?.respBaseSeconds ?? 0) : 0;
+            const h = (data && data.h && data.h.x !== undefined && data.h.y !== undefined)
+                ? data.h
+                : (lastPacketHeroPos || E.hero?.d);
+            const visibility = Number(E.map?.d?.visibility ?? 0);
+            const inSight = (npc?.d && h) ? isWithinHeroSight(npc.d, h, visibility, 1) : true;
+            if (respSec > 0 && inSight) {
+                return true;
+            }
+            return false;
+        };
+
+        const filterNpcsDelPacket = (packet, data) => {
+            if (!cfg.enabled || isMapChanging || !packet) return packet;
+            const curMapId = E.map?.d?.id || null;
+            if (lastMapId && curMapId && curMapId !== lastMapId) {
+                lastMapId = curMapId;
+                return packet;
+            }
+            lastMapId = curMapId;
+            if (Array.isArray(packet)) {
+                return packet.filter(item => {
+                    const id = typeof item === 'object' ? (item?.id ?? item?.d?.id) : item;
+                    return shouldPassDelete(id, item, data);
+                });
+            }
+            if (typeof packet === 'object') {
+                if (Array.isArray(packet.npcs_del)) {
+                    const next = packet.npcs_del.filter(item => {
+                        const id = typeof item === 'object' ? (item?.id ?? item?.d?.id) : item;
+                        return shouldPassDelete(id, item, data);
+                    });
+                    return { ...packet, npcs_del: next };
+                }
+                const kept = {};
+                for (const [id, item] of Object.entries(packet)) {
+                    if (shouldPassDelete(id, item, data)) kept[id] = item;
+                }
+                return kept;
+            }
+            return packet;
+        };
+
+        if (!E.communication.parseJSON.__rpFogLightHooked) {
+            const origParse = E.communication.parseJSON;
+            const wrappedParse = function (data) {
+                try {
+                    const curMapId = E.map?.d?.id || lastMapId;
+                    isMapChanging = Boolean(data && data.town && data.town.id && data.town.id !== curMapId);
+                    lastPacketHeroPos = (data && data.h && data.h.x !== undefined && data.h.y !== undefined)
+                        ? { x: Number(data.h.x), y: Number(data.h.y) }
+                        : null;
+                    if (!isMapChanging && data && data.npcs_del) {
+                        const filtered = filterNpcsDelPacket(data.npcs_del, data);
+                        const empty = Array.isArray(filtered) ? filtered.length === 0 : Object.keys(filtered || {}).length === 0;
+                        if (empty) delete data.npcs_del;
+                        else data.npcs_del = filtered;
+                    }
+                } catch (_) {}
+                try {
+                    return origParse.apply(this, arguments);
+                } finally {
+                    isMapChanging = false;
+                    lastPacketHeroPos = null;
+                    if (E.map?.d?.id) lastMapId = E.map.d.id;
+                }
+            };
+            wrappedParse.__rpFogLightHooked = true;
+            E.communication.parseJSON = wrappedParse;
+        }
+
+        const origDel = E.npcs.updateData_npcs_del;
+        const wrappedDel = function (packet) {
+            const filtered = filterNpcsDelPacket(packet, null);
+            const isEmpty = Array.isArray(filtered)
+                ? filtered.length === 0
+                : (filtered && typeof filtered === 'object' && Array.isArray(filtered.npcs_del)
+                    ? filtered.npcs_del.length === 0
+                    : (filtered && typeof filtered === 'object' ? Object.keys(filtered).length === 0 : false));
+            if (isEmpty) return;
+            return origDel.call(this, filtered);
+        };
+        wrappedDel.__rpFogLightHooked = true;
+        E.npcs.updateData_npcs_del = wrappedDel;
+    }, 500);
 })();
