@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.5.3.
+// @version      1.5.4
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.4.9';
-    console.info('[RopuchAddons] Panel Dodatków v1.4.9 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.5.1';
+    console.info('[RopuchAddons] Panel Dodatków v1.5.1 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -7109,7 +7109,7 @@
                 };
                 return `
                 <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(72px,1fr) 58px 58px 58px;gap:4px;align-items:center;padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.018);">
-                    <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(record.name)} (${escapeHtml(level)} lvl)</b><small style="display:block;color:#999;white-space:nowrap;">${escapeHtml(record.world)}</small></span>
+                    <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(record.name)}</b><small style="display:block;color:#b8b8b8;white-space:nowrap;">${escapeHtml(record.world)} · <b>${escapeHtml(level)} lvl</b></small></span>
                     <span>${statusBadge(record.calendar, isActivityApplicable('calendar', numericLevel), ACTIVITY_MIN_LEVEL.calendar)}</span>
                     <span>${statusBadge(record.goodDeed, isActivityApplicable('goodDeed', numericLevel), ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</span>
                     <span>${statusBadge(record.elite3, isActivityApplicable('elite3', numericLevel), ACTIVITY_MIN_LEVEL.elite3)}</span>
