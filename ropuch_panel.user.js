@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.5.1';
-    console.info('[RopuchAddons] Panel Dodatków v1.5.1 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.5.4';
+    console.info('[RopuchAddons] Panel Dodatków v1.5.4 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
