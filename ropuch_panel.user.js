@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.4.9
+// @version      1.5.0
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -7272,8 +7272,17 @@
         if (E.npcs.updateData_npcs_del.__rpFogLightHooked) return;
 
         let lastMapId = E.map?.d?.id || null;
+        let mapVisibility = 0;
         let isMapChanging = false;
         let lastPacketHeroPos = null;
+
+        const getMapVisibility = () => {
+            if (mapVisibility > 0) return mapVisibility;
+            const wr = Number(E.warShadow?.warRangeAndMargin ?? 0);
+            const wm = Number(E.warShadow?.magin ?? 0);
+            if (wr > 0) return Math.max(1, wr - wm);
+            return Number(E.map?.d?.visibility ?? 0);
+        };
 
         const isWithinHeroSight = (pos, heroPos, visibility, marginTiles = 1) => {
             if (!pos || !heroPos) return true;
@@ -7291,7 +7300,7 @@
             const h = (data && data.h && data.h.x !== undefined && data.h.y !== undefined)
                 ? data.h
                 : (lastPacketHeroPos || E.hero?.d);
-            const visibility = Number(E.map?.d?.visibility ?? 0);
+            const visibility = getMapVisibility();
             const inSight = (npc?.d && h) ? isWithinHeroSight(npc.d, h, visibility, 1) : true;
             if (respSec > 0 && inSight) {
                 return true;
@@ -7336,6 +7345,9 @@
                 try {
                     const curMapId = E.map?.d?.id || lastMapId;
                     isMapChanging = Boolean(data && data.town && data.town.id && data.town.id !== curMapId);
+                    if (data && data.town && Number(data.town.visibility) > 0) {
+                        mapVisibility = Number(data.town.visibility);
+                    }
                     lastPacketHeroPos = (data && data.h && data.h.x !== undefined && data.h.y !== undefined)
                         ? { x: Number(data.h.x), y: Number(data.h.y) }
                         : null;
