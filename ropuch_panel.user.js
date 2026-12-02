@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.5.2
+// @version      1.5.3.
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -6263,10 +6263,52 @@
         );
     }
 
-    function refreshCurrentCharacter() {
+    const PENDING_VERIFY_KEY = 'margo_rp_pending_activity_verify_v1';
+
+    function setPendingVerifyTarget(characterId, world) {
+        if (!characterId || !world) return;
+        try {
+            localStorage.setItem(PENDING_VERIFY_KEY, JSON.stringify({
+                id: String(characterId),
+                world: String(world),
+                ts: Date.now()
+            }));
+        } catch (_) {}
+    }
+
+    function getPendingVerifyTarget(world) {
+        try {
+            const raw = localStorage.getItem(PENDING_VERIFY_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || !parsed.id || Date.now() - Number(parsed.ts || 0) > 120000) {
+                localStorage.removeItem(PENDING_VERIFY_KEY);
+                return null;
+            }
+            if (world && String(parsed.world || '').toLowerCase() !== String(world).toLowerCase()) {
+                return null;
+            }
+            return parsed;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function clearPendingVerifyTarget(characterId) {
+        try {
+            const raw = localStorage.getItem(PENDING_VERIFY_KEY);
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            if (!characterId || String(parsed?.id) === String(characterId)) {
+                localStorage.removeItem(PENDING_VERIFY_KEY);
+            }
+        } catch (_) {}
+    }
+
+    function refreshCharacterById(targetCharId) {
         if (activeScan || backgroundRefreshId || W.Engine?.logOff) return false;
         const engine = W.Engine;
-        const characterId = engine?.hero?.d?.id;
+        const characterId = targetCharId || engine?.hero?.d?.id;
         const character = engine?.characterList?.getCharacter?.(characterId);
         if (!characterId || !character || typeof W._g !== 'function') return false;
         const remainingThrottle = 1200 - (Date.now() - lastRefreshRequestAt);
@@ -6299,6 +6341,10 @@
         }
         updatePane();
         return true;
+    }
+
+    function refreshCurrentCharacter() {
+        return refreshCharacterById(W.Engine?.hero?.d?.id);
     }
 
     function scheduleCurrentCharacterRefresh(delay = 300) {
@@ -6459,6 +6505,11 @@
                 scannedWorldsThisSession.add(sessionWorldKey);
                 const currentRecord = getCurrentHeroRecord();
                 const level = getCurrentHeroLevel(currentRecord);
+                const pendingOld = getPendingVerifyTarget(world);
+                const curId = String(W.Engine?.hero?.d?.id || '');
+                if (pendingOld && pendingOld.id !== curId) {
+                    setTimeout(() => refreshCharacterById(pendingOld.id), 250);
+                }
                 if (hasAnyTodo(currentRecord, level)) {
                     scheduleCurrentCharacterRefresh(400);
                 }
@@ -6615,6 +6666,7 @@
                             : `Sprawdzono i zapisano statusy postaci ${character?.nick || data.targetId}.`
                         : `Nie udało się zapisać statusu postaci ${data.targetId}.`;
                     const result = original.call(this, forwardPayload);
+                    clearPendingVerifyTarget(targetId);
                     if (pendingFollowupVerify && saved) {
                         const updatedRecord = getCurrentHeroRecord();
                         const level = getCurrentHeroLevel(updatedRecord);
@@ -6628,7 +6680,7 @@
                             pendingFollowupVerify = null;
                         } else if (pendingFollowupVerify.retries > 0) {
                             pendingFollowupVerify.retries -= 1;
-                            scheduleCurrentCharacterRefresh(1300);
+                            scheduleCurrentCharacterRefresh(700);
                         } else {
                             pendingFollowupVerify = null;
                         }
@@ -6728,13 +6780,14 @@
                     return result;
                 }
                 if (isFieldPending(currentRecord, 'goodDeed', level)) {
+                    setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
                     pendingFollowupVerify = {
                         field: 'goodDeed',
                         retries: 2,
                         initialDeedDone: typeof currentRecord?.goodDeedDone === 'number' ? currentRecord.goodDeedDone : null
                     };
                     recordActivityTrigger(methodName, `Zakończono zadanie (${methodName})`);
-                    scheduleCurrentCharacterRefresh(1200);
+                    scheduleCurrentCharacterRefresh(350);
                 }
                 return result;
             };
@@ -6752,9 +6805,10 @@
                     const currentRecord = getCurrentHeroRecord();
                     const level = getCurrentHeroLevel(currentRecord);
                     if (isFieldPending(currentRecord, 'elite3', level)) {
+                        setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
                         pendingFollowupVerify = { field: 'elite3', retries: 2 };
                         recordActivityTrigger('endBattle', 'Zakończono walkę (endBattle)');
-                        scheduleCurrentCharacterRefresh(1200);
+                        scheduleCurrentCharacterRefresh(250);
                     }
                 }
                 return result;
