@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.5.1
+// @version      1.5.2
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -7205,15 +7205,15 @@
 
     function shouldKeepInFog(npc) {
         if (!npc || !npc.d) return false;
+        const type = Number(npc.d.type ?? -1);
+        if (type !== 2 && type !== 3) return false;
         const wt = Number(npc.d.wt ?? 0);
         if (wt >= 100) return !!cfg.titans;
         if (wt >= 90) return !!cfg.colossus;
         if (wt >= 80) return !!cfg.heroes;
         if (wt >= 20 && wt <= 39) return !!cfg.elite23;
         if (wt >= 10 && wt <= 19) return !!cfg.elite1;
-        const type = Number(npc.d.type ?? -1);
-        if (type === 2 || type === 3 || wt > 0) return !!cfg.normal;
-        return false;
+        return !!cfg.normal;
     }
 
     function mountFogLightPane(container) {
@@ -7296,16 +7296,11 @@
             }
             const npc = E.npcs.getById(id);
             if (!shouldKeepInFog(npc)) return true;
-            const respSec = (item && typeof item === 'object') ? Number(item.respBaseSeconds ?? item.d?.respBaseSeconds ?? 0) : 0;
             const h = (data && data.h && data.h.x !== undefined && data.h.y !== undefined)
                 ? data.h
                 : (lastPacketHeroPos || E.hero?.d);
             const visibility = getMapVisibility();
-            const inSight = (npc?.d && h) ? isWithinHeroSight(npc.d, h, visibility, 1) : true;
-            if (respSec > 0 && inSight) {
-                return true;
-            }
-            return false;
+            return (npc?.d && h) ? isWithinHeroSight(npc.d, h, visibility, 1) : true;
         };
 
         const filterNpcsDelPacket = (packet, data) => {
