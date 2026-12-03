@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.5.8
+// @version      1.5.9
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -5730,18 +5730,26 @@
         let timer = 0;
         const observer = new MutationObserver((mutations) => {
             if (!cfg.enabled || timer) return;
-            let hasElementAdded = false;
-            for (let i = 0; i < mutations.length; i++) {
+            let maybeSalvage = false;
+            for (let i = 0; i < mutations.length && !maybeSalvage; i++) {
+                const t = mutations[i].target;
+                if (t?.closest?.('.crafting-window, .salvage__content')) {
+                    maybeSalvage = true;
+                    break;
+                }
                 const added = mutations[i].addedNodes;
                 for (let j = 0; j < added.length; j++) {
-                    if (added[j].nodeType === 1) {
-                        hasElementAdded = true;
+                    const node = added[j];
+                    if (node.nodeType !== 1) continue;
+                    if (node.classList?.contains('salvage__content') ||
+                        node.classList?.contains('crafting-window') ||
+                        node.querySelector?.('.salvage__content')) {
+                        maybeSalvage = true;
                         break;
                     }
                 }
-                if (hasElementAdded) break;
             }
-            if (!hasElementAdded) return;
+            if (!maybeSalvage) return;
             timer = setTimeout(() => {
                 timer = 0;
                 injectAutofiller();
