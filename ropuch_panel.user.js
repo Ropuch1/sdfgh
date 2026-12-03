@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.5.4
+// @version      1.5.8
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.5.4';
-    console.info('[RopuchAddons] Panel Dodatków v1.5.4 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.5.8';
+    console.info('[RopuchAddons] Panel Dodatków v1.5.8 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -5962,12 +5962,34 @@
         return null;
     }
 
+    function getCalendarDayKey(ms = Date.now()) {
+        const dt = new Date(ms);
+        const y = dt.getFullYear();
+        const m = String(dt.getMonth() + 1).padStart(2, '0');
+        const d = String(dt.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
     function getMargonemDayKey(ms = Date.now()) {
         const shifted = new Date(ms - (5 * 60 + 25) * 60 * 1000);
         const y = shifted.getFullYear();
         const m = String(shifted.getMonth() + 1).padStart(2, '0');
         const d = String(shifted.getDate()).padStart(2, '0');
         return `${y}-${m}-${d}`;
+    }
+
+    function getEffectiveActivityStatus(record, field, now = Date.now()) {
+        if (!record) return null;
+        const rawValue = record[field] ?? null;
+        if (rawValue === true && record.scannedAt) {
+            if (field === 'calendar' && getCalendarDayKey(record.scannedAt) !== getCalendarDayKey(now)) {
+                return false;
+            }
+            if (field === 'elite3' && getMargonemDayKey(record.scannedAt) !== getMargonemDayKey(now)) {
+                return false;
+            }
+        }
+        return rawValue;
     }
 
     function getDeedDoneToday(record) {
@@ -6085,7 +6107,7 @@
     function isFieldPending(record, field, level) {
         if (!isActivityApplicable(field, level)) return false;
         if (field === 'goodDeed' && isDeedLimitReached(record)) return false;
-        return !record || record[field] !== true;
+        return getEffectiveActivityStatus(record, field) !== true;
     }
 
     function hasAnyMissingRead(record, level) {
@@ -6190,6 +6212,23 @@
 
         if (existingIndex < 0) records.push(record);
         else records[existingIndex] = record;
+
+        if (typeof goodDeedTotal === 'number' && goodDeedTotal > 0) {
+            const worldKey = String(record.world || '').toLowerCase();
+            records.forEach(other => {
+                if (!other) return;
+                if (String(other.id) === id && String(other.world || '').toLowerCase() === worldKey) return;
+                if (typeof other.goodDeedTotal === 'number' && other.goodDeedTotal < goodDeedTotal) {
+                    other.goodDeedTotal = goodDeedTotal;
+                    if (typeof other.goodDeedDone === 'number') {
+                        other.goodDeed = other.goodDeedDone >= goodDeedTotal;
+                    } else if (other.goodDeed === true) {
+                        other.goodDeed = false;
+                    }
+                }
+            });
+        }
+
         saveRecords(records);
         refreshRelogAvatarDecorations();
 
@@ -6391,7 +6430,7 @@
             lastScanStatus = `${action} ${result.read} z ${result.targets.length} postaci; błędy: ${result.failed}.`;
             if (result.failed === 0 && result.read === result.targets.length) {
                 lastScanStatus += ` Pełny skan świata ${result.world} zakończony.`;
-                scannedWorldsThisSession.add(`${getAccountId()}:${String(result.world || '').toLowerCase()}`);
+                markWorldScannedThisSession(getAccountId(), result.world);
                 markWorldScanned(getAccountId(), result.world);
             } else {
                 lastScanStatus += ' Niepełny odczyt — przy następnym logowaniu skan spróbuje ponownie.';
@@ -6469,7 +6508,31 @@
         scanNextCharacter();
     }
 
-    const scannedWorldsThisSession = new Set();
+    const SESSION_SCANNED_WORLDS_KEY = 'margo_rp_session_scanned_worlds_v1';
+
+    function getSessionScannedWorlds() {
+        try {
+            const raw = sessionStorage.getItem(SESSION_SCANNED_WORLDS_KEY);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return new Set(Array.isArray(parsed) ? parsed : []);
+        } catch (_) {
+            return new Set();
+        }
+    }
+
+    function hasScannedWorldThisSession(accountId, world) {
+        if (!accountId || !world) return false;
+        return getSessionScannedWorlds().has(`${accountId}:${String(world).toLowerCase()}`);
+    }
+
+    function markWorldScannedThisSession(accountId, world) {
+        if (!accountId || !world) return;
+        try {
+            const set = getSessionScannedWorlds();
+            set.add(`${accountId}:${String(world).toLowerCase()}`);
+            sessionStorage.setItem(SESSION_SCANNED_WORLDS_KEY, JSON.stringify(Array.from(set)));
+        } catch (_) {}
+    }
 
     function scheduleFirstWorldScan() {
         if (autoScanTimer) return;
@@ -6501,8 +6564,8 @@
             if (autoScanAttemptedKey === attemptKey) return;
             autoScanAttemptedKey = attemptKey;
 
-            if (scannedWorldsThisSession.has(sessionWorldKey) || isWorldScanFresh(accountId, world)) {
-                scannedWorldsThisSession.add(sessionWorldKey);
+            if (hasScannedWorldThisSession(accountId, world) || isWorldScanFresh(accountId, world)) {
+                markWorldScannedThisSession(accountId, world);
                 const currentRecord = getCurrentHeroRecord();
                 const level = getCurrentHeroLevel(currentRecord);
                 const pendingOld = getPendingVerifyTarget(world);
@@ -6516,6 +6579,7 @@
                 return;
             }
 
+            markWorldScannedThisSession(accountId, world);
             lastScanStatus = `Logowanie na świecie ${world}: rozpoczynam automatyczny skan postaci.`;
             updatePane();
             startWorldScan(true);
@@ -6754,6 +6818,7 @@
                                 const idx = records.findIndex(r =>
                                     String(r.id) === id && String(r.world).toLowerCase() === world.toLowerCase()
                                 );
+                                const prevRecord = idx >= 0 ? records[idx] : null;
                                 const updated = Object.assign({
                                     id,
                                     name: String(charData.nick || `Postać ${id}`),
@@ -6761,8 +6826,9 @@
                                     world,
                                     goodDeed: null,
                                     elite3: null
-                                }, idx >= 0 ? records[idx] : {}, {
+                                }, prevRecord || {}, {
                                     calendar: true,
+                                    elite3: prevRecord ? getEffectiveActivityStatus(prevRecord, 'elite3', now) : null,
                                     scannedAt: now
                                 });
                                 if (idx < 0) records.push(updated);
@@ -6795,27 +6861,40 @@
             dispatcher[methodName] = wrappedHandler;
         });
 
-        const existingAfterFight = dispatcher.after_on_f;
-        if (!existingAfterFight || !existingAfterFight.__rpCalendarBattleHook) {
-            const wrappedAfterFight = function (fightData, ...rest) {
-                const result = typeof existingAfterFight === 'function'
-                    ? existingAfterFight.call(this, fightData, ...rest)
+        let lastEndBattleHandledAt = 0;
+        const handleEndBattleHook = (fightData) => {
+            if (!fightData || !fightData.endBattle) return;
+            const now = Date.now();
+            if (now - lastEndBattleHandledAt < 1000) return;
+            lastEndBattleHandledAt = now;
+            const currentRecord = getCurrentHeroRecord();
+            const level = getCurrentHeroLevel(currentRecord);
+            if (isFieldPending(currentRecord, 'elite3', level)) {
+                setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
+                pendingFollowupVerify = { field: 'elite3', retries: 2 };
+                recordActivityTrigger('endBattle', 'Zakończono walkę (endBattle)');
+                scheduleCurrentCharacterRefresh(250);
+            }
+        };
+
+        ['before_on_f', 'after_on_f'].forEach(methodName => {
+            const existingBattleHook = dispatcher[methodName];
+            if (existingBattleHook && existingBattleHook.__rpCalendarBattleHook) return;
+            const wrappedBattleHook = function (fightData, ...rest) {
+                if (methodName === 'before_on_f') {
+                    handleEndBattleHook(fightData);
+                }
+                const result = typeof existingBattleHook === 'function'
+                    ? existingBattleHook.call(this, fightData, ...rest)
                     : undefined;
-                if (fightData && fightData.endBattle) {
-                    const currentRecord = getCurrentHeroRecord();
-                    const level = getCurrentHeroLevel(currentRecord);
-                    if (isFieldPending(currentRecord, 'elite3', level)) {
-                        setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
-                        pendingFollowupVerify = { field: 'elite3', retries: 2 };
-                        recordActivityTrigger('endBattle', 'Zakończono walkę (endBattle)');
-                        scheduleCurrentCharacterRefresh(250);
-                    }
+                if (methodName === 'after_on_f') {
+                    handleEndBattleHook(fightData);
                 }
                 return result;
             };
-            wrappedAfterFight.__rpCalendarBattleHook = true;
-            dispatcher.after_on_f = wrappedAfterFight;
-        }
+            wrappedBattleHook.__rpCalendarBattleHook = true;
+            dispatcher[methodName] = wrappedBattleHook;
+        });
 
         return true;
     }
@@ -6930,9 +7009,9 @@
     function applyRelogAvatarStatus(avatar, record, level = null) {
         const effectiveLevel = Number(level) || Number(record?.level) || null;
         const fields = [
-            ['calendar', record?.calendar ?? null],
-            ['goodDeed', record?.goodDeed ?? null],
-            ['elite3', record?.elite3 ?? null]
+            ['calendar', getEffectiveActivityStatus(record, 'calendar')],
+            ['goodDeed', getEffectiveActivityStatus(record, 'goodDeed')],
+            ['elite3', getEffectiveActivityStatus(record, 'elite3')]
         ];
 
         installRelogAvatarStyles();
@@ -7014,10 +7093,13 @@
             limitHit: isDeedLimitReached(record)
         } : null;
         const deedOrange = isDeedOrange(record);
+        const calStatus = getEffectiveActivityStatus(record, 'calendar');
+        const deedStatus = getEffectiveActivityStatus(record, 'goodDeed');
+        const e3Status = getEffectiveActivityStatus(record, 'elite3');
         const tip = `<b>${escapeHtml(character.nick)} (${level} lvl)</b><br>` +
-            `Kalendarz: <b style="color:${statusColor(record?.calendar, calOk)}">${statusText(record?.calendar, calOk, ACTIVITY_MIN_LEVEL.calendar)}</b><br>` +
-            `Dobry uczynek: <b style="color:${statusColor(record?.goodDeed, deedOk, deedOrange)}">${statusText(record?.goodDeed, deedOk, ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</b><br>` +
-            `Elita III: <b style="color:${statusColor(record?.elite3, e3Ok)}">${statusText(record?.elite3, e3Ok, ACTIVITY_MIN_LEVEL.elite3)}</b>` +
+            `Kalendarz: <b style="color:${statusColor(calStatus, calOk)}">${statusText(calStatus, calOk, ACTIVITY_MIN_LEVEL.calendar)}</b><br>` +
+            `Dobry uczynek: <b style="color:${statusColor(deedStatus, deedOk, deedOrange)}">${statusText(deedStatus, deedOk, ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</b><br>` +
+            `Elita III: <b style="color:${statusColor(e3Status, e3Ok)}">${statusText(e3Status, e3Ok, ACTIVITY_MIN_LEVEL.elite3)}</b>` +
             (record?.scannedAt ? `<br><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
 
         if (typeof W.$ === 'function' && typeof W.$.fn?.tip === 'function') {
@@ -7089,9 +7171,9 @@
         const clearLabel = selectedWorld === '*'
             ? 'Wyczyść wszystkie'
             : `Wyczyść (${escapeHtml(selectedWorld)})`;
-        const calendarCount = records.filter(record => record.calendar === true).length;
-        const deedCount = records.filter(record => record.goodDeed === true).length;
-        const elite3Count = records.filter(record => record.elite3 === true).length;
+        const calendarCount = records.filter(record => getEffectiveActivityStatus(record, 'calendar') === true).length;
+        const deedCount = records.filter(record => getEffectiveActivityStatus(record, 'goodDeed') === true).length;
+        const elite3Count = records.filter(record => getEffectiveActivityStatus(record, 'elite3') === true).length;
         const worldOptions = ['<option value="*">Wszystkie światy</option>']
             .concat(worlds.map(world => `<option value="${escapeHtml(world)}"${selectedWorld === world ? ' selected' : ''}>${escapeHtml(world)}</option>`))
             .join('');
@@ -7110,9 +7192,9 @@
                 return `
                 <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(72px,1fr) 58px 58px 58px;gap:4px;align-items:center;padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.018);">
                     <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(record.name)}</b><small style="display:block;color:#b8b8b8;white-space:nowrap;">${escapeHtml(record.world)} · <b>${escapeHtml(level)} lvl</b></small></span>
-                    <span>${statusBadge(record.calendar, isActivityApplicable('calendar', numericLevel), ACTIVITY_MIN_LEVEL.calendar)}</span>
-                    <span>${statusBadge(record.goodDeed, isActivityApplicable('goodDeed', numericLevel), ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</span>
-                    <span>${statusBadge(record.elite3, isActivityApplicable('elite3', numericLevel), ACTIVITY_MIN_LEVEL.elite3)}</span>
+                    <span>${statusBadge(getEffectiveActivityStatus(record, 'calendar'), isActivityApplicable('calendar', numericLevel), ACTIVITY_MIN_LEVEL.calendar)}</span>
+                    <span>${statusBadge(getEffectiveActivityStatus(record, 'goodDeed'), isActivityApplicable('goodDeed', numericLevel), ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</span>
+                    <span>${statusBadge(getEffectiveActivityStatus(record, 'elite3'), isActivityApplicable('elite3', numericLevel), ACTIVITY_MIN_LEVEL.elite3)}</span>
                 </div>`;
             })
                 .join('')
