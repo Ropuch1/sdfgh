@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.2
+// @version      1.7.21
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.2';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.2 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.21';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.21 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -8737,12 +8737,7 @@
         const icon = document.querySelector(iconSelector);
         const btn = icon?.closest?.('.widget-button');
         if (!btn) return false;
-        return Boolean(
-            btn.classList.contains('widget-notification') ||
-            btn.classList.contains('notice') ||
-            btn.classList.contains('server-notice') ||
-            btn.querySelector('.red-notification, .widget-notice, .notice, .server-notice')
-        );
+        return btn.classList.contains('widget-notification');
     }
 
     function destroyExpiredItems(items) {
