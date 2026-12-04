@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.0
+// @version      1.7.1
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.0';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.0 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.1';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.1 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -8193,14 +8193,14 @@
     function evaluateBonusReselect() {
         injectBonusGuardStyles();
         const reselectEl = document.querySelector('.bonus_reselect');
-        if (!reselectEl) return;
+        if (!reselectEl) return false;
 
         const submitEl = reselectEl.querySelector('.bonus_reselect__submit');
         if (!cfg.enabled) {
             setSubmitBlocked(submitEl, false);
             const oldPanel = reselectEl.querySelector('.rp-bg-inline');
             if (oldPanel) oldPanel.remove();
-            return;
+            return false;
         }
 
         const item = getInsertedItem(reselectEl);
@@ -8231,7 +8231,7 @@
 
         if (!category || !targetKeys.length) {
             setSubmitBlocked(submitEl, false);
-            return;
+            return false;
         }
 
         const applyStepEl = reselectEl.querySelector('.bonus_reselect__step--apply');
@@ -8250,11 +8250,12 @@
             if (bestRank < Infinity) {
                 const checkedRadio = radios.find(r => r.checked);
                 const checkedRank = checkedRadio ? getBonusRank(checkedRadio.id, category, targetKeys) : Infinity;
-                setSubmitBlocked(submitEl, checkedRank !== bestRank);
-                return;
+                const shouldBlock = checkedRank !== bestRank;
+                setSubmitBlocked(submitEl, shouldBlock);
+                return shouldBlock;
             }
             setSubmitBlocked(submitEl, false);
-            return;
+            return false;
         }
 
         if (isApplyStep && cfg.blockStep1) {
@@ -8262,11 +8263,12 @@
             const currentRank = getBonusRank(currentBonusKey, category, targetKeys);
             if (currentRank === 1) {
                 setSubmitBlocked(submitEl, true);
-                return;
+                return true;
             }
         }
 
         setSubmitBlocked(submitEl, false);
+        return false;
     }
 
     function syncAllCategoryMenus(category) {
@@ -8388,7 +8390,7 @@
             for (const mut of mutations) {
                 const el = mut.target && mut.target.nodeType === 1 ? mut.target : mut.target?.parentElement;
                 if (el && el.closest('.rp-bg-inline')) continue;
-                scheduleEvaluate();
+                evaluateBonusReselect();
                 break;
             }
         });
@@ -8407,6 +8409,34 @@
         document.addEventListener('click', () => {
             document.querySelectorAll('.rp-bg-checklist.is-open').forEach(el => el.classList.remove('is-open'));
         });
+
+        // Twarda blokada w fazie capture przed kliknięciem i klawiszem Enter (zero opóźnienia)
+        document.addEventListener('click', (e) => {
+            const target = e.target;
+            if (!target || !target.closest) return;
+            if (!target.closest('.bonus_reselect__submit')) return;
+            if (evaluateBonusReselect()) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+            }
+        }, true);
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            const t = e.target;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+            if (document.querySelector('.mAlert')) return;
+            const reselectEl = document.querySelector('.bonus_reselect');
+            if (!reselectEl || reselectEl.getClientRects().length === 0) return;
+            const contentPane = reselectEl.closest('.bonus_reselect-content');
+            if (contentPane && !contentPane.classList.contains('active')) return;
+            if (evaluateBonusReselect()) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+            }
+        }, true);
 
         document.addEventListener('change', (e) => {
             const target = e.target;
