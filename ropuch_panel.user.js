@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.6.0
+// @version      1.6.1
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -6660,7 +6660,7 @@
                     const heroId = W.Engine?.hero?.d?.id;
                     const heroObserved = heroId != null ? payload.observed?.activities?.[String(heroId)] : null;
                     const obsSig = heroObserved ? JSON.stringify(heroObserved) : '';
-                    if (obsSig && lastObservedSignature && obsSig !== lastObservedSignature) {
+                    if (obsSig && ((lastObservedSignature && obsSig !== lastObservedSignature) || pendingFollowupVerify)) {
                         recordActivityTrigger('observed', 'Wykryto zmianę w obserwowanych aktywnościach (observed) — planuję ciche odświeżenie.');
                         scheduleCurrentCharacterRefresh(350);
                     }
@@ -6753,7 +6753,7 @@
                             pendingFollowupVerify = null;
                         } else if (pendingFollowupVerify.retries > 0) {
                             pendingFollowupVerify.retries -= 1;
-                            scheduleCurrentCharacterRefresh(1500);
+                            scheduleCurrentCharacterRefresh(1700);
                         } else {
                             pendingFollowupVerify = null;
                         }
@@ -6858,7 +6858,7 @@
                     setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
                     pendingFollowupVerify = {
                         field: 'goodDeed',
-                        retries: 3,
+                        retries: 4,
                         initialDeedDone: typeof currentRecord?.goodDeedDone === 'number' ? currentRecord.goodDeedDone : null
                     };
                     recordActivityTrigger(methodName, `Zakończono zadanie (${methodName})`);
