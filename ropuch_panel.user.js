@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.6.1
+// @version      1.6.2
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.5.8';
-    console.info('[RopuchAddons] Panel Dodatków v1.5.8 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.6.2';
+    console.info('[RopuchAddons] Panel Dodatków v1.6.2 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -713,6 +713,9 @@
             }
             .ll-root-passthru {
                 z-index: auto !important;
+            }
+            .ll-root-passthru > *:not(#ll-chat):not([data-ll-draggable-window="chat"]):not(.ll-docked-offscreen) {
+                z-index: 9999 !important;
             }
             .ll-docked-active {
                 position: fixed !important; display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;
@@ -2801,7 +2804,10 @@
         const now = Date.now();
         if (chatReady && !llReady && now - lastAutoOpenAttempt > 3000) {
             lastAutoOpenAttempt = now;
-            try { tryAutoOpenLootlogChat(); llReady = setupLootlogObserver(); } catch (e) {}
+            try {
+                if (settings.enabled && settings.dockWindowInTab) tryAutoOpenLootlogChat();
+                llReady = setupLootlogObserver();
+            } catch (e) {}
         }
 
         if (chatReady && llReady && tickCount % 15 === 0) scheduleScan();
