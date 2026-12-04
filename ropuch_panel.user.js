@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.11
+// @version      1.7.2
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.1';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.1 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.2';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.2 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -8492,7 +8492,7 @@
 
 
 // =============================================================================
-// MODUŁ: Codziennik (Aktualności, nieaktywne przedmioty, kalendarz)
+// MODUŁ: Przypominajka (Aktualności, nieaktywne przedmioty, kalendarz)
 // =============================================================================
 (function () {
     'use strict';
@@ -8823,7 +8823,7 @@
         wnd.className = 'rp-reminder-wnd';
         wnd.innerHTML = `
             <div class="rp-reminder-head">
-                <span class="rp-reminder-title">CODZIENNIK</span>
+                <span class="rp-reminder-title">PRZYPOMINAJKA</span>
                 <button type="button" class="rp-reminder-close" title="Ukryj w tej sesji">×</button>
             </div>
             <div class="rp-reminder-body"></div>
@@ -8972,6 +8972,10 @@
         const canOpenEl = document.querySelector('.day.today > .reward.can-open, .day.today .reward.can-open');
         if (!canOpenEl) return false;
         canOpenEl.click();
+        calendarVerified = true;
+        noticeState.calendar = false;
+        markClaimedToday('calendar');
+        setTimeout(updateReminderWindow, 150);
         return true;
     }
 
@@ -9084,11 +9088,11 @@
 
     function mountReminderPane(container) {
         container.innerHTML = `
-            <div class="opt-header interface-element-header-3">Codziennik</div>
+            <div class="opt-header interface-element-header-3">Przypominajka</div>
             <div class="rp-card">
                 <label class="rp-check-row">
                     <input type="checkbox" id="rp-rem-enabled" ${cfg.enabled ? 'checked' : ''}>
-                    <span><b>Włącz okienko Codziennik</b></span>
+                    <span><b>Włącz okienko Przypominajka</b></span>
                 </label>
                 <div class="rp-sep"></div>
                 <label class="rp-check-row">
@@ -9150,10 +9154,10 @@
     if (W.__ROPUCH_SETTINGS_HOST__) {
         W.__ROPUCH_SETTINGS_HOST__.registerAddon({
             id: 'reminder-widget',
-            titlePl: 'Codziennik',
-            titleEn: 'Daily Helper',
+            titlePl: 'Przypominajka',
+            titleEn: 'Reminder',
             paneClass: 'rp-pane-reminder',
-            keywords: ['codziennik', 'daily', 'przypominajka', 'wygasle', 'nieaktywne', 'aktualnosci', 'kalendarz', 'darmowe'],
+            keywords: ['przypominajka', 'reminder', 'wygasle', 'nieaktywne', 'aktualnosci', 'kalendarz', 'darmowe'],
             mount: mountReminderPane,
             onOpen: mountReminderPane
         });
