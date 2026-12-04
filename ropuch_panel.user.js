@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.5.9
+// @version      1.6.0
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -6012,7 +6012,7 @@
 
     function isDeedOrange(record) {
         if (!record || record.goodDeed !== false) return false;
-        if (isDeedLimitReached(record)) return true;
+        if (isDeedLimitReached(record)) return false;
         return typeof record.goodDeedDone === 'number' &&
             typeof record.goodDeedTotal === 'number' &&
             record.goodDeedDone > 0 &&
@@ -6154,6 +6154,7 @@
 
     function isQuestFinishPayload(v) {
         if (!v || typeof v !== 'object') return false;
+        if (v.quests?.remove || /finish|remove/i.test(String(v.quests?.action || v.action || ''))) return true;
         const finishedSource = v.finished?.list ?? v.finishedQuests;
         if (Array.isArray(finishedSource) && finishedSource.length > 0) return true;
         if (finishedSource && typeof finishedSource === 'object' && Object.keys(finishedSource).length > 0) return true;
@@ -6261,7 +6262,7 @@
                 if (!isActivityApplicable(field, record.level)) return `— (<${ACTIVITY_MIN_LEVEL[field]} lvl)`;
                 if (field === 'goodDeed' && typeof goodDeedDone === 'number' && typeof goodDeedTotal === 'number') {
                     const base = `${formatConsoleBadge(val)} [${goodDeedDone}/${goodDeedTotal}]`;
-                    return isDeedLimitReached(record) ? `${base} (limit +${doneToday} dziś)` : (doneToday > 0 ? `${base} (+${doneToday} dziś)` : base);
+                    return doneToday > 0 ? `${base} (dziś ${doneToday}/3)` : base;
                 }
                 return formatConsoleBadge(val);
             };
@@ -6752,7 +6753,7 @@
                             pendingFollowupVerify = null;
                         } else if (pendingFollowupVerify.retries > 0) {
                             pendingFollowupVerify.retries -= 1;
-                            scheduleCurrentCharacterRefresh(700);
+                            scheduleCurrentCharacterRefresh(1500);
                         } else {
                             pendingFollowupVerify = null;
                         }
@@ -6857,7 +6858,7 @@
                     setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
                     pendingFollowupVerify = {
                         field: 'goodDeed',
-                        retries: 2,
+                        retries: 3,
                         initialDeedDone: typeof currentRecord?.goodDeedDone === 'number' ? currentRecord.goodDeedDone : null
                     };
                     recordActivityTrigger(methodName, `Zakończono zadanie (${methodName})`);
@@ -6924,11 +6925,14 @@
         const hasCounts = deedMeta && typeof deedMeta.done === 'number' && typeof deedMeta.total === 'number';
         const limitHit = Boolean(deedMeta && deedMeta.limitHit);
         const isPartial = Boolean(hasCounts && value === false && deedMeta.done > 0 && deedMeta.done < deedMeta.total);
-        if ((limitHit || isPartial) && hasCounts) {
+        if (limitHit && hasCounts) {
+            const color = '#55d66b';
+            const title = `Limit dzienny wykorzystany (${deedMeta.done}/${deedMeta.total}, dziś ${deedMeta.doneToday}/3 od 05:25)`;
+            return `<span title="${title}" style="display:inline-flex;align-items:center;justify-content:center;min-width:48px;height:22px;text-align:center;padding:0 5px;border:1px solid ${color};border-radius:4px;background:rgba(85,214,107,.12);color:${color};font-weight:bold;font-size:11px;letter-spacing:.2px;box-shadow:0 0 0 1px rgba(0,0,0,.12) inset;">${deedMeta.done}/${deedMeta.total}</span>`;
+        }
+        if (isPartial && hasCounts) {
             const color = '#f5a623';
-            const title = limitHit
-                ? `Limit dzienny +3 wykorzystany (${deedMeta.done}/${deedMeta.total}, +${deedMeta.doneToday} dziś od 05:25)`
-                : `Częściowo zrobione (${deedMeta.done}/${deedMeta.total}${deedMeta.doneToday > 0 ? `, +${deedMeta.doneToday} dziś od 05:25` : ''})`;
+            const title = `Częściowo zrobione (${deedMeta.done}/${deedMeta.total}${deedMeta.doneToday > 0 ? `, dziś ${deedMeta.doneToday}/3 od 05:25` : ''})`;
             return `<span title="${title}" style="display:inline-flex;align-items:center;justify-content:center;min-width:48px;height:22px;text-align:center;padding:0 5px;border:1px solid ${color};border-radius:4px;background:rgba(245,166,35,.14);color:${color};font-weight:bold;font-size:11px;letter-spacing:.2px;box-shadow:0 0 0 1px rgba(0,0,0,.12) inset;">${deedMeta.done}/${deedMeta.total}</span>`;
         }
         const label = hasCounts
@@ -6949,9 +6953,8 @@
     function statusText(value, applicable = true, minLevel = 0, deedMeta = null) {
         if (!applicable) return `Od ${minLevel} lvl`;
         if (deedMeta && typeof deedMeta.done === 'number' && typeof deedMeta.total === 'number') {
-            if (deedMeta.limitHit) return `Limit +3 [${deedMeta.done}/${deedMeta.total}]`;
             const base = value === true ? 'Zrobione' : 'Niezrobione';
-            return `${base} [${deedMeta.done}/${deedMeta.total}]${deedMeta.doneToday > 0 ? ` (+${deedMeta.doneToday} dziś)` : ''}`;
+            return `${base} [${deedMeta.done}/${deedMeta.total}]${deedMeta.doneToday > 0 ? ` (dziś ${deedMeta.doneToday}/3)` : ''}`;
         }
         return value === true ? 'Zrobione' : value === false ? 'Niezrobione' : 'Nie zczytano';
     }
@@ -7034,11 +7037,13 @@
         }
         const bars = statusBars.querySelectorAll(':scope > span');
         const deedOrange = isDeedOrange(record);
+        const deedLimit = isDeedLimitReached(record);
         fields.forEach(([field, value], index) => {
             if (!bars[index]) return;
             const applicable = isActivityApplicable(field, effectiveLevel);
+            const effValue = (field === 'goodDeed' && deedLimit) ? true : value;
             bars[index].style.display = 'block';
-            bars[index].style.background = statusColor(value, applicable, field === 'goodDeed' && deedOrange);
+            bars[index].style.background = statusColor(effValue, applicable, field === 'goodDeed' && deedOrange);
             bars[index].style.opacity = applicable ? '1' : '0.35';
         });
         statusBars.style.width = '26px';
@@ -7106,7 +7111,7 @@
         const e3Status = getEffectiveActivityStatus(record, 'elite3');
         const tip = `<b>${escapeHtml(character.nick)} (${level} lvl)</b><br>` +
             `Kalendarz: <b style="color:${statusColor(calStatus, calOk)}">${statusText(calStatus, calOk, ACTIVITY_MIN_LEVEL.calendar)}</b><br>` +
-            `Dobry uczynek: <b style="color:${statusColor(deedStatus, deedOk, deedOrange)}">${statusText(deedStatus, deedOk, ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</b><br>` +
+            `Dobry uczynek: <b style="color:${statusColor(deedMeta?.limitHit ? true : deedStatus, deedOk, deedOrange)}">${statusText(deedStatus, deedOk, ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</b><br>` +
             `Elita III: <b style="color:${statusColor(e3Status, e3Ok)}">${statusText(e3Status, e3Ok, ACTIVITY_MIN_LEVEL.elite3)}</b>` +
             (record?.scannedAt ? `<br><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
 
