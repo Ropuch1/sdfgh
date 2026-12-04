@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.4
+// @version      1.7.5
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.4';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.4 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.5';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.5 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -8580,6 +8580,7 @@
     let noticeState = { news: false, calendar: false };
     let newsVerified = false;
     let calendarVerified = false;
+    let initialHeroLvl = null;
     let freePromoIds = new Set();
     let pendingAutoClaimNews = false;
     let pendingAutoClaimCalendar = false;
@@ -8873,8 +8874,11 @@
         const newsActive = cfg.showNews && !claimed.news && (newsVerified ? noticeState.news : hasWidgetNotice('.widget-button .news-icon, .widget-button .widget-news-icon', false));
         const expiredItems = cfg.showExpired ? getExpiredItems() : [];
         const heroLvl = Number(E.hero?.d?.lvl || 0);
+        if (initialHeroLvl === null && heroLvl > 0) initialHeroLvl = heroLvl;
+        const leveledTo25InSession = initialHeroLvl !== null && initialHeroLvl < 25 && heroLvl >= 25;
         const calendarEligible = heroLvl >= 25 && Boolean(E.rewardsCalendarActive);
-        const calendarActive = cfg.showCalendar && !claimed.calendar && calendarEligible && (!calendarVerified || noticeState.calendar);
+        const calendarNotice = hasWidgetNotice('.widget-button .rewards-calendar-icon, .widget-button .widget-rewards-calendar-icon', noticeState.calendar);
+        const calendarActive = cfg.showCalendar && !claimed.calendar && calendarEligible && (calendarVerified ? noticeState.calendar : (calendarNotice || leveledTo25InSession));
 
         const hasAnything = newsActive || expiredItems.length > 0 || calendarActive;
         if (cfg.hideWhenEmpty && !hasAnything) {
