@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.30
+// @version      1.7.4
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.30';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.30 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.4';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.4 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -8870,9 +8870,11 @@
         }
 
         const claimed = getClaimedState();
-        const newsActive = cfg.showNews && !claimed.news && (newsVerified ? noticeState.news : hasWidgetNotice('.widget-button .news-icon, .widget-button .widget-news-icon', noticeState.news));
+        const newsActive = cfg.showNews && !claimed.news && (newsVerified ? noticeState.news : hasWidgetNotice('.widget-button .news-icon, .widget-button .widget-news-icon', false));
         const expiredItems = cfg.showExpired ? getExpiredItems() : [];
-        const calendarActive = cfg.showCalendar && !claimed.calendar && Boolean(E.rewardsCalendarActive) && (calendarVerified ? noticeState.calendar : hasWidgetNotice('.widget-button .rewards-calendar-icon, .widget-button .widget-rewards-calendar-icon', noticeState.calendar));
+        const heroLvl = Number(E.hero?.d?.lvl || 0);
+        const calendarEligible = heroLvl >= 25 && Boolean(E.rewardsCalendarActive);
+        const calendarActive = cfg.showCalendar && !claimed.calendar && calendarEligible && (!calendarVerified || noticeState.calendar);
 
         const hasAnything = newsActive || expiredItems.length > 0 || calendarActive;
         if (cfg.hideWhenEmpty && !hasAnything) {
@@ -8991,21 +8993,20 @@
                     if (data && typeof data === 'object') {
                         if (Array.isArray(data.notices)) {
                             const sn = E.widgetsData?.serverNotice;
-                            const newsId = sn?.NEWS?.idNotice;
                             const calId = sn?.REWARDS_CALENDAR?.idNotice;
-                            if (newsId !== undefined) {
-                                noticeState.news = data.notices.includes(newsId);
-                                if (noticeState.news) newsVerified = false;
-                            }
                             if (calId !== undefined) {
                                 noticeState.calendar = data.notices.includes(calId);
                                 if (noticeState.calendar) calendarVerified = false;
                             }
                             setTimeout(updateReminderWindow, 50);
                         }
-                        if (data.promotions && Array.isArray(data.promotions.active)) {
+                        if (data.promotions && typeof data.promotions === 'object') {
+                            const rawActive = data.promotions.active;
+                            const activeList = Array.isArray(rawActive)
+                                ? rawActive
+                                : (rawActive && typeof rawActive === 'object' ? Object.values(rawActive) : []);
                             freePromoIds = new Set(
-                                data.promotions.active
+                                activeList
                                     .filter(rec => rec && Number(rec.price ?? 0) === 0 && !rec.is_used)
                                     .map(rec => rec.id)
                             );
