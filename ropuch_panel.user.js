@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.6.2
-// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza i dobrych uczynków.
+// @version      1.7.0
+// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.6.2';
-    console.info('[RopuchAddons] Panel Dodatków v1.6.2 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.0';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.0 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -714,8 +714,11 @@
             .ll-root-passthru {
                 z-index: auto !important;
             }
-            .ll-root-passthru > *:not(#ll-chat):not([data-ll-draggable-window="chat"]):not(.ll-docked-offscreen) {
-                z-index: 9999 !important;
+            .ll-root-passthru > [data-ll-draggable-window]:not([data-ll-draggable-window="chat"]):not(.ll-docked-offscreen) {
+                z-index: 400 !important;
+            }
+            .ll-root-passthru > *:not(#ll-chat):not([data-ll-draggable-window]):not(.ll-docked-offscreen) {
+                z-index: 500 !important;
             }
             .ll-docked-active {
                 position: fixed !important; display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;
@@ -7534,4 +7537,908 @@
         wrappedDel.__rpFogLightHooked = true;
         E.npcs.updateData_npcs_del = wrappedDel;
     }, 500);
+})();
+
+
+// =============================================================================
+// MODUŁ: Block & Roll (Blokada rolowania wzmocnienia w Craftingu)
+// =============================================================================
+(function () {
+    'use strict';
+
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    const STORAGE_KEY = 'margo_bonus_guard_cfg_v1';
+
+    const ITEM_CATEGORY_BY_CL = {
+        // Broń (Weapons)
+        1: 'weapons',
+        2: 'weapons',
+        3: 'weapons',
+        4: 'weapons',
+        5: 'weapons',
+        6: 'weapons',
+        7: 'weapons',
+        29: 'weapons',
+        // Pancerz (Helmets, Gloves, Armors, Boots, Shields)
+        8: 'armor',
+        9: 'armor',
+        10: 'armor',
+        11: 'armor',
+        14: 'armor',
+        // Biżuteria (Rings, Necklaces)
+        12: 'jewelry',
+        13: 'jewelry'
+    };
+
+    const CATEGORY_META = {
+        weapons: {
+            label: 'Broń',
+            bonuses: [
+                { key: 'da', label: 'Wszystkie cechy' },
+                { key: 'ds', label: 'Siła' },
+                { key: 'di', label: 'Intelekt' },
+                { key: 'dz', label: 'Zręczność' },
+                { key: 'sa', label: 'SA' },
+                { key: 'crit', label: 'Cios krytyczny' },
+                { key: 'resdmg', label: 'Niszczenie odporności magicznych' },
+                { key: 'manafatig', label: 'Niszczenie many', aliases: ['manafatig', 'manadest'] },
+                { key: 'enfatig', label: 'Niszczenie energii', aliases: ['enfatig', 'endest'] },
+                { key: 'acdmg', label: 'Niszczenie pancerza', aliases: ['acdmg', 'adest'] },
+                { key: 'abdest', label: 'Niszczenie absorpcji' }
+            ]
+        },
+        armor: {
+            label: 'Pancerze',
+            shortLabel: 'Pancerze',
+            bonuses: [
+                { key: 'da', label: 'Wszystkie cechy' },
+                { key: 'ds', label: 'Siła' },
+                { key: 'di', label: 'Intelekt' },
+                { key: 'dz', label: 'Zręczność' },
+                { key: 'act', label: 'Odporność na truciznę' },
+                { key: 'resfire', label: 'Odporność na ogień' },
+                { key: 'resfrost', label: 'Odporność na zimno' },
+                { key: 'reslight', label: 'Odporność na błyskawice' },
+                { key: 'ac', label: 'Pancerz' },
+                { key: 'blok', label: 'Blok' },
+                { key: 'hp', label: 'Życie', aliases: ['hp', 'hpbon'] },
+                { key: 'absorb', label: 'Absorpcja fizyczna' },
+                { key: 'absorbm', label: 'Absorpcja magiczna' },
+                { key: 'evade', label: 'Unik' }
+            ]
+        },
+        jewelry: {
+            label: 'Biżuteria',
+            shortLabel: 'Biżuteria',
+            bonuses: [
+                { key: 'da', label: 'Wszystkie cechy' },
+                { key: 'ds', label: 'Siła' },
+                { key: 'di', label: 'Intelekt' },
+                { key: 'dz', label: 'Zręczność' },
+                { key: 'energybon', label: 'Energia', aliases: ['energybon', 'energy'] },
+                { key: 'manabon', label: 'Mana', aliases: ['manabon', 'mana'] },
+                { key: 'critmval', label: 'Siła krytyka magicznego' },
+                { key: 'critval', label: 'Siła krytyka fizycznego' },
+                { key: 'lowcritallval', label: 'Obniżenie ciosu krytycznego', aliases: ['lowcritallval', 'lowcrit'] },
+                { key: 'lowevade', label: 'Zmniejszenie uniku' },
+                { key: 'heal', label: 'Przywracanie życia' },
+                { key: 'slow', label: 'Spowolnienie' }
+            ]
+        }
+    };
+
+    const DEFAULT_CFG = {
+        enabled: true,
+        blockStep1: true,
+        targets: {
+            weapons: [],
+            armor: [],
+            jewelry: []
+        }
+    };
+
+    let cfg = loadCfg();
+    let paneContainer = null;
+
+    function normalizeTargetList(val) {
+        if (Array.isArray(val)) {
+            return Array.from(new Set(val.map(v => String(v || '').trim()).filter(Boolean)));
+        }
+        if (typeof val === 'string' && val.trim()) {
+            return [val.trim()];
+        }
+        return [];
+    }
+
+    function loadCfg() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (!raw) return cloneDefaultCfg();
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return cloneDefaultCfg();
+            return {
+                enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : true,
+                blockStep1: parsed.blockStep1 !== undefined ? Boolean(parsed.blockStep1) : true,
+                targets: {
+                    weapons: normalizeTargetList(parsed.targets?.weapons),
+                    armor: normalizeTargetList(parsed.targets?.armor),
+                    jewelry: normalizeTargetList(parsed.targets?.jewelry)
+                }
+            };
+        } catch (_) {
+            return cloneDefaultCfg();
+        }
+    }
+
+    function cloneDefaultCfg() {
+        return {
+            enabled: DEFAULT_CFG.enabled,
+            blockStep1: DEFAULT_CFG.blockStep1,
+            targets: {
+                weapons: [],
+                armor: [],
+                jewelry: []
+            }
+        };
+    }
+
+    function saveCfg() {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+        } catch (_) {}
+    }
+
+    function injectBonusGuardStyles() {
+        if (document.getElementById('rp-bonus-guard-css')) return;
+        const st = document.createElement('style');
+        st.id = 'rp-bonus-guard-css';
+        st.textContent = `
+            .bonus_reselect__submit.rp-bg-hide-submit {
+                display: none !important;
+                pointer-events: none !important;
+            }
+            .rp-bg-inline {
+                margin: 10px 0 4px 0;
+                padding: 6px 8px;
+                display: flex;
+                flex-direction: column;
+                gap: 5px;
+                text-align: left;
+            }
+            .rp-bg-inline-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 6px;
+                font-size: 11px;
+                color: #dcdcdc;
+            }
+            .rp-bg-inline-title {
+                font-weight: 700;
+                color: #efbf04;
+            }
+            .rp-bg-inline-cat {
+                font-size: 10px;
+                color: #b8b8b8;
+            }
+            .rp-bg-inline .menu {
+                width: 100% !important;
+                box-sizing: border-box;
+                position: relative;
+            }
+            .rp-bg-inline .menu .rp-bg-select-btn,
+            .rp-pane-bonus-guard .menu .rp-bg-select-btn {
+                width: 100% !important;
+                box-sizing: border-box;
+                display: flex !important;
+                align-items: center;
+                justify-content: space-between;
+                padding: 4px 24px 4px 7px !important;
+                text-align: left !important;
+                cursor: pointer;
+                min-height: 26px;
+                background: #141414 !important;
+                border: 1px solid #525252 !important;
+                color: #f0f0f0 !important;
+                border-radius: 3px !important;
+                font-family: Arial, Tahoma, sans-serif !important;
+            }
+            .rp-bg-inline .menu .rp-bg-select-btn:hover,
+            .rp-pane-bonus-guard .menu .rp-bg-select-btn:hover {
+                border-color: #6abf59 !important;
+            }
+            .rp-bg-inline .menu .rp-bg-select-btn.is-disabled {
+                opacity: 0.6;
+                cursor: default;
+            }
+            .rp-bg-inline .menu .menu-option,
+            .rp-pane-bonus-guard .menu .menu-option {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                display: block;
+                width: 100%;
+                font-size: 12px;
+                font-weight: 400;
+            }
+            .rp-bg-inline .menu .dropdown-menu,
+            .rp-pane-bonus-guard .menu .dropdown-menu {
+                position: absolute;
+                right: 8px;
+                top: 50%;
+                transform: translateY(-50%);
+                pointer-events: none;
+            }
+            .rp-bg-inline .menu .menu-arrow,
+            .rp-pane-bonus-guard .menu .menu-arrow {
+                width: 0;
+                height: 0;
+                border-left: 4px solid transparent;
+                border-right: 4px solid transparent;
+                border-top: 5px solid #dcdcdc;
+            }
+            .rp-bg-checklist {
+                display: none;
+                position: absolute;
+                left: 0;
+                right: 0;
+                top: calc(100% + 2px);
+                z-index: 9999;
+                max-height: 185px;
+                overflow-y: auto;
+                background: #1a1816;
+                border: 1px solid #6c5a3e;
+                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.88);
+                padding: 4px;
+                border-radius: 3px;
+            }
+            .rp-bg-checklist.is-open {
+                display: block;
+            }
+            .rp-bg-check-item {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 3px 5px;
+                cursor: pointer;
+                color: #dcdcdc;
+                font-size: 11px;
+                border-radius: 2px;
+                user-select: none;
+            }
+            .rp-bg-check-item:hover {
+                background: rgba(255, 255, 255, 0.08);
+                color: #ffffff;
+            }
+            .rp-bg-check-label {
+                flex: 1;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+            .rp-bg-rank-badge {
+                font-size: 10px;
+                font-weight: 700;
+                color: #efbf04;
+                background: rgba(239, 191, 4, 0.14);
+                border: 1px solid rgba(239, 191, 4, 0.35);
+                border-radius: 2px;
+                padding: 0 4px;
+                flex-shrink: 0;
+            }
+            .rp-bg-move-btns {
+                display: inline-flex;
+                gap: 2px;
+                flex-shrink: 0;
+            }
+            .rp-bg-move-btn {
+                background: #2a2a2a;
+                border: 1px solid #555;
+                color: #ddd;
+                font-size: 9px;
+                line-height: 1;
+                padding: 2px 4px;
+                border-radius: 2px;
+                cursor: pointer;
+            }
+            .rp-bg-move-btn:hover {
+                background: #3d3d3d;
+                color: #fff;
+            }
+            .rp-bg-check-item input[type="checkbox"] {
+                -webkit-appearance: none !important;
+                appearance: none !important;
+                width: 14px !important;
+                height: 14px !important;
+                min-width: 14px !important;
+                margin: 0 !important;
+                background: linear-gradient(180deg, #2d2d2d 0%, #1d1d1d 100%) !important;
+                border: 1px solid #666666 !important;
+                border-radius: 2px !important;
+                box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65) !important;
+                position: relative !important;
+                cursor: pointer !important;
+                flex-shrink: 0 !important;
+            }
+            .rp-bg-check-item input[type="checkbox"]:checked::after {
+                content: '' !important;
+                position: absolute !important;
+                left: 4px !important;
+                top: 1px !important;
+                width: 4px !important;
+                height: 7px !important;
+                border: solid #24f024 !important;
+                border-width: 0 2px 2px 0 !important;
+                transform: rotate(42deg) !important;
+            }
+            .rp-bg-clear-row {
+                display: flex;
+                justify-content: flex-end;
+                padding: 2px 4px 4px 4px;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+                margin-bottom: 3px;
+            }
+            .rp-bg-clear-btn {
+                background: none;
+                border: none;
+                color: #aaa;
+                font-size: 10px;
+                cursor: pointer;
+                padding: 0;
+            }
+            .rp-bg-clear-btn:hover {
+                color: #fff;
+                text-decoration: underline;
+            }
+            .rp-bg-inline-status {
+                font-size: 11px;
+                line-height: 1.3;
+                display: none;
+                text-align: center;
+                padding-top: 2px;
+            }
+            .rp-bg-inline-status.is-warn {
+                display: block;
+                color: orange;
+            }
+            .rp-bg-inline-status.is-ok {
+                display: block;
+                color: #87f187;
+            }
+            .rp-pane-bonus-guard .rp-bg-grid {
+                display: grid;
+                grid-template-columns: 1fr;
+                gap: 10px;
+            }
+            .rp-pane-bonus-guard .rp-bg-field {
+                display: flex;
+                flex-direction: column;
+                align-items: stretch;
+                gap: 4px;
+            }
+            .rp-pane-bonus-guard .rp-bg-field-label {
+                color: #dcdcdc;
+                font-weight: 400;
+                font-size: 12px;
+            }
+            .rp-pane-bonus-guard .rp-bg-field-menu {
+                width: 100%;
+            }
+        `;
+        document.head.appendChild(st);
+    }
+
+    function getBonusDef(category, key) {
+        const meta = CATEGORY_META[category];
+        if (!meta || !key) return null;
+        return meta.bonuses.find(b => b.key === key) || null;
+    }
+
+    function getBonusRank(statKey, category, targetKeys) {
+        if (!statKey || !category) return Infinity;
+        const list = normalizeTargetList(targetKeys);
+        if (!list.length) return Infinity;
+        const normStat = String(statKey).trim().toLowerCase();
+        for (let i = 0; i < list.length; i++) {
+            const targetKey = list[i];
+            const def = getBonusDef(category, targetKey);
+            const candidates = def ? (def.aliases || [def.key]) : [targetKey];
+            if (candidates.some(alias => alias.toLowerCase() === normStat)) {
+                return i + 1;
+            }
+        }
+        return Infinity;
+    }
+
+    function getMatchingBonusLabel(statKey, category, targetKeys) {
+        const rank = getBonusRank(statKey, category, targetKeys);
+        if (rank === Infinity) return statKey;
+        const list = normalizeTargetList(targetKeys);
+        const key = list[rank - 1];
+        return getBonusDef(category, key)?.label || key;
+    }
+
+    function getInsertedItem(reselectEl) {
+        const itemEl = reselectEl.querySelector('.bonus_reselect__source-item-slot .item[class*="item-id-"]');
+        if (!itemEl) return null;
+        const m = itemEl.className.match(/\bitem-id-(\d+)\b/);
+        if (!m) return null;
+        const itemId = m[1];
+        const itemsApi = W.Engine?.items;
+        if (!itemsApi?.getItemById) return null;
+        return itemsApi.getItemById(itemId) || itemsApi.getItemById(Number(itemId)) || null;
+    }
+
+    function getItemBonusKey(item) {
+        if (!item) return '';
+        const rawBonus = item.getBonusStat?.() ?? item._cachedStats?.bonus ?? '';
+        if (!rawBonus) return '';
+        return String(rawBonus).split(',')[0].trim();
+    }
+
+    function updateMenuSummaryText(panel, category, selectedKeys) {
+        const textEl = panel.querySelector('.menu-option');
+        if (!textEl) return;
+        const meta = CATEGORY_META[category];
+        if (!meta) {
+            textEl.textContent = '— Włóż przedmiot do slotu —';
+            return;
+        }
+        const list = normalizeTargetList(selectedKeys);
+        if (!list.length) {
+            textEl.textContent = '— Brak (nie blokuj) —';
+            return;
+        }
+        const labels = list.map((k, idx) => `#${idx + 1} ${getBonusDef(category, k)?.label || k}`);
+        textEl.textContent = labels.join(', ');
+        textEl.title = labels.join(', ');
+    }
+
+    function renderChecklistItems(panel, listEl, category) {
+        const meta = CATEGORY_META[category];
+        listEl.innerHTML = '';
+        if (!meta) return;
+
+        const orderedKeys = normalizeTargetList(cfg.targets[category]);
+        const activeSet = new Set(orderedKeys);
+
+        const clearRow = document.createElement('div');
+        clearRow.className = 'rp-bg-clear-row';
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'rp-bg-clear-btn';
+        clearBtn.textContent = 'Wyczyść wszystkie';
+        clearBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            cfg.targets[category] = [];
+            saveCfg();
+            syncAllCategoryMenus(category);
+            evaluateBonusReselect();
+        });
+        clearRow.appendChild(clearBtn);
+        listEl.appendChild(clearRow);
+
+        // Wyświetl najpierw wybrane (według kolejności #1, #2...), potem pozostałe
+        const sortedBonuses = [
+            ...orderedKeys.map(k => getBonusDef(category, k)).filter(Boolean),
+            ...meta.bonuses.filter(b => !activeSet.has(b.key))
+        ];
+
+        for (const bonus of sortedBonuses) {
+            const rankIdx = orderedKeys.indexOf(bonus.key);
+            const isSelected = rankIdx !== -1;
+
+            const row = document.createElement('label');
+            row.className = 'rp-bg-check-item';
+
+            const chk = document.createElement('input');
+            chk.type = 'checkbox';
+            chk.value = bonus.key;
+            chk.checked = isSelected;
+
+            const span = document.createElement('span');
+            span.className = 'rp-bg-check-label';
+            span.textContent = bonus.label;
+
+            chk.addEventListener('change', () => {
+                const current = normalizeTargetList(cfg.targets[category]);
+                const next = chk.checked
+                    ? (current.includes(bonus.key) ? current : [...current, bonus.key])
+                    : current.filter(k => k !== bonus.key);
+                cfg.targets[category] = next;
+                saveCfg();
+                syncAllCategoryMenus(category);
+                evaluateBonusReselect();
+            });
+
+            row.appendChild(chk);
+            row.appendChild(span);
+
+            if (isSelected) {
+                const badge = document.createElement('span');
+                badge.className = 'rp-bg-rank-badge';
+                badge.textContent = `#${rankIdx + 1}`;
+                row.appendChild(badge);
+
+                if (orderedKeys.length > 1) {
+                    const moveBox = document.createElement('span');
+                    moveBox.className = 'rp-bg-move-btns';
+
+                    if (rankIdx > 0) {
+                        const upBtn = document.createElement('button');
+                        upBtn.type = 'button';
+                        upBtn.className = 'rp-bg-move-btn';
+                        upBtn.textContent = '▲';
+                        upBtn.title = 'Wyższy priorytet';
+                        upBtn.addEventListener('click', (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const next = [...orderedKeys];
+                            [next[rankIdx - 1], next[rankIdx]] = [next[rankIdx], next[rankIdx - 1]];
+                            cfg.targets[category] = next;
+                            saveCfg();
+                            syncAllCategoryMenus(category);
+                            evaluateBonusReselect();
+                        });
+                        moveBox.appendChild(upBtn);
+                    }
+
+                    if (rankIdx < orderedKeys.length - 1) {
+                        const downBtn = document.createElement('button');
+                        downBtn.type = 'button';
+                        downBtn.className = 'rp-bg-move-btn';
+                        downBtn.textContent = '▼';
+                        downBtn.title = 'Niższy priorytet';
+                        downBtn.addEventListener('click', (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const next = [...orderedKeys];
+                            [next[rankIdx], next[rankIdx + 1]] = [next[rankIdx + 1], next[rankIdx]];
+                            cfg.targets[category] = next;
+                            saveCfg();
+                            syncAllCategoryMenus(category);
+                            evaluateBonusReselect();
+                        });
+                        moveBox.appendChild(downBtn);
+                    }
+
+                    row.appendChild(moveBox);
+                }
+            }
+
+            listEl.appendChild(row);
+        }
+    }
+
+    function renderInlineMenu(panel, category, selectedKeys) {
+        const host = panel.querySelector('.rp-bg-inline-menu-host');
+        if (!host) return;
+
+        const meta = CATEGORY_META[category];
+
+        host.innerHTML = `
+            <div class="menu menu-list">
+                <div class="rp-bg-select-btn ${meta ? '' : 'is-disabled'}">
+                    <span class="menu-option"></span>
+                </div>
+                <div class="dropdown-menu">
+                    <div class="arrow"><div class="menu-arrow"></div></div>
+                </div>
+                <div class="rp-bg-checklist"></div>
+            </div>
+        `;
+
+        const btnEl = host.querySelector('.rp-bg-select-btn');
+        const listEl = host.querySelector('.rp-bg-checklist');
+        updateMenuSummaryText(panel, category, selectedKeys);
+
+        if (!meta) return;
+
+        renderChecklistItems(panel, listEl, category);
+
+        btnEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            listEl.classList.toggle('is-open');
+        });
+        listEl.addEventListener('click', (e) => e.stopPropagation());
+    }
+
+    function ensureInlinePanel(reselectEl) {
+        const contentEl = reselectEl.querySelector('.bonus_reselect__content');
+        if (!contentEl) return null;
+
+        let panel = contentEl.querySelector('.rp-bg-inline');
+        if (!cfg.enabled) {
+            if (panel) panel.remove();
+            return null;
+        }
+
+        if (!panel) {
+            panel = document.createElement('div');
+            panel.className = 'rp-bg-inline info-box';
+            panel.innerHTML = `
+                <div class="rp-bg-inline-head">
+                    <span class="rp-bg-inline-title">Block &amp; Roll</span>
+                    <span class="rp-bg-inline-cat"></span>
+                </div>
+                <div class="rp-bg-inline-menu-host"></div>
+            `;
+
+            const submitEl = contentEl.querySelector('.bonus_reselect__submit');
+            if (submitEl && submitEl.parentNode === contentEl) {
+                contentEl.insertBefore(panel, submitEl);
+            } else {
+                contentEl.appendChild(panel);
+            }
+        }
+
+        return panel;
+    }
+
+    function setSubmitBlocked(submitEl, blocked) {
+        if (!submitEl) return;
+        submitEl.classList.toggle('rp-bg-hide-submit', blocked);
+        const btn = submitEl.querySelector('.button, button');
+        if (btn) {
+            if (blocked) {
+                btn.dataset.rpBgWasDisabled = btn.classList.contains('disable') ? '1' : '0';
+                btn.classList.add('disable');
+            } else if (btn.dataset.rpBgWasDisabled === '0') {
+                btn.classList.remove('disable');
+                delete btn.dataset.rpBgWasDisabled;
+            }
+        }
+    }
+
+    function evaluateBonusReselect() {
+        injectBonusGuardStyles();
+        const reselectEl = document.querySelector('.bonus_reselect');
+        if (!reselectEl) return;
+
+        const submitEl = reselectEl.querySelector('.bonus_reselect__submit');
+        if (!cfg.enabled) {
+            setSubmitBlocked(submitEl, false);
+            const oldPanel = reselectEl.querySelector('.rp-bg-inline');
+            if (oldPanel) oldPanel.remove();
+            return;
+        }
+
+        const item = getInsertedItem(reselectEl);
+        const category = item ? (ITEM_CATEGORY_BY_CL[Number(item.cl)] || '') : '';
+        const targetKeys = category ? normalizeTargetList(cfg.targets[category]) : [];
+
+        const panel = ensureInlinePanel(reselectEl);
+        if (panel) {
+            const catEl = panel.querySelector('.rp-bg-inline-cat');
+            const menuHost = panel.querySelector('.rp-bg-inline-menu-host');
+            const needsInit = !menuHost || menuHost.children.length === 0;
+
+            if (category && CATEGORY_META[category]) {
+                catEl.textContent = CATEGORY_META[category].shortLabel || CATEGORY_META[category].label;
+                if (panel.dataset.category !== category || needsInit) {
+                    panel.dataset.category = category;
+                    renderInlineMenu(panel, category, targetKeys);
+                }
+            } else {
+                const prevCat = panel.dataset.category;
+                panel.dataset.category = '';
+                catEl.textContent = 'Brak przedmiotu';
+                if (prevCat !== '' || needsInit) {
+                    renderInlineMenu(panel, '', []);
+                }
+            }
+        }
+
+        if (!category || !targetKeys.length) {
+            setSubmitBlocked(submitEl, false);
+            return;
+        }
+
+        const applyStepEl = reselectEl.querySelector('.bonus_reselect__step--apply');
+        const selectStepEl = reselectEl.querySelector('.bonus_reselect__step--select');
+        const isApplyStep = applyStepEl && !applyStepEl.classList.contains('bonus_reselect__step--hidden');
+        const isSelectStep = selectStepEl && !selectStepEl.classList.contains('bonus_reselect__step--hidden');
+
+        if (isSelectStep) {
+            const radios = Array.from(reselectEl.querySelectorAll('.bonus_reselect__bonuses input[type="radio"][name="enhance-bonus"]'));
+            let bestRank = Infinity;
+            for (const r of radios) {
+                const rank = getBonusRank(r.id, category, targetKeys);
+                if (rank < bestRank) bestRank = rank;
+            }
+
+            if (bestRank < Infinity) {
+                const checkedRadio = radios.find(r => r.checked);
+                const checkedRank = checkedRadio ? getBonusRank(checkedRadio.id, category, targetKeys) : Infinity;
+                setSubmitBlocked(submitEl, checkedRank !== bestRank);
+                return;
+            }
+            setSubmitBlocked(submitEl, false);
+            return;
+        }
+
+        if (isApplyStep && cfg.blockStep1) {
+            const currentBonusKey = getItemBonusKey(item);
+            const currentRank = getBonusRank(currentBonusKey, category, targetKeys);
+            if (currentRank === 1) {
+                setSubmitBlocked(submitEl, true);
+                return;
+            }
+        }
+
+        setSubmitBlocked(submitEl, false);
+    }
+
+    function syncAllCategoryMenus(category) {
+        const keys = normalizeTargetList(cfg.targets[category]);
+        const inlinePanel = document.querySelector(`.bonus_reselect .rp-bg-inline[data-category="${category}"]`);
+        if (inlinePanel) {
+            const listEl = inlinePanel.querySelector('.rp-bg-checklist');
+            if (listEl) renderChecklistItems(inlinePanel, listEl, category);
+            updateMenuSummaryText(inlinePanel, category, keys);
+        }
+        if (paneContainer && paneContainer.isConnected) {
+            const paneMenu = paneContainer.querySelector(`.rp-bg-field-menu[data-category="${category}"]`);
+            if (paneMenu) {
+                const listEl = paneMenu.querySelector('.rp-bg-checklist');
+                if (listEl) renderChecklistItems(paneMenu, listEl, category);
+                updateMenuSummaryText(paneMenu, category, keys);
+            }
+        }
+    }
+
+    function mountBonusGuardPane(container) {
+        paneContainer = container;
+        container.innerHTML = `
+            <div class="opt-header interface-element-header-3">Block &amp; Roll</div>
+            <div class="rp-card">
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-bg-enabled" ${cfg.enabled ? 'checked' : ''}>
+                    <span><b>Włącz Block &amp; Roll (blokada rolowania wzmocnienia)</b></span>
+                </label>
+                <div class="rp-sep"></div>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-bg-step1" ${cfg.blockStep1 ? 'checked' : ''}>
+                    <span>Blokuj także przycisk losowania, gdy przedmiot ma już priorytet #1</span>
+                </label>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Domyślne bonusy do rolowania</div>
+            <div class="rp-card">
+                <div class="rp-bg-grid">
+                    ${Object.entries(CATEGORY_META).map(([catKey, meta]) => `
+                        <div class="rp-bg-field">
+                            <span class="rp-bg-field-label">${meta.label}:</span>
+                            <div class="rp-bg-field-menu" data-category="${catKey}">
+                                <div class="rp-bg-inline-menu-host"></div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Jak to działa</div>
+            <div class="rp-card" style="font-size:11.5px;color:#b8b8b8;line-height:1.45;">
+                Domyślne bonusy ustawione tutaj są automatycznie używane w oknie <b>Zmiany Wzmocnienia</b> (Crafting) po włożeniu przedmiotu — możesz je też zmieniać na bieżąco bezpośrednio podczas rolowania.<br><br>
+                Kolejność na liście (<b>#1, #2, #3...</b>) oznacza priorytet: mając bonus <b>#2</b> nadal możesz rolować o <b>#1</b>, a po wylosowaniu lepszego bonusu przycisk zatwierdzania znika do czasu jego zaznaczenia.
+            </div>
+        `;
+
+        Object.keys(CATEGORY_META).forEach((catKey) => {
+            const menuWrap = container.querySelector(`.rp-bg-field-menu[data-category="${catKey}"]`);
+            if (!menuWrap) return;
+            renderInlineMenu(menuWrap, catKey, cfg.targets[catKey] || []);
+        });
+
+        const chkEnabled = container.querySelector('#rp-bg-enabled');
+        const chkStep1 = container.querySelector('#rp-bg-step1');
+
+        chkEnabled?.addEventListener('change', () => {
+            cfg.enabled = chkEnabled.checked;
+            saveCfg();
+            evaluateBonusReselect();
+        });
+        chkStep1?.addEventListener('change', () => {
+            cfg.blockStep1 = chkStep1.checked;
+            saveCfg();
+            evaluateBonusReselect();
+        });
+
+        if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+    }
+
+    if (W.__ROPUCH_SETTINGS_HOST__) {
+        W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'bonus-guard',
+            titlePl: 'Block & Roll',
+            titleEn: 'Block & Roll',
+            paneClass: 'rp-pane-bonus-guard',
+            keywords: ['block', 'roll', 'block & roll', 'bonus', 'wzmocnienie', 'rolowanie', 'zmiana wzmocnienia', 'blokada', 'reselect'],
+            mount: mountBonusGuardPane,
+            onOpen: mountBonusGuardPane
+        });
+    }
+
+    let evalScheduled = false;
+    let observedContentEl = null;
+    let contentObserver = null;
+
+    function scheduleEvaluate() {
+        if (evalScheduled) return;
+        evalScheduled = true;
+        requestAnimationFrame(() => {
+            evalScheduled = false;
+            attachContentObserver();
+            evaluateBonusReselect();
+        });
+    }
+
+    function attachContentObserver() {
+        const contentEl = document.querySelector('.bonus_reselect__content');
+        if (contentEl === observedContentEl) return;
+
+        if (contentObserver) {
+            contentObserver.disconnect();
+            contentObserver = null;
+        }
+        observedContentEl = contentEl || null;
+        if (!contentEl) return;
+
+        contentObserver = new MutationObserver((mutations) => {
+            for (const mut of mutations) {
+                const el = mut.target && mut.target.nodeType === 1 ? mut.target : mut.target?.parentElement;
+                if (el && el.closest('.rp-bg-inline')) continue;
+                scheduleEvaluate();
+                break;
+            }
+        });
+        contentObserver.observe(contentEl, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class']
+        });
+    }
+
+    function initObservers() {
+        if (document.body.__rpBonusGuardObserved) return;
+        document.body.__rpBonusGuardObserved = true;
+
+        document.addEventListener('click', () => {
+            document.querySelectorAll('.rp-bg-checklist.is-open').forEach(el => el.classList.remove('is-open'));
+        });
+
+        document.addEventListener('change', (e) => {
+            const target = e.target;
+            if (target && target.matches && target.matches('.bonus_reselect__bonuses input[type="radio"][name="enhance-bonus"]')) {
+                evaluateBonusReselect();
+            }
+        }, true);
+
+        const bodyObserver = new MutationObserver((mutations) => {
+            if (observedContentEl && observedContentEl.isConnected) return;
+            for (const mut of mutations) {
+                for (let i = 0; i < mut.addedNodes.length; i++) {
+                    const node = mut.addedNodes[i];
+                    if (node.nodeType !== 1) continue;
+                    if (node.classList.contains('bonus_reselect') || node.querySelector?.('.bonus_reselect__content')) {
+                        scheduleEvaluate();
+                        return;
+                    }
+                }
+            }
+        });
+        bodyObserver.observe(document.body, {
+            childList: true,
+            subtree: true
+        });
+
+        scheduleEvaluate();
+    }
+
+    if (document.body) {
+        initObservers();
+    } else {
+        document.addEventListener('DOMContentLoaded', initObservers, { once: true });
+    }
 })();
