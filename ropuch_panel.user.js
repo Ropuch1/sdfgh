@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.1
+// @version      1.7.11
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -8177,12 +8177,16 @@
 
     function setSubmitBlocked(submitEl, blocked) {
         if (!submitEl) return;
-        submitEl.classList.toggle('rp-bg-hide-submit', blocked);
+        if (submitEl.classList.contains('rp-bg-hide-submit') !== blocked) {
+            submitEl.classList.toggle('rp-bg-hide-submit', blocked);
+        }
         const btn = submitEl.querySelector('.button, button');
         if (btn) {
             if (blocked) {
-                btn.dataset.rpBgWasDisabled = btn.classList.contains('disable') ? '1' : '0';
-                btn.classList.add('disable');
+                if (!btn.classList.contains('disable')) {
+                    btn.dataset.rpBgWasDisabled = '0';
+                    btn.classList.add('disable');
+                }
             } else if (btn.dataset.rpBgWasDisabled === '0') {
                 btn.classList.remove('disable');
                 delete btn.dataset.rpBgWasDisabled;
@@ -8190,7 +8194,20 @@
         }
     }
 
+    let isEvaluating = false;
+
     function evaluateBonusReselect() {
+        if (isEvaluating) return false;
+        isEvaluating = true;
+        try {
+            return evaluateBonusReselectInner();
+        } finally {
+            isEvaluating = false;
+            if (contentObserver) contentObserver.takeRecords();
+        }
+    }
+
+    function evaluateBonusReselectInner() {
         injectBonusGuardStyles();
         const reselectEl = document.querySelector('.bonus_reselect');
         if (!reselectEl) return false;
@@ -8389,7 +8406,7 @@
         contentObserver = new MutationObserver((mutations) => {
             for (const mut of mutations) {
                 const el = mut.target && mut.target.nodeType === 1 ? mut.target : mut.target?.parentElement;
-                if (el && el.closest('.rp-bg-inline')) continue;
+                if (el && (el.closest('.rp-bg-inline') || el.closest('.bonus_reselect__submit'))) continue;
                 evaluateBonusReselect();
                 break;
             }
@@ -8471,4 +8488,687 @@
     } else {
         document.addEventListener('DOMContentLoaded', initObservers, { once: true });
     }
+})();
+
+
+// =============================================================================
+// MODUŁ: Codziennik (Aktualności, nieaktywne przedmioty, kalendarz)
+// =============================================================================
+(function () {
+    'use strict';
+
+    const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    const STORAGE_KEY = 'margo_reminder_cfg_v1';
+
+    const DEFAULT_CFG = {
+        enabled: true,
+        showNews: true,
+        showExpired: true,
+        showCalendar: true,
+        hideWhenEmpty: true,
+        posX: null,
+        posY: null
+    };
+
+    const CLAIMED_KEY = 'margo_reminder_claimed_v1';
+
+    function getTodayKey() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function getCharStorageKey() {
+        const heroId = W.Engine?.hero?.d?.id || '0';
+        const world = W.Engine?.worldConfig?.getWorldName?.() || location.hostname;
+        return `${world}:${heroId}`;
+    }
+
+    function getClaimedState() {
+        const today = getTodayKey();
+        let news = false;
+        let calendar = false;
+        try {
+            const raw = localStorage.getItem(CLAIMED_KEY);
+            const all = raw ? JSON.parse(raw) : {};
+            const entry = all[getCharStorageKey()] || {};
+            news = entry.newsDay === today;
+            calendar = entry.calendarDay === today;
+        } catch (_) {}
+
+        if (!calendar) {
+            try {
+                const heroId = String(W.Engine?.hero?.d?.id || '');
+                const world = String(W.Engine?.worldConfig?.getWorldName?.() || '').toLowerCase();
+                if (heroId) {
+                    const calRaw = localStorage.getItem('rp-calendar-good-deeds-v1');
+                    const calList = calRaw ? JSON.parse(calRaw) : [];
+                    if (Array.isArray(calList)) {
+                        const rec = calList.find(r =>
+                            r &&
+                            String(r.id) === heroId &&
+                            (!world || String(r.world || '').toLowerCase() === world)
+                        );
+                        if (rec && rec.calendar === true && rec.scannedAt) {
+                            const d = new Date(rec.scannedAt);
+                            const recDay = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                            if (recDay === today) calendar = true;
+                        }
+                    }
+                }
+            } catch (_) {}
+        }
+
+        return { news, calendar };
+    }
+
+    function markClaimedToday(type) {
+        try {
+            const raw = localStorage.getItem(CLAIMED_KEY);
+            const all = raw ? JSON.parse(raw) : {};
+            const k = getCharStorageKey();
+            const entry = all[k] && typeof all[k] === 'object' ? all[k] : {};
+            const today = getTodayKey();
+            if (type === 'news') entry.newsDay = today;
+            if (type === 'calendar') entry.calendarDay = today;
+            all[k] = entry;
+            localStorage.setItem(CLAIMED_KEY, JSON.stringify(all));
+        } catch (_) {}
+    }
+
+    let cfg = loadCfg();
+    let dismissedForSession = false;
+    let noticeState = { news: false, calendar: false };
+    let newsVerified = false;
+    let calendarVerified = false;
+    let freePromoIds = new Set();
+    let pendingAutoClaimNews = false;
+    let pendingAutoClaimCalendar = false;
+    let widgetEl = null;
+    let isDestroying = false;
+    let lastRenderKey = '';
+
+    function loadCfg() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (!raw) return { ...DEFAULT_CFG };
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_CFG };
+            return {
+                enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : true,
+                showNews: parsed.showNews !== undefined ? Boolean(parsed.showNews) : true,
+                showExpired: parsed.showExpired !== undefined ? Boolean(parsed.showExpired) : true,
+                showCalendar: parsed.showCalendar !== undefined ? Boolean(parsed.showCalendar) : true,
+                hideWhenEmpty: parsed.hideWhenEmpty !== undefined ? Boolean(parsed.hideWhenEmpty) : true,
+                posX: typeof parsed.posX === 'number' ? parsed.posX : null,
+                posY: typeof parsed.posY === 'number' ? parsed.posY : null
+            };
+        } catch (_) {
+            return { ...DEFAULT_CFG };
+        }
+    }
+
+    function saveCfg() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (_) {}
+    }
+
+    function injectStyles() {
+        if (document.getElementById('rp-reminder-css')) return;
+        const st = document.createElement('style');
+        st.id = 'rp-reminder-css';
+        st.textContent = `
+            .rp-reminder-wnd {
+                position: fixed;
+                z-index: 10;
+                min-width: 158px;
+                background: rgba(0, 0, 0, 0.74);
+                border: 1px solid #969696;
+                border-radius: 5px;
+                box-shadow: 0 0 0 1px #0c0c0c, inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+                color: #e6e6e6;
+                font-family: Arial, Tahoma, sans-serif;
+                user-select: none;
+            }
+            .rp-reminder-head {
+                position: relative;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding: 5px 24px 4px 24px;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+                cursor: move;
+            }
+            .rp-reminder-title {
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 0.4px;
+                color: #f2f2f2;
+                text-align: center;
+                text-shadow: 0 1px 2px #000;
+            }
+            .rp-reminder-close {
+                position: absolute;
+                right: 5px;
+                top: 3px;
+                background: none;
+                border: none;
+                color: #cfcfcf;
+                font-size: 15px;
+                line-height: 1;
+                cursor: pointer;
+                padding: 0 3px;
+            }
+            .rp-reminder-close:hover {
+                color: #ffffff;
+            }
+            .rp-reminder-body {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 8px;
+                padding: 10px 12px;
+            }
+            .rp-reminder-btn.widget-button {
+                position: relative !important;
+                left: auto !important;
+                top: auto !important;
+                width: 44px !important;
+                height: 44px !important;
+                margin: 0 !important;
+                display: flex !important;
+                align-items: center;
+                justify-content: center;
+                cursor: pointer;
+                flex-shrink: 0;
+            }
+            .rp-reminder-btn.widget-button .icon {
+                position: relative !important;
+                left: auto !important;
+                top: auto !important;
+                margin: 0 !important;
+                transform: none !important;
+                pointer-events: none;
+            }
+            .rp-reminder-btn.widget-button:hover {
+                filter: brightness(1.15);
+            }
+            .rp-reminder-badge {
+                position: absolute;
+                right: -4px;
+                bottom: -4px;
+                min-width: 15px;
+                height: 15px;
+                padding: 0 3px;
+                background: #9e2222;
+                border: 1px solid #f08080;
+                border-radius: 8px;
+                color: #fff;
+                font-size: 10px;
+                font-weight: 700;
+                line-height: 13px;
+                text-align: center;
+                box-sizing: border-box;
+            }
+            .rp-reminder-empty {
+                font-size: 11px;
+                color: #9a9a9a;
+                padding: 4px 2px;
+            }
+        `;
+        document.head.appendChild(st);
+    }
+
+    function getExpiredItems() {
+        const E = W.Engine;
+        if (!E?.heroEquipment?.getHItems) return [];
+        const items = Object.values(E.heroEquipment.getHItems() || {});
+        const nowTs = typeof W.ts === 'function' ? Number(W.ts()) : Math.floor(Date.now() / 1000);
+        return items.filter((item) => {
+            if (!item) return false;
+            if (typeof item.checkExpires === 'function') {
+                return Boolean(item.checkExpires());
+            }
+            const exp = Number(item._cachedStats?.expires || 0);
+            return exp > 0 && nowTs > exp;
+        });
+    }
+
+    function hasWidgetNotice(iconSelector, stateFlag) {
+        if (stateFlag) return true;
+        const icon = document.querySelector(iconSelector);
+        const btn = icon?.closest?.('.widget-button');
+        if (!btn) return false;
+        return Boolean(
+            btn.classList.contains('widget-notification') ||
+            btn.classList.contains('notice') ||
+            btn.classList.contains('server-notice') ||
+            btn.querySelector('.red-notification, .widget-notice, .notice, .server-notice')
+        );
+    }
+
+    function destroyExpiredItems(items) {
+        if (isDestroying || !items.length) return;
+        const sendCmd = W._g;
+        if (typeof sendCmd !== 'function') return;
+
+        const runDestroy = () => {
+            isDestroying = true;
+            let idx = 0;
+            const step = () => {
+                if (idx >= items.length) {
+                    isDestroying = false;
+                    setTimeout(updateReminderWindow, 250);
+                    return;
+                }
+                const it = items[idx++];
+                if (it && it.id) {
+                    sendCmd(`moveitem&st=-2&id=${it.id}`);
+                }
+                setTimeout(step, 120);
+            };
+            step();
+        };
+
+        if (typeof W.askAlert === 'function') {
+            W.askAlert({
+                q: `Czy na pewno chcesz bezpowrotnie zniszczyć nieaktywne przedmioty (${items.length})?`,
+                clb: runDestroy,
+                m: 'yesno4'
+            });
+        } else {
+            runDestroy();
+        }
+    }
+
+    function makeDraggable(wnd, handle) {
+        let dragging = false;
+        let startX = 0;
+        let startY = 0;
+        let origLeft = 0;
+        let origTop = 0;
+
+        handle.addEventListener('mousedown', (e) => {
+            if (e.target.closest('.rp-reminder-close')) return;
+            dragging = true;
+            const rect = wnd.getBoundingClientRect();
+            startX = e.clientX;
+            startY = e.clientY;
+            origLeft = rect.left;
+            origTop = rect.top;
+            e.preventDefault();
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!dragging) return;
+            const nextLeft = Math.max(4, Math.min(window.innerWidth - wnd.offsetWidth - 4, origLeft + (e.clientX - startX)));
+            const nextTop = Math.max(4, Math.min(window.innerHeight - wnd.offsetHeight - 4, origTop + (e.clientY - startY)));
+            wnd.style.left = `${nextLeft}px`;
+            wnd.style.top = `${nextTop}px`;
+            wnd.style.right = 'auto';
+            wnd.style.bottom = 'auto';
+            cfg.posX = nextLeft;
+            cfg.posY = nextTop;
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (!dragging) return;
+            dragging = false;
+            saveCfg();
+        });
+    }
+
+    function ensureWidget() {
+        if (widgetEl && widgetEl.isConnected) return widgetEl;
+        injectStyles();
+        const wnd = document.createElement('div');
+        wnd.className = 'rp-reminder-wnd';
+        wnd.innerHTML = `
+            <div class="rp-reminder-head">
+                <span class="rp-reminder-title">CODZIENNIK</span>
+                <button type="button" class="rp-reminder-close" title="Ukryj w tej sesji">×</button>
+            </div>
+            <div class="rp-reminder-body"></div>
+        `;
+
+        if (typeof cfg.posX === 'number' && typeof cfg.posY === 'number') {
+            wnd.style.left = `${cfg.posX}px`;
+            wnd.style.top = `${cfg.posY}px`;
+        } else {
+            wnd.style.left = '260px';
+            wnd.style.top = '110px';
+        }
+
+        wnd.querySelector('.rp-reminder-close').addEventListener('click', () => {
+            dismissedForSession = true;
+            updateReminderWindow();
+        });
+
+        makeDraggable(wnd, wnd.querySelector('.rp-reminder-head'));
+        document.body.appendChild(wnd);
+        widgetEl = wnd;
+        return wnd;
+    }
+
+    function createIconButton({ html, tip, badgeCount, onClick }) {
+        const btn = document.createElement('div');
+        btn.className = 'widget-button violet rp-reminder-btn';
+        btn.innerHTML = html;
+        btn.title = tip;
+        if (W.$ && typeof W.$.fn?.tip === 'function') {
+            try { W.$(btn).tip(tip); } catch (_) {}
+        }
+        if (badgeCount > 0) {
+            const badge = document.createElement('span');
+            badge.className = 'rp-reminder-badge';
+            badge.textContent = String(badgeCount);
+            btn.appendChild(badge);
+        }
+        btn.addEventListener('click', onClick);
+        return btn;
+    }
+
+    function updateReminderWindow() {
+        const E = W.Engine;
+        if (!cfg.enabled || dismissedForSession || !E?.allInit || !document.body) {
+            if (widgetEl) widgetEl.style.display = 'none';
+            lastRenderKey = '';
+            return;
+        }
+
+        const claimed = getClaimedState();
+        const newsActive = cfg.showNews && !claimed.news && (newsVerified ? noticeState.news : hasWidgetNotice('.widget-button .news-icon, .widget-button .widget-news-icon', noticeState.news));
+        const expiredItems = cfg.showExpired ? getExpiredItems() : [];
+        const calendarActive = cfg.showCalendar && !claimed.calendar && Boolean(E.rewardsCalendarActive) && (calendarVerified ? noticeState.calendar : hasWidgetNotice('.widget-button .rewards-calendar-icon, .widget-button .widget-rewards-calendar-icon', noticeState.calendar));
+
+        const hasAnything = newsActive || expiredItems.length > 0 || calendarActive;
+        if (cfg.hideWhenEmpty && !hasAnything) {
+            if (widgetEl) widgetEl.style.display = 'none';
+            lastRenderKey = '';
+            return;
+        }
+
+        const renderKey = `${newsActive ? 1 : 0}|${expiredItems.length}|${calendarActive ? 1 : 0}|${cfg.hideWhenEmpty ? 1 : 0}|${cfg.showExpired ? 1 : 0}`;
+        if (widgetEl && widgetEl.isConnected && widgetEl.style.display === 'block' && renderKey === lastRenderKey) {
+            return;
+        }
+        lastRenderKey = renderKey;
+
+        const wnd = ensureWidget();
+        const body = wnd.querySelector('.rp-reminder-body');
+        body.innerHTML = '';
+
+        if (newsActive) {
+            const hasNativeNewsIcon = Boolean(document.querySelector('.widget-button .news-icon'));
+            body.appendChild(createIconButton({
+                html: hasNativeNewsIcon
+                    ? '<div class="icon news-icon"></div>'
+                    : '<span style="font-size:11px;font-weight:700;border:1.5px solid #e6b830;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;color:#f5d35c;">24</span>',
+                tip: 'Darmowe pakiety z aktualności (kliknij, aby odebrać)',
+                badgeCount: 0,
+                onClick: () => claimFreeNews()
+            }));
+        }
+
+        if (expiredItems.length > 0 || (!cfg.hideWhenEmpty && cfg.showExpired)) {
+            body.appendChild(createIconButton({
+                html: '<span style="font-size:17px;">🧺</span>',
+                tip: expiredItems.length > 0
+                    ? `Usuń wygasłe przedmioty z EQ (${expiredItems.length})`
+                    : 'Brak wygasłych przedmiotów',
+                badgeCount: expiredItems.length,
+                onClick: () => destroyExpiredItems(getExpiredItems())
+            }));
+        }
+
+        if (calendarActive) {
+            body.appendChild(createIconButton({
+                html: '<div class="icon rewards-calendar-icon"></div>',
+                tip: 'Kalendarz nagród — odbierz dzisiejszą nagrodę',
+                badgeCount: 0,
+                onClick: () => claimTodayCalendar()
+            }));
+        }
+
+        if (!body.children.length) {
+            const empty = document.createElement('div');
+            empty.className = 'rp-reminder-empty';
+            empty.textContent = 'Brak powiadomień';
+            body.appendChild(empty);
+        }
+
+        wnd.style.display = 'block';
+    }
+
+    function claimFreeNewsList(ids) {
+        if (!ids.length || typeof W._g !== 'function') return;
+        let idx = 0;
+        const step = () => {
+            if (idx >= ids.length) {
+                freePromoIds.clear();
+                noticeState.news = false;
+                newsVerified = true;
+                markClaimedToday('news');
+                updateReminderWindow();
+                return;
+            }
+            const id = ids[idx++];
+            freePromoIds.delete(id);
+            W._g(`promotions&a=use&id=${id}`);
+            setTimeout(step, 140);
+        };
+        step();
+    }
+
+    function claimFreeNews() {
+        if (typeof W._g !== 'function') return;
+        if (freePromoIds.size > 0) {
+            claimFreeNewsList(Array.from(freePromoIds));
+            return;
+        }
+        pendingAutoClaimNews = true;
+        W._g('promotions&a=show');
+    }
+
+    function tryClickTodayCalendarReward() {
+        const canOpenEl = document.querySelector('.day.today > .reward.can-open, .day.today .reward.can-open');
+        if (!canOpenEl) return false;
+        canOpenEl.click();
+        return true;
+    }
+
+    function claimTodayCalendar() {
+        if (tryClickTodayCalendarReward()) return;
+        if (typeof W._g !== 'function') return;
+        pendingAutoClaimCalendar = true;
+        W._g('rewards_calendar&action=show');
+    }
+
+    function hookWidgetNotices() {
+        const E = W.Engine;
+        if (E?.communication?.parseJSON && !E.communication.parseJSON.__rpReminderHooked) {
+            const origParse = E.communication.parseJSON;
+            const wrappedParse = function (data) {
+                const res = origParse.apply(this, arguments);
+                try {
+                    if (data && typeof data === 'object') {
+                        if (Array.isArray(data.notices)) {
+                            const sn = E.widgetsData?.serverNotice;
+                            const newsId = sn?.NEWS?.idNotice;
+                            const calId = sn?.REWARDS_CALENDAR?.idNotice;
+                            if (newsId !== undefined) {
+                                noticeState.news = data.notices.includes(newsId);
+                                if (noticeState.news) newsVerified = false;
+                            }
+                            if (calId !== undefined) {
+                                noticeState.calendar = data.notices.includes(calId);
+                                if (noticeState.calendar) calendarVerified = false;
+                            }
+                            setTimeout(updateReminderWindow, 50);
+                        }
+                        if (data.promotions && Array.isArray(data.promotions.active)) {
+                            freePromoIds = new Set(
+                                data.promotions.active
+                                    .filter(rec => rec && Number(rec.price ?? 0) === 0 && !rec.is_used)
+                                    .map(rec => rec.id)
+                            );
+                            newsVerified = true;
+                            noticeState.news = freePromoIds.size > 0;
+                            if (!noticeState.news) markClaimedToday('news');
+                            if (pendingAutoClaimNews) {
+                                pendingAutoClaimNews = false;
+                                if (freePromoIds.size > 0) {
+                                    setTimeout(() => claimFreeNewsList(Array.from(freePromoIds)), 80);
+                                }
+                            }
+                            setTimeout(updateReminderWindow, 50);
+                        }
+                        if (data.promotion_changed && typeof data.promotion_changed === 'object') {
+                            const changed = Array.isArray(data.promotion_changed)
+                                ? data.promotion_changed
+                                : Object.values(data.promotion_changed);
+                            for (const rec of changed) {
+                                if (rec && rec.is_used) freePromoIds.delete(rec.id);
+                            }
+                            if (newsVerified) {
+                                noticeState.news = freePromoIds.size > 0;
+                                if (!noticeState.news) markClaimedToday('news');
+                            }
+                            setTimeout(updateReminderWindow, 50);
+                        }
+                        if (data.rewards_calendar && typeof data.rewards_calendar === 'object') {
+                            if (pendingAutoClaimCalendar) {
+                                pendingAutoClaimCalendar = false;
+                                setTimeout(() => {
+                                    tryClickTodayCalendarReward();
+                                    setTimeout(() => {
+                                        calendarVerified = true;
+                                        noticeState.calendar = Boolean(document.querySelector('.day.today .reward.can-open'));
+                                        if (!noticeState.calendar) markClaimedToday('calendar');
+                                        updateReminderWindow();
+                                    }, 150);
+                                }, 100);
+                            } else {
+                                setTimeout(() => {
+                                    calendarVerified = true;
+                                    noticeState.calendar = Boolean(document.querySelector('.day.today .reward.can-open'));
+                                    if (!noticeState.calendar) markClaimedToday('calendar');
+                                    updateReminderWindow();
+                                }, 80);
+                            }
+                        }
+                    }
+                } catch (_) {}
+                return res;
+            };
+            wrappedParse.__rpReminderHooked = true;
+            E.communication.parseJSON = wrappedParse;
+        }
+
+        if (!E?.widgetManager?.updateOneWidgetServerNoticeProcedure) return false;
+        const orig = E.widgetManager.updateOneWidgetServerNoticeProcedure;
+        if (orig.__rpReminderHooked) return true;
+
+        const wrapped = function (nameWidget, state) {
+            try {
+                const wNames = E.widgetsData?.name;
+                if (wNames && nameWidget === wNames.NEWS) noticeState.news = Boolean(state);
+                if (wNames && nameWidget === wNames.REWARDS_CALENDAR) noticeState.calendar = Boolean(state);
+            } catch (_) {}
+            const res = orig.apply(this, arguments);
+            setTimeout(updateReminderWindow, 50);
+            return res;
+        };
+        wrapped.__rpReminderHooked = true;
+        E.widgetManager.updateOneWidgetServerNoticeProcedure = wrapped;
+        return true;
+    }
+
+    function mountReminderPane(container) {
+        container.innerHTML = `
+            <div class="opt-header interface-element-header-3">Codziennik</div>
+            <div class="rp-card">
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-rem-enabled" ${cfg.enabled ? 'checked' : ''}>
+                    <span><b>Włącz okienko Codziennik</b></span>
+                </label>
+                <div class="rp-sep"></div>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-rem-expired" ${cfg.showExpired ? 'checked' : ''}>
+                    <span>Pokazuj nieaktywne (wygasłe) przedmioty w EQ</span>
+                </label>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-rem-news" ${cfg.showNews ? 'checked' : ''}>
+                    <span>Pokazuj darmowe przedmioty z aktualności</span>
+                </label>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-rem-calendar" ${cfg.showCalendar ? 'checked' : ''}>
+                    <span>Pokazuj kalendarz nagród (gdy aktywny)</span>
+                </label>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-rem-hide-empty" ${cfg.hideWhenEmpty ? 'checked' : ''}>
+                    <span>Ukrywaj okienko automatycznie, gdy nie ma nic do zrobienia</span>
+                </label>
+                <div class="rp-sep"></div>
+                <div class="rp-row">
+                    <button type="button" class="rp-btn secondary" id="rp-rem-show">Pokaż okienko teraz</button>
+                    <button type="button" class="rp-btn secondary" id="rp-rem-reset-pos">Resetuj pozycję</button>
+                </div>
+            </div>
+        `;
+
+        const bindChk = (id, key) => {
+            const el = container.querySelector(id);
+            el?.addEventListener('change', () => {
+                cfg[key] = el.checked;
+                if (key === 'enabled' && cfg.enabled) dismissedForSession = false;
+                saveCfg();
+                updateReminderWindow();
+            });
+        };
+        bindChk('#rp-rem-enabled', 'enabled');
+        bindChk('#rp-rem-expired', 'showExpired');
+        bindChk('#rp-rem-news', 'showNews');
+        bindChk('#rp-rem-calendar', 'showCalendar');
+        bindChk('#rp-rem-hide-empty', 'hideWhenEmpty');
+
+        container.querySelector('#rp-rem-show')?.addEventListener('click', () => {
+            dismissedForSession = false;
+            updateReminderWindow();
+        });
+        container.querySelector('#rp-rem-reset-pos')?.addEventListener('click', () => {
+            cfg.posX = null;
+            cfg.posY = null;
+            saveCfg();
+            if (widgetEl) {
+                widgetEl.style.left = '260px';
+                widgetEl.style.top = '110px';
+            }
+        });
+
+        if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+    }
+
+    if (W.__ROPUCH_SETTINGS_HOST__) {
+        W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'reminder-widget',
+            titlePl: 'Codziennik',
+            titleEn: 'Daily Helper',
+            paneClass: 'rp-pane-reminder',
+            keywords: ['codziennik', 'daily', 'przypominajka', 'wygasle', 'nieaktywne', 'aktualnosci', 'kalendarz', 'darmowe'],
+            mount: mountReminderPane,
+            onOpen: mountReminderPane
+        });
+    }
+
+    let earlyHookDone = false;
+    const initTimer = setInterval(() => {
+        if (W.Engine?.communication?.parseJSON && !earlyHookDone) {
+            earlyHookDone = true;
+            hookWidgetNotices();
+        }
+        if (!W.Engine?.allInit) return;
+        clearInterval(initTimer);
+        hookWidgetNotices();
+        updateReminderWindow();
+        setInterval(updateReminderWindow, 3000);
+    }, 150);
 })();
