@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.51
+// @version      1.7.6
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.51';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.51 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.6';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.6 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -9175,4 +9175,755 @@
         updateReminderWindow();
         setInterval(updateReminderWindow, 3000);
     }, 150);
+})();
+
+
+// =============================================================================
+// MODUŁ 9: [Ropuch] Hydraulik (v1.0.0)
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	if (W.__HYDRAULIK_LOADED__) return;
+	W.__HYDRAULIK_LOADED__ = true;
+
+	const GRID_COLS = 8;
+	const PLAY_ROWS = 8;
+	const CELL_SIZE = 29;
+	const START_ROW = 6;
+	const START_COL = 0;
+	const START_ENTER = 'l';
+	const GOAL_ROW = 1;
+	const GOAL_COL = 7;
+	const GOAL_EXIT = 'r';
+
+	const OPPOSITE = { u: 'd', d: 'u', l: 'r', r: 'l' };
+	const DELTA = {
+		u: [-1, 0],
+		d: [1, 0],
+		l: [0, -1],
+		r: [0, 1]
+	};
+	const DIRS = ['u', 'r', 'd', 'l'];
+
+	const CFG_KEY = 'hydraulik_cfg_v1';
+	const DEFAULT_CFG = {
+		enabled: true,
+		showPath: true,
+		showNextMove: true,
+		showSecondMove: true,
+		highlightOk: true
+	};
+
+	function loadCfg() {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			if (!raw) return Object.assign({}, DEFAULT_CFG);
+			return Object.assign({}, DEFAULT_CFG, JSON.parse(raw));
+		} catch (_) {
+			return Object.assign({}, DEFAULT_CFG);
+		}
+	}
+
+	function saveCfg() {
+		try {
+			localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+		} catch (_) {}
+	}
+
+	const cfg = loadCfg();
+	let currentArrayEl = null;
+	let arrayObserver = null;
+	let renderScheduled = false;
+
+	function normalizePipe(code) {
+		if (!code || code.length !== 2) return null;
+		const a = code[0];
+		const b = code[1];
+		if (!OPPOSITE[a] || !OPPOSITE[b] || a === b) return null;
+		return a < b ? a + b : b + a;
+	}
+
+	function extractPipeFromElement(el) {
+		for (const cls of el.classList) {
+			if (cls === 'bl') return 'bl';
+			if (cls.length === 2) {
+				const norm = normalizePipe(cls);
+				if (norm) return norm;
+			}
+		}
+		return null;
+	}
+
+	function readBoardFromDom(arrayEl) {
+		const cells = arrayEl.querySelectorAll('.tile[id^="pipecell_"]');
+		let maxRow = PLAY_ROWS - 1;
+		const parsed = [];
+
+		cells.forEach((el) => {
+			const match = el.id.match(/^pipecell_(\d+)_(\d+)$/);
+			if (!match) return;
+			const r = parseInt(match[1], 10);
+			const c = parseInt(match[2], 10);
+			if (c < 0 || c >= GRID_COLS || r < 0) return;
+			if (r > maxRow) maxRow = r;
+			const type = extractPipeFromElement(el);
+			if (type) {
+				parsed.push({ r, c, type });
+			}
+		});
+
+		const totalRows = maxRow + 1;
+		const grid = Array.from({ length: totalRows }, () => Array(GRID_COLS).fill(null));
+		const pool = Object.create(null);
+
+		for (const item of parsed) {
+			grid[item.r][item.c] = item.type;
+			if (item.type !== 'bl') {
+				pool[item.type] = (pool[item.type] || 0) + 1;
+			}
+		}
+
+		return { grid, totalRows, pool };
+	}
+
+	function checkCurrentConnected(grid) {
+		let r = START_ROW;
+		let c = START_COL;
+		let enter = START_ENTER;
+		const path = [];
+		const visited = new Set();
+
+		while (r >= 0 && r < PLAY_ROWS && c >= 0 && c < GRID_COLS) {
+			const key = `${r},${c}`;
+			if (visited.has(key)) return null;
+			visited.add(key);
+
+			const tile = grid[r][c];
+			if (!tile || tile === 'bl') return null;
+
+			let exit = null;
+			if (tile[0] === enter) exit = tile[1];
+			else if (tile[1] === enter) exit = tile[0];
+			else return null;
+
+			path.push({ r, c, type: tile });
+
+			if (r === GOAL_ROW && c === GOAL_COL && exit === GOAL_EXIT) {
+				return path;
+			}
+
+			const [dr, dc] = DELTA[exit];
+			r += dr;
+			c += dc;
+			enter = OPPOSITE[exit];
+		}
+
+		return null;
+	}
+
+	function isGoalReachable(grid, visited, startR, startC) {
+		if (startR === GOAL_ROW && startC === GOAL_COL) return true;
+		const queue = [[startR, startC]];
+		const seen = new Uint8Array(PLAY_ROWS * GRID_COLS);
+		seen[startR * GRID_COLS + startC] = 1;
+		let head = 0;
+
+		while (head < queue.length) {
+			const [r, c] = queue[head++];
+			for (const d of DIRS) {
+				const nr = r + DELTA[d][0];
+				const nc = c + DELTA[d][1];
+				if (nr < 0 || nr >= PLAY_ROWS || nc < 0 || nc >= GRID_COLS) continue;
+				const idx = nr * GRID_COLS + nc;
+				if (seen[idx] || visited[idx]) continue;
+				if (grid[nr][nc] === 'bl') continue;
+				if (nr === GOAL_ROW && nc === GOAL_COL) return true;
+				seen[idx] = 1;
+				queue.push([nr, nc]);
+			}
+		}
+		return false;
+	}
+
+	function solvePipes(board) {
+		const { grid, pool } = board;
+
+		if (grid[START_ROW][START_COL] === 'bl' || grid[GOAL_ROW][GOAL_COL] === 'bl') {
+			return null;
+		}
+
+		const remaining = Object.assign(Object.create(null), pool);
+		const visited = new Uint8Array(PLAY_ROWS * GRID_COLS);
+		const currentPath = [];
+		let bestSolution = null;
+		let bestMoves = Infinity;
+		let bestLen = Infinity;
+		let nodesVisited = 0;
+		const MAX_NODES = 120000;
+
+		function dfs(r, c, enter, movesSoFar) {
+			if (nodesVisited++ > MAX_NODES) return;
+			if (movesSoFar > bestMoves) return;
+			if (movesSoFar === bestMoves && currentPath.length >= bestLen) return;
+
+			const idx = r * GRID_COLS + c;
+			if (visited[idx] || grid[r][c] === 'bl') return;
+
+			if (r === GOAL_ROW && c === GOAL_COL) {
+				const needed = normalizePipe(enter + GOAL_EXIT);
+				if (!needed || (remaining[needed] || 0) <= 0) return;
+				const finalMoves = movesSoFar + (grid[r][c] === needed ? 0 : 1);
+				const finalLen = currentPath.length + 1;
+				if (finalMoves < bestMoves || (finalMoves === bestMoves && finalLen < bestLen)) {
+					bestMoves = finalMoves;
+					bestLen = finalLen;
+					bestSolution = [...currentPath, { r, c, type: needed }];
+				}
+				return;
+			}
+
+			visited[idx] = 1;
+
+			const candidates = [];
+			for (const exit of DIRS) {
+				if (exit === enter) continue;
+				const needed = normalizePipe(enter + exit);
+				if (!needed || (remaining[needed] || 0) <= 0) continue;
+
+				const nr = r + DELTA[exit][0];
+				const nc = c + DELTA[exit][1];
+				if (nr < 0 || nr >= PLAY_ROWS || nc < 0 || nc >= GRID_COLS) continue;
+				const nIdx = nr * GRID_COLS + nc;
+				if (visited[nIdx] || grid[nr][nc] === 'bl') continue;
+
+				const matchBonus = grid[r][c] === needed ? 0 : 1;
+				const dist = Math.abs(nr - GOAL_ROW) + Math.abs(nc - GOAL_COL);
+				candidates.push({ exit, needed, nr, nc, matchBonus, dist });
+			}
+
+			candidates.sort((a, b) => (a.matchBonus - b.matchBonus) || (a.dist - b.dist));
+
+			for (const cand of candidates) {
+				if (nodesVisited > MAX_NODES) break;
+				const nextMoves = movesSoFar + cand.matchBonus;
+				if (nextMoves > bestMoves) continue;
+				if (!isGoalReachable(grid, visited, cand.nr, cand.nc)) continue;
+
+				remaining[cand.needed]--;
+				currentPath.push({ r, c, type: cand.needed });
+
+				dfs(cand.nr, cand.nc, OPPOSITE[cand.exit], nextMoves);
+
+				currentPath.pop();
+				remaining[cand.needed]++;
+			}
+
+			visited[idx] = 0;
+		}
+
+		dfs(START_ROW, START_COL, START_ENTER, 0);
+		return bestSolution ? { path: bestSolution, movesNeeded: bestMoves } : null;
+	}
+
+	function pickNextMove(board, solutionPath) {
+		const { grid, totalRows } = board;
+		const pathMap = new Map();
+		for (const step of solutionPath) {
+			pathMap.set(`${step.r},${step.c}`, step.type);
+		}
+
+		const wrongSteps = solutionPath.filter((step) => grid[step.r][step.c] !== step.type);
+		if (wrongSteps.length === 0) return null;
+
+		const emptyWrong = wrongSteps.filter((step) => grid[step.r][step.c] === null);
+		const targetList = emptyWrong.length > 0 ? emptyWrong : wrongSteps;
+
+		function findSourceFor(neededType, excludeR, excludeC) {
+			const outsidePathDock = [];
+			const outsidePathBoard = [];
+			const wrongOnPath = [];
+
+			for (let r = 0; r < totalRows; r++) {
+				for (let c = 0; c < GRID_COLS; c++) {
+					if (r === excludeR && c === excludeC) continue;
+					const t = grid[r][c];
+					if (t !== neededType) continue;
+
+					const pathExpected = pathMap.get(`${r},${c}`);
+					if (pathExpected === t) continue;
+
+					if (!pathExpected) {
+						if (r >= PLAY_ROWS) outsidePathDock.push({ r, c });
+						else outsidePathBoard.push({ r, c });
+					} else {
+						wrongOnPath.push({ r, c });
+					}
+				}
+			}
+
+			return outsidePathDock[0] || outsidePathBoard[0] || wrongOnPath[0] || null;
+		}
+
+		for (const dst of targetList) {
+			const src = findSourceFor(dst.type, dst.r, dst.c);
+			if (src) {
+				return {
+					srcR: src.r,
+					srcC: src.c,
+					dstR: dst.r,
+					dstC: dst.c,
+					type: dst.type,
+					isSwap: grid[dst.r][dst.c] !== null
+				};
+			}
+		}
+
+		return null;
+	}
+
+	function injectStyles() {
+		if (document.getElementById('pipes-solver-styles')) return;
+		const style = document.createElement('style');
+		style.id = 'pipes-solver-styles';
+		style.textContent = `
+			.pipes-solver-overlay {
+				position: absolute;
+				top: 0;
+				left: 0;
+				width: 232px;
+				height: 290px;
+				pointer-events: none;
+				z-index: 50;
+			}
+			.pipes-solver-cell {
+				position: absolute;
+				width: 29px;
+				height: 29px;
+				box-sizing: border-box;
+				pointer-events: none;
+			}
+			.pipes-solver-cell--ok {
+				border: 2px solid rgba(56, 224, 120, 0.85);
+				background: rgba(56, 224, 120, 0.12);
+			}
+			.pipes-solver-cell--src {
+				border: 2px solid #ffb300;
+				background: rgba(255, 179, 0, 0.25);
+				box-shadow: 0 0 8px rgba(255, 179, 0, 0.9);
+			}
+			.pipes-solver-cell--dst {
+				border: 2px solid #00e5ff;
+				background: rgba(0, 229, 255, 0.25);
+				box-shadow: 0 0 8px rgba(0, 229, 255, 0.9);
+			}
+			.pipes-solver-cell--src2 {
+				border: 1.5px dashed rgba(255, 179, 0, 0.65);
+				background: rgba(255, 179, 0, 0.10);
+			}
+			.pipes-solver-cell--dst2 {
+				border: 1.5px dashed rgba(0, 229, 255, 0.65);
+				background: rgba(0, 229, 255, 0.10);
+			}
+			.pipes-solver-badge {
+				position: absolute;
+				top: -7px;
+				right: -5px;
+				font-size: 9px;
+				font-weight: 700;
+				line-height: 1;
+				padding: 2px 3px;
+				border-radius: 3px;
+				color: #111;
+				font-family: sans-serif;
+			}
+			.pipes-solver-badge--src { background: #ffb300; }
+			.pipes-solver-badge--dst { background: #00e5ff; top: auto; right: auto; bottom: -6px; left: -4px; }
+			.pipes-solver-badge--2 { opacity: 0.72; font-size: 8px; padding: 1px 2px; }
+			.pipes-solver-panel {
+				position: absolute;
+				bottom: 6px;
+				left: 12px;
+				right: 12px;
+				z-index: 60;
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 8px;
+				margin: 0;
+				padding: 4px 8px;
+				background: rgba(18, 20, 26, 0.92);
+				border: 1px solid rgba(255, 255, 255, 0.18);
+				border-radius: 4px;
+				color: #e6edf3;
+				font-size: 11px;
+				font-family: sans-serif;
+				box-sizing: border-box;
+			}
+			.pipes-solver-btn {
+				background: #2b3340;
+				color: #fff;
+				border: 1px solid #48566b;
+				border-radius: 3px;
+				padding: 2px 7px;
+				font-size: 11px;
+				cursor: pointer;
+			}
+			.pipes-solver-btn:hover {
+				background: #3a4557;
+			}
+		`;
+		(document.head || document.documentElement).appendChild(style);
+	}
+
+	function ensurePanel(pipesEl) {
+		const wrapper = pipesEl.querySelector('.gameWrapper');
+		if (!wrapper) return null;
+
+		let panel = wrapper.querySelector('.pipes-solver-panel');
+		if (!panel) {
+			panel = document.createElement('div');
+			panel.className = 'pipes-solver-panel';
+
+			const status = document.createElement('span');
+			status.className = 'pipes-solver-status';
+
+			const toggleBtn = document.createElement('button');
+			toggleBtn.type = 'button';
+			toggleBtn.className = 'pipes-solver-btn';
+			toggleBtn.textContent = cfg.enabled ? 'Podpowiedź: WŁ' : 'Podpowiedź: WYŁ';
+			toggleBtn.addEventListener('click', () => {
+				cfg.enabled = !cfg.enabled;
+				saveCfg();
+				toggleBtn.textContent = cfg.enabled ? 'Podpowiedź: WŁ' : 'Podpowiedź: WYŁ';
+				scheduleRender();
+			});
+
+			panel.appendChild(status);
+			panel.appendChild(toggleBtn);
+			wrapper.appendChild(panel);
+		} else {
+			const toggleBtn = panel.querySelector('.pipes-solver-btn');
+			if (toggleBtn) {
+				toggleBtn.textContent = cfg.enabled ? 'Podpowiedź: WŁ' : 'Podpowiedź: WYŁ';
+			}
+		}
+		return panel;
+	}
+
+	function renderHints() {
+		renderScheduled = false;
+		const pipesEl = document.getElementById('pipes');
+		if (!pipesEl) return;
+
+		const arrayEl = pipesEl.querySelector('.gameWrapper .array');
+		if (!arrayEl) return;
+
+		injectStyles();
+		const panel = ensurePanel(pipesEl);
+		const statusEl = panel ? panel.querySelector('.pipes-solver-status') : null;
+
+		const existingOverlay = arrayEl.querySelector('.pipes-solver-overlay');
+		if (existingOverlay) existingOverlay.remove();
+
+		if (!cfg.enabled) {
+			if (statusEl) statusEl.textContent = 'Podpowiedzi wyłączone';
+			return;
+		}
+
+		const board = readBoardFromDom(arrayEl);
+		const alreadyConnected = checkCurrentConnected(board.grid);
+		let solution = null;
+		let isComplete = false;
+
+		if (alreadyConnected) {
+			isComplete = true;
+			solution = { path: alreadyConnected, movesNeeded: 0 };
+		} else {
+			solution = solvePipes(board);
+		}
+
+		if (!solution) {
+			if (statusEl) statusEl.textContent = 'Nie znaleziono ścieżki dla obecnych rurek';
+			return;
+		}
+
+		const overlay = document.createElement('div');
+		overlay.className = 'pipes-solver-overlay';
+
+		const svgNS = 'http://www.w3.org/2000/svg';
+		const svg = document.createElementNS(svgNS, 'svg');
+		svg.setAttribute('width', String(GRID_COLS * CELL_SIZE));
+		svg.setAttribute('height', String(board.totalRows * CELL_SIZE));
+		svg.style.position = 'absolute';
+		svg.style.top = '0';
+		svg.style.left = '0';
+		svg.style.overflow = 'visible';
+
+		const points = [];
+		points.push(`${START_COL * CELL_SIZE},${START_ROW * CELL_SIZE + CELL_SIZE / 2}`);
+		for (const step of solution.path) {
+			points.push(`${step.c * CELL_SIZE + CELL_SIZE / 2},${step.r * CELL_SIZE + CELL_SIZE / 2}`);
+		}
+		points.push(`${(GOAL_COL + 1) * CELL_SIZE},${GOAL_ROW * CELL_SIZE + CELL_SIZE / 2}`);
+
+		if (cfg.showPath) {
+			const polyline = document.createElementNS(svgNS, 'polyline');
+			polyline.setAttribute('points', points.join(' '));
+			polyline.setAttribute('fill', 'none');
+			polyline.setAttribute('stroke', isComplete ? '#38e078' : 'rgba(0, 229, 255, 0.78)');
+			polyline.setAttribute('stroke-width', '3');
+			polyline.setAttribute('stroke-linecap', 'round');
+			polyline.setAttribute('stroke-linejoin', 'round');
+			if (!isComplete) {
+				polyline.setAttribute('stroke-dasharray', '5 4');
+			}
+			svg.appendChild(polyline);
+		}
+
+		if (cfg.highlightOk) {
+			for (const step of solution.path) {
+				if (board.grid[step.r][step.c] === step.type) {
+					const cell = document.createElement('div');
+					cell.className = 'pipes-solver-cell pipes-solver-cell--ok';
+					cell.style.top = `${step.r * CELL_SIZE}px`;
+					cell.style.left = `${step.c * CELL_SIZE}px`;
+					overlay.appendChild(cell);
+				}
+			}
+		}
+
+		function applyMoveToBoard(srcBoard, move) {
+			const nextGrid = srcBoard.grid.map((row) => row.slice());
+			const srcVal = nextGrid[move.srcR][move.srcC];
+			const dstVal = nextGrid[move.dstR][move.dstC];
+			nextGrid[move.dstR][move.dstC] = srcVal;
+			nextGrid[move.srcR][move.srcC] = move.isSwap ? dstVal : null;
+			return { grid: nextGrid, totalRows: srcBoard.totalRows, pool: srcBoard.pool };
+		}
+
+		function drawMoveHint(move, isSecondary) {
+			const srcCell = document.createElement('div');
+			srcCell.className = `pipes-solver-cell ${isSecondary ? 'pipes-solver-cell--src2' : 'pipes-solver-cell--src'}`;
+			srcCell.style.top = `${move.srcR * CELL_SIZE}px`;
+			srcCell.style.left = `${move.srcC * CELL_SIZE}px`;
+			const srcBadge = document.createElement('span');
+			srcBadge.className = `pipes-solver-badge pipes-solver-badge--src${isSecondary ? ' pipes-solver-badge--2' : ''}`;
+			srcBadge.textContent = isSecondary ? '2' : 'WEŹ';
+			srcCell.appendChild(srcBadge);
+			overlay.appendChild(srcCell);
+
+			const dstCell = document.createElement('div');
+			dstCell.className = `pipes-solver-cell ${isSecondary ? 'pipes-solver-cell--dst2' : 'pipes-solver-cell--dst'}`;
+			dstCell.style.top = `${move.dstR * CELL_SIZE}px`;
+			dstCell.style.left = `${move.dstC * CELL_SIZE}px`;
+			const dstBadge = document.createElement('span');
+			dstBadge.className = `pipes-solver-badge pipes-solver-badge--dst${isSecondary ? ' pipes-solver-badge--2' : ''}`;
+			dstBadge.textContent = isSecondary ? '2' : 'TU';
+			dstCell.appendChild(dstBadge);
+			overlay.appendChild(dstCell);
+
+			const x1 = move.srcC * CELL_SIZE + CELL_SIZE / 2;
+			const y1 = move.srcR * CELL_SIZE + CELL_SIZE / 2;
+			const tx = move.dstC * CELL_SIZE + CELL_SIZE / 2;
+			const ty = move.dstR * CELL_SIZE + CELL_SIZE / 2;
+			const dx = tx - x1;
+			const dy = ty - y1;
+			const dist = Math.hypot(dx, dy) || 1;
+			const tipOffset = Math.min(5, dist * 0.2);
+			const x2 = tx - (dx / dist) * tipOffset;
+			const y2 = ty - (dy / dist) * tipOffset;
+
+			const markerId = isSecondary ? 'pipes-solver-arrow-2' : 'pipes-solver-arrow';
+			let defs = svg.querySelector('defs');
+			if (!defs) {
+				defs = document.createElementNS(svgNS, 'defs');
+				svg.appendChild(defs);
+			}
+			const marker = document.createElementNS(svgNS, 'marker');
+			marker.setAttribute('id', markerId);
+			marker.setAttribute('markerWidth', '6');
+			marker.setAttribute('markerHeight', '6');
+			marker.setAttribute('refX', '4');
+			marker.setAttribute('refY', '3');
+			marker.setAttribute('orient', 'auto');
+			const arrowPath = document.createElementNS(svgNS, 'path');
+			arrowPath.setAttribute('d', 'M0,0 L6,3 L0,6 Z');
+			arrowPath.setAttribute('fill', isSecondary ? 'rgba(255, 179, 0, 0.55)' : '#ffb300');
+			marker.appendChild(arrowPath);
+			defs.appendChild(marker);
+
+			const line = document.createElementNS(svgNS, 'line');
+			line.setAttribute('x1', String(x1));
+			line.setAttribute('y1', String(y1));
+			line.setAttribute('x2', String(x2));
+			line.setAttribute('y2', String(y2));
+			line.setAttribute('stroke', isSecondary ? 'rgba(255, 179, 0, 0.5)' : '#ffb300');
+			line.setAttribute('stroke-width', isSecondary ? '1.8' : '2.5');
+			if (isSecondary) line.setAttribute('stroke-dasharray', '3 3');
+			line.setAttribute('marker-end', `url(#${markerId})`);
+			svg.appendChild(line);
+		}
+
+		const nextMove = isComplete ? null : pickNextMove(board, solution.path);
+		if (nextMove && cfg.showNextMove) {
+			if (cfg.showSecondMove) {
+				const afterFirst = applyMoveToBoard(board, nextMove);
+				const secondMove = pickNextMove(afterFirst, solution.path);
+				if (secondMove) {
+					drawMoveHint(secondMove, true);
+				}
+			}
+			drawMoveHint(nextMove, false);
+
+			if (statusEl) {
+				const swapNote = nextMove.isSwap ? ' (zamiana)' : '';
+				statusEl.textContent = `Pozostało ruchów: ~${solution.movesNeeded}${swapNote}`;
+			}
+		} else if (isComplete) {
+			if (statusEl) statusEl.textContent = 'Ścieżka gotowa!';
+		} else {
+			if (statusEl) statusEl.textContent = `Ścieżka znaleziona (ruchów: ~${solution.movesNeeded})`;
+		}
+
+		overlay.appendChild(svg);
+		arrayEl.appendChild(overlay);
+	}
+
+	function scheduleRender() {
+		if (renderScheduled) return;
+		renderScheduled = true;
+		requestAnimationFrame(renderHints);
+	}
+
+	function attachToArray(arrayEl) {
+		if (currentArrayEl === arrayEl) return;
+		if (arrayObserver) {
+			arrayObserver.disconnect();
+			arrayObserver = null;
+		}
+		currentArrayEl = arrayEl;
+		if (!arrayEl) return;
+
+		arrayObserver = new MutationObserver((mutations) => {
+			for (const m of mutations) {
+				for (const node of m.addedNodes) {
+					if (node.nodeType === 1 && !node.classList.contains('pipes-solver-overlay')) {
+						scheduleRender();
+						return;
+					}
+				}
+				for (const node of m.removedNodes) {
+					if (node.nodeType === 1 && !node.classList.contains('pipes-solver-overlay')) {
+						scheduleRender();
+						return;
+					}
+				}
+			}
+		});
+		arrayObserver.observe(arrayEl, { childList: true });
+		scheduleRender();
+	}
+
+	function startObservers() {
+		const target = document.body || document.documentElement;
+		if (!target) return;
+
+		const rootObserver = new MutationObserver(() => {
+			const arrayEl = document.querySelector('#pipes .gameWrapper .array');
+			if (arrayEl !== currentArrayEl) {
+				attachToArray(arrayEl);
+			}
+		});
+		rootObserver.observe(target, { childList: true, subtree: true });
+
+		const initialArray = document.querySelector('#pipes .gameWrapper .array');
+		if (initialArray) {
+			attachToArray(initialArray);
+		}
+	}
+
+	if (document.body) {
+		startObservers();
+	} else {
+		document.addEventListener('DOMContentLoaded', startObservers, { once: true });
+	}
+
+	function renderSettingsPane(container) {
+		container.innerHTML = '';
+
+		const card = document.createElement('div');
+		card.className = 'rp-card';
+
+		const title = document.createElement('div');
+		title.style.fontWeight = 'bold';
+		title.style.marginBottom = '6px';
+		title.style.color = '#ffd26a';
+		title.textContent = 'Hydraulik — Podpowiedzi do minigry Rury';
+		card.appendChild(title);
+
+		const desc = document.createElement('div');
+		desc.style.color = '#bdbdbd';
+		desc.style.fontSize = '11px';
+		desc.style.marginBottom = '8px';
+		desc.textContent = 'Wyznacza optymalną ścieżkę dla kulki od wejścia po lewej do wyjścia po prawej i podpowiada kolejny ruch.';
+		card.appendChild(desc);
+
+		function addCheckbox(key, labelText) {
+			const row = document.createElement('label');
+			row.className = 'rp-row';
+			row.style.cursor = 'pointer';
+
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = !!cfg[key];
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				saveCfg();
+				scheduleRender();
+			});
+
+			const span = document.createElement('span');
+			span.textContent = labelText;
+
+			row.appendChild(cb);
+			row.appendChild(span);
+			card.appendChild(row);
+		}
+
+		addCheckbox('enabled', 'Włącz podpowiedzi w minigrze Rury');
+		addCheckbox('showPath', 'Pokazuj linię docelowej ścieżki');
+		addCheckbox('showNextMove', 'Podświetlaj kolejny ruch (WEŹ → TU)');
+		addCheckbox('showSecondMove', 'Lekko podświetlaj drugi kolejny ruch (podgląd)');
+		addCheckbox('highlightOk', 'Podświetlaj na zielono dobrze ułożone rurki');
+
+		const sep = document.createElement('div');
+		sep.className = 'rp-sep';
+		card.appendChild(sep);
+
+		const legend = document.createElement('div');
+		legend.style.fontSize = '11px';
+		legend.style.color = '#bdbdbd';
+		legend.innerHTML =
+			'Legenda: <span style="color:#ffb300;font-weight:bold;">WEŹ</span> – rurka do przeniesienia, ' +
+			'<span style="color:#00e5ff;font-weight:bold;">TU</span> – docelowe pole na ścieżce, ' +
+			'<span style="color:#38e078;font-weight:bold;">Zielony</span> – rurka już na miejscu.';
+		card.appendChild(legend);
+
+		container.appendChild(card);
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'hydraulik',
+			titlePl: 'Hydraulik',
+			titleEn: 'Pipes Helper',
+			paneClass: 'rp-pane-hydraulik',
+			keywords: ['hydraulik', 'rury', 'pipes', 'minigra', 'kulka', 'solver', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
 })();
