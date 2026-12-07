@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.61
+// @version      1.7.7
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.61';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.61 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.7';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.7 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -8510,7 +8510,7 @@
         posY: null
     };
 
-    const CLAIMED_KEY = 'margo_reminder_claimed_v1';
+    const CLAIMED_KEY = 'margo_reminder_claimed_v2';
 
     function getTodayKey() {
         const d = new Date();
@@ -8867,33 +8867,31 @@
         return btn;
     }
 
-    function getWarsawTodayMidnightTs() {
+    function getWarsawMidnightTs(unixSec) {
+        const d = unixSec !== undefined ? new Date(Number(unixSec) * 1000) : new Date();
         try {
             const parts = new Intl.DateTimeFormat('en-CA', {
                 timeZone: 'Europe/Warsaw',
                 year: 'numeric',
                 month: '2-digit',
                 day: '2-digit'
-            }).format(new Date()).split('-');
+            }).format(d).split('-');
             if (parts.length === 3) {
                 return Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])) / 1000;
             }
         } catch (_) {}
-        const d = new Date();
         return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 1000;
     }
 
     function isCalendarTodayUnclaimed(rc) {
         if (!rc || typeof rc !== 'object' || !rc.days || !rc.start_ts) return false;
-        const sd = new Date(Number(rc.start_ts) * 1000);
-        const startMidnight = Date.UTC(sd.getUTCFullYear(), sd.getUTCMonth(), sd.getUTCDate()) / 1000;
-        const nowMidnight = getWarsawTodayMidnightTs();
+        const startMidnight = getWarsawMidnightTs(rc.start_ts);
+        const nowMidnight = getWarsawMidnightTs();
         if (rc.end_ts && nowMidnight >= Number(rc.end_ts)) return false;
         const dayIndex = Math.round((nowMidnight - startMidnight) / 86400);
         if (dayIndex < 0) return false;
         const dayData = rc.days[dayIndex];
         if (!dayData || typeof dayData !== 'object' || Array.isArray(dayData)) return false;
-        if (!('isOpened' in dayData) && !dayData.tplId) return false;
         return !dayData.isOpened;
     }
 
@@ -8931,6 +8929,7 @@
         if (cfg.showCalendar && !claimed.calendar && calendarEligible && !calendarVerified && !silentCalendarCheckSent && typeof W._g === 'function') {
             silentCalendarCheckSent = true;
             pendingSilentCalendarCheck = true;
+            console.info('[RopuchAddons][Przypominajka] Wysyłam ciche sprawdzenie kalendarza...');
             W._g('rewards_calendar&action=show');
         }
         const calendarNotice = hasWidgetNotice('.widget-button .rewards-calendar-icon, .widget-button .widget-rewards-calendar-icon', noticeState.calendar);
@@ -9084,8 +9083,21 @@
                             if (pendingSilentCalendarCheck && !pendingAutoClaimCalendar) {
                                 pendingSilentCalendarCheck = false;
                                 calendarVerified = true;
-                                noticeState.calendar = isCalendarTodayUnclaimed(data.rewards_calendar);
-                                if (!noticeState.calendar) markClaimedToday('calendar');
+                                const rc = data.rewards_calendar;
+                                const startMidnight = rc.start_ts ? getWarsawMidnightTs(rc.start_ts) : 0;
+                                const nowMidnight = getWarsawMidnightTs();
+                                const dayIndex = startMidnight ? Math.round((nowMidnight - startMidnight) / 86400) : -1;
+                                const dayData = (rc.days && dayIndex >= 0) ? rc.days[dayIndex] : null;
+                                noticeState.calendar = isCalendarTodayUnclaimed(rc);
+                                console.info('[RopuchAddons][Przypominajka] Kalendarz:', {
+                                    start_ts: rc.start_ts,
+                                    dayIndex,
+                                    dayData,
+                                    unclaimed: noticeState.calendar
+                                });
+                                if (dayData && typeof dayData === 'object' && dayData.isOpened === true) {
+                                    markClaimedToday('calendar');
+                                }
                                 delete data.rewards_calendar;
                                 suppressedCalendar = true;
                                 setTimeout(updateReminderWindow, 50);
