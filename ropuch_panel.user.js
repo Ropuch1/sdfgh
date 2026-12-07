@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.7
+// @version      1.7.8
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -29,8 +29,8 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.7';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.7 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.8';
+    console.info('[RopuchAddons] Panel Dodatków v1.7.8 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -6815,6 +6815,43 @@
             dispatcher[methodName] = wrappedHandler;
         });
 
+        function markCurrentHeroCalendarDone(sourceLabel) {
+            const currentRecord = getCurrentHeroRecord();
+            const level = getCurrentHeroLevel(currentRecord);
+            if (!isFieldPending(currentRecord, 'calendar', level)) return;
+            const heroId = W.Engine?.hero?.d?.id;
+            const charData = heroId != null ? W.Engine?.characterList?.getCharacter?.(heroId) : null;
+            if (heroId == null || !charData) return;
+            const now = Date.now();
+            const records = getRecords();
+            const id = String(heroId);
+            const world = String(charData.world || '');
+            const idx = records.findIndex(r =>
+                String(r.id) === id && String(r.world).toLowerCase() === world.toLowerCase()
+            );
+            const prevRecord = idx >= 0 ? records[idx] : null;
+            const updated = Object.assign({
+                id,
+                name: String(charData.nick || `Postać ${id}`),
+                level: Number(charData.lvl) || null,
+                world,
+                goodDeed: null,
+                elite3: null
+            }, prevRecord || {}, {
+                calendar: true,
+                elite3: prevRecord ? getEffectiveActivityStatus(prevRecord, 'elite3', now) : null,
+                scannedAt: now
+            });
+            if (idx < 0) records.push(updated);
+            else records[idx] = updated;
+            saveRecords(records);
+            refreshRelogAvatarDecorations();
+            updatePane();
+            console.info(`[RopuchAddons][Aktywności][${formatTimestamp(now)}][${sourceLabel || 'kalendarz'}] ${updated.name} (${updated.world}, id=${updated.id}) => Kalendarz: TAK (natychmiastowo)`);
+        }
+
+        W.__RP_MARK_CALENDAR_DONE__ = () => markCurrentHeroCalendarDone('przypominajka');
+
         ['on_rewards_calendar', 'before_on_questsData', 'after_on_quests', 'after_on_questJournalRewards'].forEach(methodName => {
             const handler = dispatcher[methodName];
             if (typeof handler !== 'function' || handler.__rpCalendarRefreshHook) return;
@@ -6826,36 +6863,7 @@
                     if (isFieldPending(currentRecord, 'calendar', level)) {
                         const isTodayOpened = Boolean(W.Engine?.rewardsCalendar?.wnd?.$?.find?.('.day.today .reward.is-open')?.length);
                         if (isTodayOpened) {
-                            const heroId = W.Engine?.hero?.d?.id;
-                            const charData = heroId != null ? W.Engine?.characterList?.getCharacter?.(heroId) : null;
-                            if (heroId != null && charData) {
-                                const now = Date.now();
-                                const records = getRecords();
-                                const id = String(heroId);
-                                const world = String(charData.world || '');
-                                const idx = records.findIndex(r =>
-                                    String(r.id) === id && String(r.world).toLowerCase() === world.toLowerCase()
-                                );
-                                const prevRecord = idx >= 0 ? records[idx] : null;
-                                const updated = Object.assign({
-                                    id,
-                                    name: String(charData.nick || `Postać ${id}`),
-                                    level: Number(charData.lvl) || null,
-                                    world,
-                                    goodDeed: null,
-                                    elite3: null
-                                }, prevRecord || {}, {
-                                    calendar: true,
-                                    elite3: prevRecord ? getEffectiveActivityStatus(prevRecord, 'elite3', now) : null,
-                                    scannedAt: now
-                                });
-                                if (idx < 0) records.push(updated);
-                                else records[idx] = updated;
-                                saveRecords(records);
-                                refreshRelogAvatarDecorations();
-                                updatePane();
-                                console.info(`[RopuchAddons][Aktywności][${formatTimestamp(now)}][kalendarz] ${updated.name} (${updated.world}, id=${updated.id}) => Kalendarz: TAK (natychmiastowo)`);
-                            }
+                            markCurrentHeroCalendarDone('kalendarz');
                         }
                     }
                     return result;
@@ -9097,6 +9105,7 @@
                                 });
                                 if (dayData && typeof dayData === 'object' && dayData.isOpened === true) {
                                     markClaimedToday('calendar');
+                                    W.__RP_MARK_CALENDAR_DONE__?.();
                                 }
                                 delete data.rewards_calendar;
                                 suppressedCalendar = true;
