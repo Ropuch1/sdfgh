@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.8
+// @version      1.9.9
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.8';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.8 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.9';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.9 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -7247,9 +7247,8 @@
             }
             .rp-topbar-relog {
                 position: absolute;
-                top: 50%;
+                top: 4px;
                 height: 32px;
-                margin-top: -17px;
                 z-index: 5;
                 display: flex;
                 align-items: center;
