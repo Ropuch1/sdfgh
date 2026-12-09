@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.7
+// @version      1.9.8
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.7';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.7 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.8';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.8 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -7790,20 +7790,9 @@
         const discovered = loadDiscoveredActivities();
         const worlds = Array.from(new Set(records.map(record => record.world).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pl'));
         if (selectedWorld !== '*' && !worlds.includes(selectedWorld)) selectedWorld = '*';
-        const worldFiltered = records
+        const visibleRecords = records
             .filter(record => selectedWorld === '*' || record.world === selectedWorld)
             .sort((a, b) => String(a.world).localeCompare(String(b.world), 'pl') || String(a.name).localeCompare(String(b.name), 'pl'));
-        let hiddenDoneCount = 0;
-        const visibleRecords = worldFiltered.filter(record => {
-            if (!cfgObj.hideDone) return true;
-            const character = W.Engine?.characterList?.getCharacter?.(record.id);
-            const numericLevel = Number(record.level) || Number(character?.lvl) || null;
-            if (isRecordAllDone(record, numericLevel, trackedDefs)) {
-                hiddenDoneCount += 1;
-                return false;
-            }
-            return true;
-        });
         const clearLabel = selectedWorld === '*'
             ? 'Wyczyść wszystkie'
             : `Wyczyść (${escapeHtml(selectedWorld)})`;
@@ -7840,7 +7829,7 @@
                 </div>`;
             })
                 .join('')
-            : `<div style="padding:8px;color:#aaa;">${hiddenDoneCount > 0 ? 'Wszystkie postacie dla tego filtra mają ukończone wybrane aktywności.' : 'Brak zapisanych wyników dla tego filtra.'}</div>`;
+            : '<div style="padding:8px;color:#aaa;">Brak zapisanych wyników dla tego filtra.</div>';
 
         const customChipsHtml = cfgObj.customActivities.length
             ? cfgObj.customActivities.map(rule => `
@@ -7874,7 +7863,7 @@
                 </label>
                 <label class="rp-check-row">
                     <input type="checkbox" id="rp-act-hide-done" ${cfgObj.hideDone ? 'checked' : ''}>
-                    <span>Ukryj po zakończeniu (ukrywa ukończone postacie z listy i paski na awatarach)</span>
+                    <span>Ukryj paski po zakończeniu (chowa paski na awatarach, gdy wszystko zrobione)</span>
                 </label>
                 <div class="rp-sep"></div>
                 <div style="font-size:11px;color:#ccc;margin-bottom:4px;"><b>Śledzone aktywności:</b></div>
@@ -7893,7 +7882,6 @@
                 <div class="rp-row" style="margin-top:7px;">
                     <span>Postacie: <b>${records.length}</b></span>
                     ${summaryCountsHtml}
-                    ${hiddenDoneCount > 0 ? `<span style="color:#888;font-size:11px;">(ukryto: ${hiddenDoneCount})</span>` : ''}
                 </div>
                 <div class="rp-sep"></div>
                 <div data-rp-progress style="min-height:16px;color:#b9d6a8;font-size:11px;">${escapeHtml(activeScan?.status || lastScanStatus || readError)}</div>
