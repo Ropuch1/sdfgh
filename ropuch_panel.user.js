@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.4
+// @version      1.9.7
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.4';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.4 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.7';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.7 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -5800,6 +5800,15 @@
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
     const STORAGE_KEY = 'rp-calendar-good-deeds-v1';
     const SCAN_META_KEY = 'rp-calendar-scan-meta-v1';
+    const ACTIVITY_CFG_KEY = 'rp-calendar-activity-cfg-v1';
+    const DISCOVERED_ACTIVITIES_KEY = 'rp-calendar-discovered-v1';
+    const DEFAULT_ACTIVITY_CFG = {
+        trackCalendar: true,
+        trackGoodDeed: true,
+        trackElite3: true,
+        hideDone: false,
+        customActivities: []
+    };
     const WORLD_SCAN_FRESH_MS = 30 * 60 * 1000;
     const DEED_CATEGORY_RE = /(good\s*deeds?|uczynk)/;
     const CALENDAR_ACTIVITY_RE = /(calendar|kalendarz)/;
@@ -5871,6 +5880,9 @@
         allAccountIds.forEach(accountId => {
             result[accountId] = mergeAccountRecords(gmAccounts[accountId], lsAccounts[accountId]);
         });
+        if (!gmRaw && Object.keys(lsAccounts).length > 0 && typeof GM_setValue === 'function') {
+            try { GM_setValue(STORAGE_KEY, JSON.stringify(result)); } catch (_) {}
+        }
         return result;
     }
 
@@ -5998,8 +6010,91 @@
         return `${y}-${m}-${d}`;
     }
 
+    function loadActivityCfg() {
+        const gmRaw = typeof GM_getValue === 'function' ? GM_getValue(ACTIVITY_CFG_KEY, null) : null;
+        const gmObj = parseStoredObject(gmRaw);
+        const lsObj = readLocalStorageObject(ACTIVITY_CFG_KEY);
+        const src = Object.keys(gmObj).length ? gmObj : lsObj;
+        return {
+            trackCalendar: src.trackCalendar !== undefined ? Boolean(src.trackCalendar) : true,
+            trackGoodDeed: src.trackGoodDeed !== undefined ? Boolean(src.trackGoodDeed) : true,
+            trackElite3: src.trackElite3 !== undefined ? Boolean(src.trackElite3) : true,
+            hideDone: Boolean(src.hideDone),
+            customActivities: Array.isArray(src.customActivities)
+                ? src.customActivities.filter(r => r && r.id && r.pattern).map(r => ({
+                    id: String(r.id),
+                    label: String(r.label || r.pattern),
+                    pattern: String(r.pattern)
+                }))
+                : []
+        };
+    }
+
+    function saveActivityCfg(nextCfg) {
+        const serialized = JSON.stringify(nextCfg);
+        if (typeof GM_setValue === 'function') {
+            try { GM_setValue(ACTIVITY_CFG_KEY, serialized); } catch (_) {}
+        }
+        writeLocalStorageObject(ACTIVITY_CFG_KEY, nextCfg);
+    }
+
+    function getTrackedDefinitions(cfgObj = loadActivityCfg()) {
+        const defs = [];
+        if (cfgObj.trackCalendar) defs.push({ key: 'calendar', label: 'Kalendarz', shortLabel: 'Kalendarz', minLevel: 25, isBuiltIn: true });
+        if (cfgObj.trackGoodDeed) defs.push({ key: 'goodDeed', label: 'Dobry uczynek', shortLabel: 'Uczynek', minLevel: 25, isBuiltIn: true });
+        if (cfgObj.trackElite3) defs.push({ key: 'elite3', label: 'Elita III', shortLabel: 'Elita III', minLevel: 40, isBuiltIn: true });
+        (cfgObj.customActivities || []).forEach((rule) => {
+            defs.push({
+                key: rule.id,
+                label: rule.label || rule.pattern,
+                shortLabel: rule.label || rule.pattern,
+                pattern: rule.pattern,
+                minLevel: 0,
+                isBuiltIn: false
+            });
+        });
+        return defs;
+    }
+
+    function loadDiscoveredActivities() {
+        try {
+            const raw = W.localStorage ? W.localStorage.getItem(DISCOVERED_ACTIVITIES_KEY) : null;
+            const arr = raw ? JSON.parse(raw) : [];
+            return Array.isArray(arr) ? arr : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function saveDiscoveredActivities(activities, categoriesById) {
+        if (!Array.isArray(activities) || !activities.length) return;
+        const existing = loadDiscoveredActivities();
+        const byKey = new Map();
+        existing.forEach((item) => {
+            if (item && item.name) byKey.set(`${item.name}::${item.category || ''}`, item);
+        });
+        activities.forEach((act) => {
+            const name = stripActivityTags(act?.name);
+            const category = categoriesById.get(String(act?.category)) || '';
+            if (name) byKey.set(`${name}::${category}`, { name, category });
+        });
+        const merged = Array.from(byKey.values()).slice(0, 80);
+        try {
+            if (W.localStorage) W.localStorage.setItem(DISCOVERED_ACTIVITIES_KEY, JSON.stringify(merged));
+        } catch (_) {}
+    }
+
     function getEffectiveActivityStatus(record, field, now = Date.now()) {
         if (!record) return null;
+        if (field !== 'calendar' && field !== 'goodDeed' && field !== 'elite3') {
+            const entry = record.custom && record.custom[field];
+            if (!entry) return null;
+            const rawVal = entry.status ?? null;
+            if (rawVal === true && record.scannedAt && getMargonemDayKey(record.scannedAt) !== getMargonemDayKey(now)) {
+                return false;
+            }
+            return rawVal;
+        }
         const rawValue = record[field] ?? null;
         if (rawValue === true && record.scannedAt) {
             if (field === 'calendar' && getCalendarDayKey(record.scannedAt) !== getCalendarDayKey(now)) {
@@ -6010,6 +6105,45 @@
             }
         }
         return rawValue;
+    }
+
+    function getActivityDisplayMeta(record, def) {
+        if (!record) return null;
+        if (def.key === 'goodDeed') {
+            return {
+                done: record.goodDeedDone,
+                total: record.goodDeedTotal,
+                doneToday: getDeedDoneToday(record),
+                limitHit: isDeedLimitReached(record)
+            };
+        }
+        if (!def.isBuiltIn && record.custom && record.custom[def.key]) {
+            const entry = record.custom[def.key];
+            if (typeof entry.done === 'number' && typeof entry.total === 'number' && entry.total > 1) {
+                return { done: entry.done, total: entry.total, doneToday: 0, limitHit: false };
+            }
+        }
+        return null;
+    }
+
+    function isActivityOrange(record, def) {
+        if (!record) return false;
+        if (def.key === 'goodDeed') return isDeedOrange(record);
+        if (!def.isBuiltIn && record.custom && record.custom[def.key]) {
+            const entry = record.custom[def.key];
+            return entry.status === false && typeof entry.done === 'number' && typeof entry.total === 'number' && entry.done > 0 && entry.done < entry.total;
+        }
+        return false;
+    }
+
+    function isRecordAllDone(record, effectiveLevel, trackedDefs) {
+        if (!trackedDefs.length) return false;
+        if (!record) return false;
+        return trackedDefs.every((def) => {
+            if (!isActivityApplicable(def.key, effectiveLevel)) return true;
+            if (def.key === 'goodDeed' && isDeedLimitReached(record)) return true;
+            return getEffectiveActivityStatus(record, def.key) === true;
+        });
     }
 
     function getDeedDoneToday(record) {
@@ -6068,12 +6202,35 @@
             : null;
         const goodDeedTotal = deedActivities.length ? deedActivities.length : null;
 
+        saveDiscoveredActivities(activities, categoriesById);
+
+        const cfgObj = loadActivityCfg();
+        const custom = {};
+        (cfgObj.customActivities || []).forEach((rule) => {
+            const keywords = String(rule.pattern || '')
+                .split(/[|,]/)
+                .map(s => normalizeText(s))
+                .filter(Boolean);
+            if (!keywords.length) return;
+            const matched = activities.filter((act) => {
+                const actName = normalizeText(act?.name);
+                const catName = normalizeText(categoriesById.get(String(act?.category)) || '');
+                return keywords.some(kw => actName.includes(kw) || catName.includes(kw));
+            });
+            custom[rule.id] = {
+                status: readStatus(matched, true),
+                done: matched.length ? matched.filter(a => a.isDone === true).length : null,
+                total: matched.length ? matched.length : null
+            };
+        });
+
         const statuses = {
             calendar: readStatus(calendarActivities, false),
             goodDeed: readStatus(deedActivities, true),
             goodDeedDone,
             goodDeedTotal,
-            elite3: readStatus(elite3Activities, false)
+            elite3: readStatus(elite3Activities, false),
+            custom
         };
 
         return {
@@ -6214,7 +6371,7 @@
 
         const now = Date.now();
         const timestamp = formatTimestamp(now);
-        const { calendar, goodDeed, goodDeedDone, goodDeedTotal, elite3, details } = extractStatuses(data);
+        const { calendar, goodDeed, goodDeedDone, goodDeedTotal, elite3, custom, details } = extractStatuses(data);
         const records = getRecords();
         const id = String(targetId);
         const existingIndex = records.findIndex(record =>
@@ -6247,6 +6404,7 @@
             deedDayKey: dayKey,
             deedDayStartDone,
             elite3,
+            custom,
             scannedAt: now
         };
 
@@ -6277,7 +6435,8 @@
             existingRecord.goodDeed !== record.goodDeed ||
             existingRecord.goodDeedDone !== record.goodDeedDone ||
             existingRecord.goodDeedTotal !== record.goodDeedTotal ||
-            existingRecord.elite3 !== record.elite3;
+            existingRecord.elite3 !== record.elite3 ||
+            JSON.stringify(existingRecord.custom || {}) !== JSON.stringify(record.custom || {});
 
         const hasUnknown = hasAnyMissingRead(record, record.level);
         if ((source !== 'skan-świata' && (source !== 'auto-odświeżenie' || statusChanged)) || hasUnknown) {
@@ -7160,11 +7319,8 @@
 
     function applyRelogAvatarStatus(avatar, record, level = null) {
         const effectiveLevel = Number(level) || Number(record?.level) || null;
-        const fields = [
-            ['calendar', getEffectiveActivityStatus(record, 'calendar')],
-            ['goodDeed', getEffectiveActivityStatus(record, 'goodDeed')],
-            ['elite3', getEffectiveActivityStatus(record, 'elite3')]
-        ];
+        const cfgObj = loadActivityCfg();
+        const trackedDefs = getTrackedDefinitions(cfgObj);
 
         installRelogAvatarStyles();
         avatar.classList.add('rp-calendar-avatar-status');
@@ -7173,25 +7329,36 @@
         if (!statusBars) {
             statusBars = document.createElement('span');
             statusBars.className = 'rp-calendar-avatar-statusbars';
-            statusBars.innerHTML = '<span></span><span></span><span></span>';
             avatar.appendChild(statusBars);
         }
-        const bars = statusBars.querySelectorAll(':scope > span');
-        const deedOrange = isDeedOrange(record);
-        const deedLimit = isDeedLimitReached(record);
-        fields.forEach(([field, value], index) => {
-            if (!bars[index]) return;
-            const applicable = isActivityApplicable(field, effectiveLevel);
-            const effValue = (field === 'goodDeed' && deedLimit) ? true : value;
-            bars[index].style.display = 'block';
-            bars[index].style.background = statusColor(effValue, applicable, field === 'goodDeed' && deedOrange);
-            bars[index].style.opacity = applicable ? '1' : '0.35';
-        });
-        statusBars.style.width = '26px';
-        bars.forEach(bar => {
-            bar.style.flex = '0 0 8px';
-            bar.style.width = '8px';
-        });
+
+        if (!trackedDefs.length || (cfgObj.hideDone && isRecordAllDone(record, effectiveLevel, trackedDefs))) {
+            statusBars.style.display = 'none';
+        } else {
+            statusBars.style.display = 'flex';
+            if (statusBars.children.length !== trackedDefs.length) {
+                statusBars.innerHTML = trackedDefs.map(() => '<span></span>').join('');
+            }
+            const bars = statusBars.querySelectorAll(':scope > span');
+            const deedLimit = isDeedLimitReached(record);
+            trackedDefs.forEach((def, index) => {
+                if (!bars[index]) return;
+                const applicable = isActivityApplicable(def.key, effectiveLevel);
+                const rawValue = getEffectiveActivityStatus(record, def.key);
+                const effValue = (def.key === 'goodDeed' && deedLimit) ? true : rawValue;
+                const isOrange = isActivityOrange(record, def);
+                bars[index].style.display = 'block';
+                bars[index].style.background = statusColor(effValue, applicable, isOrange);
+                bars[index].style.opacity = applicable ? '1' : '0.35';
+            });
+            const barCount = trackedDefs.length;
+            const barWidth = barCount <= 3 ? 8 : Math.max(5, Math.floor(26 / barCount));
+            statusBars.style.width = `${Math.max(18, barCount * (barWidth + 1))}px`;
+            bars.forEach(bar => {
+                bar.style.flex = `0 0 ${barWidth}px`;
+                bar.style.width = `${barWidth}px`;
+            });
+        }
         const skin = avatar.querySelector('.img-avatar-correct');
         if (skin) skin.style.boxShadow = 'none';
         const tile = avatar.querySelector('.table-cell-img-avatar') || avatar;
@@ -7367,23 +7534,17 @@
         const numericLevel = Number(character.lvl) || Number(record?.level) || null;
         applyRelogAvatarStatus(avatar, record, numericLevel);
         const level = numericLevel || '?';
-        const calOk = isActivityApplicable('calendar', numericLevel);
-        const deedOk = isActivityApplicable('goodDeed', numericLevel);
-        const e3Ok = isActivityApplicable('elite3', numericLevel);
-        const deedMeta = record ? {
-            done: record.goodDeedDone,
-            total: record.goodDeedTotal,
-            doneToday: getDeedDoneToday(record),
-            limitHit: isDeedLimitReached(record)
-        } : null;
-        const deedOrange = isDeedOrange(record);
-        const calStatus = getEffectiveActivityStatus(record, 'calendar');
-        const deedStatus = getEffectiveActivityStatus(record, 'goodDeed');
-        const e3Status = getEffectiveActivityStatus(record, 'elite3');
-        const tip = `<b>${escapeHtml(character.nick)} (${level} lvl)</b><br>` +
-            `Kalendarz: <b style="color:${statusColor(calStatus, calOk)}">${statusText(calStatus, calOk, ACTIVITY_MIN_LEVEL.calendar)}</b><br>` +
-            `Dobry uczynek: <b style="color:${statusColor(deedMeta?.limitHit ? true : deedStatus, deedOk, deedOrange)}">${statusText(deedStatus, deedOk, ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</b><br>` +
-            `Elita III: <b style="color:${statusColor(e3Status, e3Ok)}">${statusText(e3Status, e3Ok, ACTIVITY_MIN_LEVEL.elite3)}</b>` +
+        const trackedDefs = getTrackedDefinitions();
+        const lines = trackedDefs.map((def) => {
+            const ok = isActivityApplicable(def.key, numericLevel);
+            const rawStatus = getEffectiveActivityStatus(record, def.key);
+            const meta = getActivityDisplayMeta(record, def);
+            const isOrange = isActivityOrange(record, def);
+            const effStatus = (def.key === 'goodDeed' && meta?.limitHit) ? true : rawStatus;
+            return `${escapeHtml(def.label)}: <b style="color:${statusColor(effStatus, ok, isOrange)}">${statusText(rawStatus, ok, def.minLevel, meta)}</b>`;
+        });
+        const tip = `<b>${escapeHtml(character.nick)} (${level} lvl)</b>` +
+            (lines.length ? `<br>${lines.join('<br>')}` : '') +
             (record?.scannedAt ? `<br><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
 
         if (avatar.__rpLastTip === tip) return;
@@ -7512,49 +7673,45 @@
 
                 const record = recordMap.get(`${nick.toLowerCase()}::${world.toLowerCase()}`) || null;
                 const effectiveLevel = Number(lvl) || Number(record?.level) || null;
+                const cfgObj = loadActivityCfg();
+                const trackedDefs = getTrackedDefinitions(cfgObj);
 
                 let barsWrap = tile.querySelector(':scope > .rp-portal-statusbars');
                 if (!barsWrap) {
                     barsWrap = document.createElement('span');
                     barsWrap.className = 'rp-portal-statusbars';
-                    barsWrap.innerHTML = '<span></span><span></span><span></span>';
                     tile.appendChild(barsWrap);
                 }
 
-                const calStatus = getEffectiveActivityStatus(record, 'calendar');
-                const deedStatus = getEffectiveActivityStatus(record, 'goodDeed');
-                const e3Status = getEffectiveActivityStatus(record, 'elite3');
-                const deedOrange = isDeedOrange(record);
                 const deedLimit = isDeedLimitReached(record);
+                if (!trackedDefs.length || (cfgObj.hideDone && isRecordAllDone(record, effectiveLevel, trackedDefs))) {
+                    barsWrap.style.display = 'none';
+                } else {
+                    barsWrap.style.display = 'flex';
+                    if (barsWrap.children.length !== trackedDefs.length) {
+                        barsWrap.innerHTML = trackedDefs.map(() => '<span></span>').join('');
+                    }
+                    const bars = barsWrap.querySelectorAll(':scope > span');
+                    trackedDefs.forEach((def, idx) => {
+                        if (!bars[idx]) return;
+                        const applicable = isActivityApplicable(def.key, effectiveLevel);
+                        const rawVal = getEffectiveActivityStatus(record, def.key);
+                        const effVal = (def.key === 'goodDeed' && deedLimit) ? true : rawVal;
+                        const isOrange = isActivityOrange(record, def);
+                        bars[idx].style.background = statusColor(effVal, applicable, isOrange);
+                        bars[idx].style.opacity = applicable ? '1' : '0.35';
+                    });
+                }
 
-                const fields = [
-                    ['calendar', calStatus, false],
-                    ['goodDeed', deedLimit ? true : deedStatus, deedOrange],
-                    ['elite3', e3Status, false]
-                ];
-                const bars = barsWrap.querySelectorAll(':scope > span');
-                fields.forEach(([field, val, isOrange], idx) => {
-                    if (!bars[idx]) return;
-                    const applicable = isActivityApplicable(field, effectiveLevel);
-                    bars[idx].style.background = statusColor(val, applicable, isOrange);
-                    bars[idx].style.opacity = applicable ? '1' : '0.35';
-                });
-
-                const calOk = isActivityApplicable('calendar', effectiveLevel);
-                const deedOk = isActivityApplicable('goodDeed', effectiveLevel);
-                const e3Ok = isActivityApplicable('elite3', effectiveLevel);
-                const deedMeta = record ? {
-                    done: record.goodDeedDone,
-                    total: record.goodDeedTotal,
-                    doneToday: getDeedDoneToday(record),
-                    limitHit: deedLimit
-                } : null;
-
-                const statusLines =
-                    `<br />Kalendarz: <b style="color:${statusColor(calStatus, calOk)}">${statusText(calStatus, calOk, ACTIVITY_MIN_LEVEL.calendar)}</b>` +
-                    `<br />Dobry uczynek: <b style="color:${statusColor(deedLimit ? true : deedStatus, deedOk, deedOrange)}">${statusText(deedStatus, deedOk, ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</b>` +
-                    `<br />Elita III: <b style="color:${statusColor(e3Status, e3Ok)}">${statusText(e3Status, e3Ok, ACTIVITY_MIN_LEVEL.elite3)}</b>` +
-                    (record?.scannedAt ? `<br /><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
+                const statusLines = trackedDefs.map((def) => {
+                    const ok = isActivityApplicable(def.key, effectiveLevel);
+                    const rawVal = getEffectiveActivityStatus(record, def.key);
+                    const meta = getActivityDisplayMeta(record, def);
+                    const isOrange = isActivityOrange(record, def);
+                    const effVal = (def.key === 'goodDeed' && meta?.limitHit) ? true : rawVal;
+                    return `<br />${escapeHtml(def.label)}: <span style="font-weight:bold;color:${statusColor(effVal, ok, isOrange)}">${statusText(rawVal, ok, def.minLevel, meta)}</span>`;
+                }).join('') +
+                (record?.scannedAt ? `<br /><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
 
                 cimg.setAttribute('tip', baseTip + statusLines);
             });
@@ -7628,42 +7785,80 @@
             console.error('[RopuchAddons] Nie udało się odczytać zapisanych danych:', error);
         }
 
+        const cfgObj = loadActivityCfg();
+        const trackedDefs = getTrackedDefinitions(cfgObj);
+        const discovered = loadDiscoveredActivities();
         const worlds = Array.from(new Set(records.map(record => record.world).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pl'));
         if (selectedWorld !== '*' && !worlds.includes(selectedWorld)) selectedWorld = '*';
-        const visibleRecords = records
+        const worldFiltered = records
             .filter(record => selectedWorld === '*' || record.world === selectedWorld)
             .sort((a, b) => String(a.world).localeCompare(String(b.world), 'pl') || String(a.name).localeCompare(String(b.name), 'pl'));
+        let hiddenDoneCount = 0;
+        const visibleRecords = worldFiltered.filter(record => {
+            if (!cfgObj.hideDone) return true;
+            const character = W.Engine?.characterList?.getCharacter?.(record.id);
+            const numericLevel = Number(record.level) || Number(character?.lvl) || null;
+            if (isRecordAllDone(record, numericLevel, trackedDefs)) {
+                hiddenDoneCount += 1;
+                return false;
+            }
+            return true;
+        });
         const clearLabel = selectedWorld === '*'
             ? 'Wyczyść wszystkie'
             : `Wyczyść (${escapeHtml(selectedWorld)})`;
-        const calendarCount = records.filter(record => getEffectiveActivityStatus(record, 'calendar') === true).length;
-        const deedCount = records.filter(record => getEffectiveActivityStatus(record, 'goodDeed') === true).length;
-        const elite3Count = records.filter(record => getEffectiveActivityStatus(record, 'elite3') === true).length;
+        const summaryCountsHtml = trackedDefs.map(def => {
+            const cnt = records.filter(record => {
+                if (def.key === 'goodDeed' && isDeedLimitReached(record)) return true;
+                return getEffectiveActivityStatus(record, def.key) === true;
+            }).length;
+            return `<span>${escapeHtml(def.shortLabel)}: <b>${cnt}</b></span>`;
+        }).join('');
         const worldOptions = ['<option value="*">Wszystkie światy</option>']
             .concat(worlds.map(world => `<option value="${escapeHtml(world)}"${selectedWorld === world ? ' selected' : ''}>${escapeHtml(world)}</option>`))
             .join('');
+        const gridCols = trackedDefs.length
+            ? `minmax(72px,1fr) repeat(${trackedDefs.length}, 58px)`
+            : '1fr';
+        const headerColsHtml = trackedDefs.map(def => `<span title="${escapeHtml(def.label)}">${escapeHtml(def.shortLabel)}</span>`).join('');
         const rowsHtml = visibleRecords.length
             ? visibleRecords.map(record => {
                 const character = W.Engine?.characterList?.getCharacter?.(record.id);
                 const numericLevel = Number(record.level) || Number(character?.lvl) || null;
                 const level = numericLevel || '?';
                 const scannedAt = record.scannedAt ? new Date(record.scannedAt).toLocaleString('pl-PL') : 'Brak daty odczytu';
-                const deedMeta = {
-                    done: record.goodDeedDone,
-                    total: record.goodDeedTotal,
-                    doneToday: getDeedDoneToday(record),
-                    limitHit: isDeedLimitReached(record)
-                };
+                const cellsHtml = trackedDefs.map(def => {
+                    const applicable = isActivityApplicable(def.key, numericLevel);
+                    const val = getEffectiveActivityStatus(record, def.key);
+                    const meta = getActivityDisplayMeta(record, def);
+                    return `<span>${statusBadge(val, applicable, def.minLevel, meta)}</span>`;
+                }).join('');
                 return `
-                <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:minmax(72px,1fr) 58px 58px 58px;gap:4px;align-items:center;padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.018);">
+                <div title="Odczyt: ${escapeHtml(scannedAt)}" style="display:grid;grid-template-columns:${gridCols};gap:4px;align-items:center;padding:7px 4px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.018);">
                     <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(record.name)}</b><small style="display:block;color:#b8b8b8;white-space:nowrap;">${escapeHtml(record.world)} · <b>${escapeHtml(level)} lvl</b></small></span>
-                    <span>${statusBadge(getEffectiveActivityStatus(record, 'calendar'), isActivityApplicable('calendar', numericLevel), ACTIVITY_MIN_LEVEL.calendar)}</span>
-                    <span>${statusBadge(getEffectiveActivityStatus(record, 'goodDeed'), isActivityApplicable('goodDeed', numericLevel), ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</span>
-                    <span>${statusBadge(getEffectiveActivityStatus(record, 'elite3'), isActivityApplicable('elite3', numericLevel), ACTIVITY_MIN_LEVEL.elite3)}</span>
+                    ${cellsHtml}
                 </div>`;
             })
                 .join('')
-            : '<div style="padding:8px;color:#aaa;">Brak zapisanych wyników dla tego filtra.</div>';
+            : `<div style="padding:8px;color:#aaa;">${hiddenDoneCount > 0 ? 'Wszystkie postacie dla tego filtra mają ukończone wybrane aktywności.' : 'Brak zapisanych wyników dla tego filtra.'}</div>`;
+
+        const customChipsHtml = cfgObj.customActivities.length
+            ? cfgObj.customActivities.map(rule => `
+                <span style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid rgba(255,255,255,.18);border-radius:3px;background:rgba(255,255,255,.05);font-size:11px;">
+                    <span><b>${escapeHtml(rule.label)}</b> <span style="color:#9a9a9a;">(${escapeHtml(rule.pattern)})</span></span>
+                    <button type="button" data-rp-rename-custom="${escapeHtml(rule.id)}" title="Zmień nazwę" style="background:none;border:none;color:#b8d4ff;cursor:pointer;font-size:11px;padding:0 2px;">✎</button>
+                    <button type="button" data-rp-del-custom="${escapeHtml(rule.id)}" title="Usuń" style="background:none;border:none;color:#f07070;cursor:pointer;font-weight:bold;padding:0 2px;">×</button>
+                </span>`).join('')
+            : '<span style="color:#888;font-size:11px;">Brak własnych aktywności (np. Questy).</span>';
+
+        const discoveredCats = Array.from(new Set(discovered.map(d => d.category).filter(Boolean)));
+        const discoveredOptsHtml = ['<option value="">— wybierz kategorię lub aktywność —</option>']
+            .concat(discoveredCats.map(cat => `<option value="${escapeHtml(cat)}">[Kategoria] ${escapeHtml(cat)}</option>`))
+            .concat(discovered.map(d => {
+                const label = d.category ? `${d.name} [${d.category}]` : d.name;
+                return `<option value="${escapeHtml(d.name)}">${escapeHtml(label)}</option>`;
+            }))
+            .join('');
 
         container.innerHTML = `
             <div class="rp-card">
@@ -7672,16 +7867,33 @@
                     <button type="button" class="rp-btn" data-rp-scan ${activeScan ? 'disabled' : ''}>${activeScan ? 'Zczytywanie...' : 'Zczytaj ten świat'}</button>
                 </div>
                 <div style="color:#aaa;font-size:11px;">Przy każdym logowaniu lub relogowaniu skanowane są wszystkie postacie dostępne na aktualnym świecie. Przycisk pozwala ponowić skan ręcznie.</div>
-                <div style="color:#888;font-size:10px;">Relog: trzy małe paski oznaczają kalendarz, dobry uczynek i elitę III (zielony = zrobione, czerwony = do zrobienia, szary = brak danych).</div>
+                <div style="color:#888;font-size:10px;">Paski na relogu / belce / stronie głównej odpowiadają kolejności wybranych aktywności (zielony = zrobione, pomarańczowy = w trakcie, czerwony = do zrobienia, szary = brak danych).</div>
                 <label class="rp-check-row" style="margin-top:6px;">
                     <input type="checkbox" id="rp-calendar-topbar-relog" ${isTopbarRelogEnabled() ? 'checked' : ''}>
                     <span>Pokazuj pasek postaci na górnej belce (szybki relog)</span>
                 </label>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-act-hide-done" ${cfgObj.hideDone ? 'checked' : ''}>
+                    <span>Ukryj po zakończeniu (ukrywa ukończone postacie z listy i paski na awatarach)</span>
+                </label>
+                <div class="rp-sep"></div>
+                <div style="font-size:11px;color:#ccc;margin-bottom:4px;"><b>Śledzone aktywności:</b></div>
+                <div class="rp-row" style="gap:12px;">
+                    <label class="rp-check-row"><input type="checkbox" id="rp-act-track-cal" ${cfgObj.trackCalendar ? 'checked' : ''}><span>Kalendarz</span></label>
+                    <label class="rp-check-row"><input type="checkbox" id="rp-act-track-deed" ${cfgObj.trackGoodDeed ? 'checked' : ''}><span>Dobre uczynki</span></label>
+                    <label class="rp-check-row"><input type="checkbox" id="rp-act-track-e3" ${cfgObj.trackElite3 ? 'checked' : ''}><span>Elita III</span></label>
+                </div>
+                <div class="rp-row" style="margin-top:4px;gap:6px;flex-wrap:wrap;">${customChipsHtml}</div>
+                <div class="rp-row" style="margin-top:6px;gap:4px;">
+                    <select id="rp-act-discovered" style="max-width:195px;">${discoveredOptsHtml}</select>
+                    <input type="text" id="rp-act-custom-label" placeholder="Nazwa (np. Questy)" style="width:115px;">
+                    <input type="text" id="rp-act-custom-pattern" placeholder="Fraza (np. quest)" style="width:115px;">
+                    <button type="button" class="rp-btn secondary" id="rp-act-add-custom">Dodaj</button>
+                </div>
                 <div class="rp-row" style="margin-top:7px;">
                     <span>Postacie: <b>${records.length}</b></span>
-                    <span>Kalendarz: <b>${calendarCount}</b></span>
-                    <span>Dobre uczynki: <b>${deedCount}</b></span>
-                    <span>Elita III: <b>${elite3Count}</b></span>
+                    ${summaryCountsHtml}
+                    ${hiddenDoneCount > 0 ? `<span style="color:#888;font-size:11px;">(ukryto: ${hiddenDoneCount})</span>` : ''}
                 </div>
                 <div class="rp-sep"></div>
                 <div data-rp-progress style="min-height:16px;color:#b9d6a8;font-size:11px;">${escapeHtml(activeScan?.status || lastScanStatus || readError)}</div>
@@ -7692,8 +7904,8 @@
                     <select id="rp-calendar-world-filter">${worldOptions}</select>
                     <button type="button" class="rp-btn danger" data-rp-clear>${clearLabel}</button>
                 </div>
-                <div style="display:grid;grid-template-columns:minmax(72px,1fr) 58px 58px 58px;gap:4px;padding:5px 4px 6px;font-weight:bold;color:#ddd;text-align:center;border-bottom:1px solid rgba(255,255,255,.12);">
-                    <span style="text-align:left;">Postać / świat</span><span>Kalendarz</span><span>Uczynek</span><span>Elita III</span>
+                <div style="display:grid;grid-template-columns:${gridCols};gap:4px;padding:5px 4px 6px;font-weight:bold;color:#ddd;text-align:center;border-bottom:1px solid rgba(255,255,255,.12);">
+                    <span style="text-align:left;">Postać / świat</span>${headerColsHtml}
                 </div>
                 ${rowsHtml}
             </div>`;
@@ -7705,6 +7917,80 @@
         if (topbarToggle) topbarToggle.addEventListener('change', () => {
             setTopbarRelogEnabled(topbarToggle.checked);
             refreshTopbarRelog();
+        });
+
+        const bindActChk = (selector, prop) => {
+            const el = container.querySelector(selector);
+            if (!el) return;
+            el.addEventListener('change', () => {
+                const next = loadActivityCfg();
+                next[prop] = el.checked;
+                saveActivityCfg(next);
+                refreshRelogAvatarDecorations();
+                renderPane(container);
+            });
+        };
+        bindActChk('#rp-act-hide-done', 'hideDone');
+        bindActChk('#rp-act-track-cal', 'trackCalendar');
+        bindActChk('#rp-act-track-deed', 'trackGoodDeed');
+        bindActChk('#rp-act-track-e3', 'trackElite3');
+
+        const discSel = container.querySelector('#rp-act-discovered');
+        const labelInput = container.querySelector('#rp-act-custom-label');
+        const patternInput = container.querySelector('#rp-act-custom-pattern');
+        if (discSel && labelInput && patternInput) {
+            discSel.addEventListener('change', () => {
+                if (!discSel.value) return;
+                labelInput.value = discSel.value;
+                patternInput.value = discSel.value;
+            });
+        }
+
+        const addCustomBtn = container.querySelector('#rp-act-add-custom');
+        if (addCustomBtn && labelInput && patternInput) {
+            addCustomBtn.addEventListener('click', () => {
+                const pattern = patternInput.value.trim();
+                const label = labelInput.value.trim() || pattern;
+                if (!pattern) return;
+                const next = loadActivityCfg();
+                next.customActivities.push({
+                    id: `custom_${Date.now().toString(36)}`,
+                    label,
+                    pattern
+                });
+                saveActivityCfg(next);
+                scheduleCurrentCharacterRefresh(80);
+                refreshRelogAvatarDecorations();
+                renderPane(container);
+            });
+        }
+
+        container.querySelectorAll('[data-rp-rename-custom]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-rp-rename-custom');
+                const next = loadActivityCfg();
+                const rule = next.customActivities.find(r => r.id === id);
+                if (!rule) return;
+                const newLabel = W.prompt('Nowa nazwa aktywności:', rule.label || rule.pattern);
+                if (newLabel === null) return;
+                const trimmed = newLabel.trim();
+                if (!trimmed) return;
+                rule.label = trimmed;
+                saveActivityCfg(next);
+                refreshRelogAvatarDecorations();
+                renderPane(container);
+            });
+        });
+
+        container.querySelectorAll('[data-rp-del-custom]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-rp-del-custom');
+                const next = loadActivityCfg();
+                next.customActivities = next.customActivities.filter(r => r.id !== id);
+                saveActivityCfg(next);
+                refreshRelogAvatarDecorations();
+                renderPane(container);
+            });
         });
 
         const worldFilter = container.querySelector('#rp-calendar-world-filter');
