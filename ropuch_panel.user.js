@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.1
+// @version      1.9.4
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.1';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.1 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.4';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.4 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -7121,9 +7121,12 @@
                 filter: grayscale(65%) brightness(0.88);
                 transition: filter 0.12s ease;
             }
-            .rp-topbar-relog .rp-topbar-char:hover .img-avatar-correct,
-            .rp-topbar-relog .rp-topbar-char.rp-current .img-avatar-correct {
+            .rp-topbar-relog .rp-topbar-char:hover .img-avatar-correct {
                 filter: none;
+            }
+            .rp-topbar-relog .rp-topbar-char.rp-current .img-avatar-correct {
+                filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.85)) drop-shadow(0 0 2px rgba(255, 255, 255, 0.45));
+                transform: translateY(-3px);
             }
             .rp-topbar-relog .rp-topbar-char.rp-current {
                 cursor: default;
@@ -7437,25 +7440,30 @@
                 .rp-portal-statusbars {
                     position: absolute;
                     z-index: 5;
-                    bottom: 6px;
+                    bottom: 4px;
                     left: 50%;
                     transform: translateX(-50%);
-                    width: 32px;
-                    height: 6px;
+                    width: 44px;
+                    height: 10px;
+                    padding: 1px 2px;
+                    background: rgba(12, 10, 8, 0.82);
+                    border: 1px solid rgba(0, 0, 0, 0.95);
+                    border-radius: 3px;
+                    box-sizing: border-box;
+                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
                     display: flex;
+                    align-items: center;
                     justify-content: center;
                     gap: 2px;
                     pointer-events: none;
                 }
                 .rp-portal-statusbars span {
                     display: block;
-                    flex: 0 0 9px;
-                    width: 9px;
+                    flex: 1;
                     height: 6px;
-                    border: 1px solid #080808;
+                    border: 1px solid rgba(0, 0, 0, 0.85);
                     border-radius: 2px;
                     box-sizing: border-box;
-                    box-shadow: 0 0 2px rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.9);
                 }
             `;
             (document.head || document.documentElement).appendChild(st);
