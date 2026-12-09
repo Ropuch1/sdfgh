@@ -1,15 +1,13 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.7.9
+// @version      1.9.1
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @match        http*://*.margonem.pl/*
 // @match        http*://*.margonem.com/*
-// @exclude      http*://margonem.*/*
-// @exclude      http*://www.margonem.*/*
 // @exclude      http*://forum.margonem.*/*
 // @exclude      http*://commons.margonem.*/*
 // @exclude      http*://dev-commons.margonem.*/*
@@ -27,10 +25,11 @@
     'use strict';
 
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.7.9';
-    console.info('[RopuchAddons] Panel Dodatków v1.7.9 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.1';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.1 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -519,6 +518,7 @@
 // =============================================================================
 (function () {
     'use strict';
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
 
     // Natychmiastowe ukrycie pływającego okna Lootloga (brak mignięcia na starcie i po relogu)
     try {
@@ -2876,6 +2876,7 @@
     'use strict';
 
     const uw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (uw.__TP_BOSS_ICONS_LOADED__) return;
     uw.__TP_BOSS_ICONS_LOADED__ = true;
 
@@ -4983,6 +4984,7 @@
     'use strict';
 
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     const STORAGE_KEY = 'margo_npc_frame_cfg_v1';
     const BTN_POS_KEY = 'margo_npc_frame_btn_pos_v1';
 
@@ -5446,6 +5448,7 @@
     'use strict';
 
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     const STORAGE_KEY = 'margo_salvage_autofiller_cfg_v1';
     const MAX_SLOTS = 25;
 
@@ -6151,6 +6154,22 @@
     let lastTriggerEvent = { type: '', at: 0, timestamp: '' };
     let pendingFollowupVerify = null;
 
+    function queueFollowupVerify(field, retries = 2, initialDeedDone = null) {
+        if (!pendingFollowupVerify) {
+            pendingFollowupVerify = {
+                fields: new Set([field]),
+                retries,
+                initialDeedDone
+            };
+            return;
+        }
+        pendingFollowupVerify.fields.add(field);
+        pendingFollowupVerify.retries = Math.max(pendingFollowupVerify.retries, retries);
+        if (field === 'goodDeed' && typeof initialDeedDone === 'number' && pendingFollowupVerify.initialDeedDone == null) {
+            pendingFollowupVerify.initialDeedDone = initialDeedDone;
+        }
+    }
+
     function getCurrentHeroRecord() {
         const heroId = W.Engine?.hero?.d?.id;
         if (!heroId) return null;
@@ -6213,12 +6232,15 @@
                 deedDayStartDone = goodDeedDone;
             }
         }
+        const effectiveCalendar = (existingRecord && getEffectiveActivityStatus(existingRecord, 'calendar', now) === true)
+            ? true
+            : calendar;
         const record = {
             id,
             name: String(charData.nick || `Postać ${id}`),
             level: Number(charData.lvl) || null,
             world: String(charData.world || ''),
-            calendar,
+            calendar: effectiveCalendar,
             goodDeed,
             goodDeedDone,
             goodDeedTotal,
@@ -6752,17 +6774,21 @@
                     if (pendingFollowupVerify && saved) {
                         const updatedRecord = getCurrentHeroRecord();
                         const level = getCurrentHeroLevel(updatedRecord);
-                        const field = pendingFollowupVerify.field;
-                        const deedProgressed = field === 'goodDeed' &&
-                            updatedRecord &&
-                            typeof pendingFollowupVerify.initialDeedDone === 'number' &&
-                            typeof updatedRecord.goodDeedDone === 'number' &&
-                            updatedRecord.goodDeedDone > pendingFollowupVerify.initialDeedDone;
-                        if (!isFieldPending(updatedRecord, field, level) || deedProgressed) {
+                        for (const field of Array.from(pendingFollowupVerify.fields)) {
+                            const deedProgressed = field === 'goodDeed' &&
+                                updatedRecord &&
+                                typeof pendingFollowupVerify.initialDeedDone === 'number' &&
+                                typeof updatedRecord.goodDeedDone === 'number' &&
+                                updatedRecord.goodDeedDone > pendingFollowupVerify.initialDeedDone;
+                            if (!isFieldPending(updatedRecord, field, level) || deedProgressed) {
+                                pendingFollowupVerify.fields.delete(field);
+                            }
+                        }
+                        if (pendingFollowupVerify.fields.size === 0) {
                             pendingFollowupVerify = null;
                         } else if (pendingFollowupVerify.retries > 0) {
                             pendingFollowupVerify.retries -= 1;
-                            scheduleCurrentCharacterRefresh(1700);
+                            scheduleCurrentCharacterRefresh(1500);
                         } else {
                             pendingFollowupVerify = null;
                         }
@@ -6861,9 +6887,19 @@
                 const level = getCurrentHeroLevel(currentRecord);
                 if (methodName === 'on_rewards_calendar') {
                     if (isFieldPending(currentRecord, 'calendar', level)) {
-                        const isTodayOpened = Boolean(W.Engine?.rewardsCalendar?.wnd?.$?.find?.('.day.today .reward.is-open')?.length);
-                        if (isTodayOpened) {
+                        const checkCalendarOpened = () => Boolean(W.Engine?.rewardsCalendar?.wnd?.$?.find?.('.day.today .reward.is-open')?.length);
+                        if (checkCalendarOpened()) {
                             markCurrentHeroCalendarDone('kalendarz');
+                        } else {
+                            setTimeout(() => {
+                                if (checkCalendarOpened()) {
+                                    markCurrentHeroCalendarDone('kalendarz');
+                                }
+                            }, 120);
+                            setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
+                            queueFollowupVerify('calendar', 2);
+                            recordActivityTrigger('on_rewards_calendar', 'Zdarzenie kalendarza (on_rewards_calendar)');
+                            scheduleCurrentCharacterRefresh(350);
                         }
                     }
                     return result;
@@ -6873,11 +6909,11 @@
                 }
                 if (isFieldPending(currentRecord, 'goodDeed', level)) {
                     setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
-                    pendingFollowupVerify = {
-                        field: 'goodDeed',
-                        retries: 4,
-                        initialDeedDone: typeof currentRecord?.goodDeedDone === 'number' ? currentRecord.goodDeedDone : null
-                    };
+                    queueFollowupVerify(
+                        'goodDeed',
+                        4,
+                        typeof currentRecord?.goodDeedDone === 'number' ? currentRecord.goodDeedDone : null
+                    );
                     recordActivityTrigger(methodName, `Zakończono zadanie (${methodName})`);
                     scheduleCurrentCharacterRefresh(350);
                 }
@@ -6897,7 +6933,7 @@
             const level = getCurrentHeroLevel(currentRecord);
             if (isFieldPending(currentRecord, 'elite3', level)) {
                 setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
-                pendingFollowupVerify = { field: 'elite3', retries: 2 };
+                queueFollowupVerify('elite3', 2);
                 recordActivityTrigger('endBattle', 'Zakończono walkę (endBattle)');
                 scheduleCurrentCharacterRefresh(250);
             }
@@ -6982,7 +7018,24 @@
         return value === true ? '#55d66b' : value === false ? '#f05252' : '#777';
     }
 
+    const TOPBAR_RELOG_KEY = 'rp-calendar-topbar-relog-v1';
+    let topbarSelectedWorld = null;
+
+    function isTopbarRelogEnabled() {
+        try {
+            const raw = localStorage.getItem(TOPBAR_RELOG_KEY);
+            return raw === null ? true : raw === '1';
+        } catch (_) {
+            return true;
+        }
+    }
+
+    function setTopbarRelogEnabled(val) {
+        try { localStorage.setItem(TOPBAR_RELOG_KEY, val ? '1' : '0'); } catch (_) {}
+    }
+
     function getRelogCharacter(avatar) {
+        if (avatar && avatar.__rpCharData) return avatar.__rpCharData;
         const group = avatar.closest('.relogger__char-group[data-world]');
         const engine = W.Engine;
         const list = engine?.characterList?.getList?.();
@@ -7003,12 +7056,14 @@
         const style = document.createElement('style');
         style.id = 'rp-calendar-avatar-status-css';
         style.textContent = `
-            .relogger-window .relogger__one-character.rp-calendar-avatar-status {
+            .relogger-window .relogger__one-character.rp-calendar-avatar-status,
+            .rp-topbar-relog .rp-topbar-char.rp-calendar-avatar-status {
                 position: relative !important;
                 overflow: visible !important;
                 box-shadow: none !important;
             }
-            .relogger-window .rp-calendar-avatar-statusbars {
+            .relogger-window .rp-calendar-avatar-statusbars,
+            .rp-topbar-relog .rp-calendar-avatar-statusbars {
                 position: absolute;
                 z-index: 4;
                 bottom: -6px;
@@ -7021,7 +7076,8 @@
                 gap: 1px;
                 pointer-events: none;
             }
-            .relogger-window .rp-calendar-avatar-statusbars span {
+            .relogger-window .rp-calendar-avatar-statusbars span,
+            .rp-topbar-relog .rp-calendar-avatar-statusbars span {
                 display: block;
                 flex: 1;
                 height: 6px;
@@ -7029,6 +7085,71 @@
                 border-radius: 2px;
                 box-sizing: border-box;
                 box-shadow: 0 0 2px rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.9);
+            }
+            .rp-topbar-relog {
+                position: absolute;
+                top: 50%;
+                height: 32px;
+                margin-top: -17px;
+                z-index: 5;
+                display: flex;
+                align-items: center;
+                gap: 2px;
+                pointer-events: auto;
+                user-select: none;
+            }
+            .rp-topbar-relog .rp-topbar-chars {
+                display: flex;
+                align-items: center;
+                gap: 2px;
+                height: 28px;
+            }
+            .rp-topbar-relog .rp-topbar-char,
+            .rp-topbar-relog .rp-topbar-char:hover {
+                width: 32px !important;
+                height: 28px !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                top: 0 !important;
+                transform: none !important;
+                vertical-align: top !important;
+                cursor: pointer;
+                flex-shrink: 0;
+                transition: none !important;
+            }
+            .rp-topbar-relog .rp-topbar-char .img-avatar-correct {
+                filter: grayscale(65%) brightness(0.88);
+                transition: filter 0.12s ease;
+            }
+            .rp-topbar-relog .rp-topbar-char:hover .img-avatar-correct,
+            .rp-topbar-relog .rp-topbar-char.rp-current .img-avatar-correct {
+                filter: none;
+            }
+            .rp-topbar-relog .rp-topbar-char.rp-current {
+                cursor: default;
+                opacity: 1 !important;
+            }
+            .rp-topbar-relog .rp-topbar-dots {
+                width: 18px;
+                height: 28px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                cursor: pointer;
+                color: #e6dcc6;
+                font-size: 16px;
+                font-weight: 700;
+                line-height: 1;
+                text-shadow: 0 1px 2px #000;
+                border-radius: 3px;
+            }
+            .rp-topbar-relog .rp-topbar-dots:hover {
+                background: rgba(255, 255, 255, 0.12);
+                color: #fff;
+            }
+            .popup-menu .menu-item.rp-world-active {
+                filter: saturate(0.45) brightness(0.82);
+                box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
             }
         `;
         (document.head || document.documentElement).appendChild(style);
@@ -7074,7 +7195,137 @@
         tile.style.boxShadow = 'none';
     }
 
+    function positionTopbarRelog(bar) {
+        const content = bar.parentElement;
+        const hud = content?.querySelector('.hud-container');
+        if (!content || !hud) return;
+        const contentRect = content.getBoundingClientRect();
+        const hudRect = hud.getBoundingClientRect();
+        if (!contentRect.width || !hudRect.width) return;
+        const zoom = Number(W.Engine?.zoomFactor) || (content.offsetWidth ? contentRect.width / content.offsetWidth : 1) || 1;
+        const left = (hudRect.right - contentRect.left) / zoom + 10;
+        bar.style.left = `${Math.round(left)}px`;
+    }
+
+    function refreshTopbarRelog() {
+        const existing = document.querySelector('.rp-topbar-relog');
+        const E = W.Engine;
+        if (!isTopbarRelogEnabled() || !E?.allInit) {
+            if (existing) existing.remove();
+            return;
+        }
+
+        const topContent = document.querySelector('.top.positioner .content');
+        const list = E.characterList?.getList?.();
+        if (!topContent || !Array.isArray(list) || !list.length) return;
+
+        installRelogAvatarStyles();
+        const currentWorld = E.worldConfig?.getWorldName?.() || '';
+        const worlds = Array.from(new Set(list.map(c => c.world).filter(Boolean)));
+        if (!topbarSelectedWorld || !worlds.includes(topbarSelectedWorld)) {
+            topbarSelectedWorld = currentWorld && worlds.includes(currentWorld) ? currentWorld : (worlds[0] || '');
+        }
+
+        const chars = list
+            .filter(c => String(c.world) === String(topbarSelectedWorld))
+            .slice()
+            .sort((a, b) => a.lvl - b.lvl || a.nick.localeCompare(b.nick));
+
+        let records = [];
+        try { records = getRecords(); } catch (_) {}
+
+        let bar = existing;
+        if (!bar || bar.parentElement !== topContent) {
+            if (existing) existing.remove();
+            bar = document.createElement('div');
+            bar.className = 'rp-topbar-relog';
+            bar.innerHTML = `
+                <div class="rp-topbar-chars"></div>
+                <div class="rp-topbar-dots" title="Światy / Wyloguj">⋮</div>
+            `;
+            bar.querySelector('.rp-topbar-dots').addEventListener('click', (e) => {
+                const eng = W.Engine;
+                const charList = eng?.characterList?.getList?.() || [];
+                const worldList = Array.from(new Set(charList.map(c => c.world).filter(Boolean)));
+                if (typeof eng?.interface?.showPopupMenu === 'function') {
+                    const menu = worldList.map((w) => [
+                        w.charAt(0).toUpperCase() + w.slice(1),
+                        () => {
+                            topbarSelectedWorld = w;
+                            refreshTopbarRelog();
+                        },
+                        w === topbarSelectedWorld ? { button: { cls: 'rp-world-active' } } : undefined
+                    ]);
+                    menu.push([
+                        '<span style="color:#f04848;">Wyloguj</span>',
+                        () => {
+                            if (typeof eng.changePlayer?.logout === 'function') {
+                                eng.changePlayer.logout();
+                            } else if (typeof W._g === 'function' && !eng.logOff) {
+                                W._g('logoff&a=start');
+                            }
+                        }
+                    ]);
+                    eng.interface.showPopupMenu(menu, e, { header: 'Światy' });
+                }
+            });
+            topContent.appendChild(bar);
+        }
+
+        const charsWrap = bar.querySelector('.rp-topbar-chars');
+        const renderKey = `${topbarSelectedWorld}|${chars.map(c => c.id).join(',')}`;
+        if (charsWrap.dataset.renderKey !== renderKey) {
+            charsWrap.dataset.renderKey = renderKey;
+            charsWrap.innerHTML = '';
+
+            chars.forEach((charData) => {
+                const isCurrent = Number(E.hero?.d?.id) === Number(charData.id);
+                let avatar = null;
+                if (typeof E.characterList?.createCharacterAvatar === 'function') {
+                    avatar = E.characterList.createCharacterAvatar(charData, {
+                        cssClass: isCurrent ? 'rp-topbar-char rp-current' : 'rp-topbar-char',
+                        currentDisabled: false,
+                        onClickCallback: () => {
+                            if (Number(E.hero?.d?.id) === Number(charData.id)) return;
+                            if (!E.changePlayer && typeof E.interface?.initChangePlayer === 'function') {
+                                E.interface.initChangePlayer();
+                                E.changePlayer?.closePanel?.();
+                            }
+                            if (typeof E.changePlayer?.changePlayer === 'function') {
+                                E.changePlayer.changePlayer(charData.id);
+                            } else if (typeof W._g === 'function') {
+                                W._g('logoff&a=start');
+                            }
+                        }
+                    });
+                }
+                if (!avatar) return;
+                avatar.__rpCharData = charData;
+                const record = records.find(item =>
+                    String(item.id) === String(charData.id) &&
+                    String(item.world).toLowerCase() === String(charData.world).toLowerCase()
+                ) || null;
+                applyRelogAvatarStatus(avatar, record, charData.lvl);
+                charsWrap.appendChild(avatar);
+            });
+        } else {
+            charsWrap.querySelectorAll('.rp-topbar-char').forEach((avatar) => {
+                const charData = avatar.__rpCharData;
+                if (!charData) return;
+                avatar.classList.toggle('rp-current', Number(E.hero?.d?.id) === Number(charData.id));
+                const record = records.find(item =>
+                    String(item.id) === String(charData.id) &&
+                    String(item.world).toLowerCase() === String(charData.world).toLowerCase()
+                ) || null;
+                applyRelogAvatarStatus(avatar, record, charData.lvl);
+            });
+        }
+
+        positionTopbarRelog(bar);
+    }
+
     function refreshRelogAvatarDecorations() {
+        refreshTopbarRelog();
         const avatars = document.querySelectorAll('.relogger-window .relogger__one-character');
         if (!avatars.length) return;
 
@@ -7132,6 +7383,8 @@
             `Elita III: <b style="color:${statusColor(e3Status, e3Ok)}">${statusText(e3Status, e3Ok, ACTIVITY_MIN_LEVEL.elite3)}</b>` +
             (record?.scannedAt ? `<br><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
 
+        if (avatar.__rpLastTip === tip) return;
+        avatar.__rpLastTip = tip;
         if (typeof W.$ === 'function' && typeof W.$.fn?.tip === 'function') {
             W.$(avatar).tip(tip);
         } else {
@@ -7171,14 +7424,188 @@
         discoveryObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
     }
 
+    function initMainPortalActivityBadges() {
+        const installPortalStyles = () => {
+            if (document.getElementById('rp-portal-activity-css')) return;
+            const st = document.createElement('style');
+            st.id = 'rp-portal-activity-css';
+            st.textContent = `
+                #charlist .charc,
+                #charlist .charcs {
+                    position: relative !important;
+                }
+                .rp-portal-statusbars {
+                    position: absolute;
+                    z-index: 5;
+                    bottom: 6px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    width: 32px;
+                    height: 6px;
+                    display: flex;
+                    justify-content: center;
+                    gap: 2px;
+                    pointer-events: none;
+                }
+                .rp-portal-statusbars span {
+                    display: block;
+                    flex: 0 0 9px;
+                    width: 9px;
+                    height: 6px;
+                    border: 1px solid #080808;
+                    border-radius: 2px;
+                    box-sizing: border-box;
+                    box-shadow: 0 0 2px rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.9);
+                }
+            `;
+            (document.head || document.documentElement).appendChild(st);
+        };
+
+        const getPortalRecordMap = () => {
+            const map = new Map();
+            let accounts = {};
+            try { accounts = getStoredAccounts(); } catch (_) {}
+            Object.values(accounts).forEach((rows) => {
+                if (!Array.isArray(rows)) return;
+                rows.forEach((rec) => {
+                    if (!rec || !rec.name || !rec.world) return;
+                    const key = `${String(rec.name).trim().toLowerCase()}::${String(rec.world).trim().toLowerCase()}`;
+                    const prev = map.get(key);
+                    if (!prev || (Number(rec.scannedAt) || 0) > (Number(prev.scannedAt) || 0)) {
+                        map.set(key, rec);
+                    }
+                });
+            });
+            return map;
+        };
+
+        const decoratePortalCharacters = () => {
+            const charlist = document.getElementById('charlist');
+            if (!charlist) return;
+            const tiles = charlist.querySelectorAll('.charc, .charcs');
+            if (!tiles.length) return;
+
+            installPortalStyles();
+            const recordMap = getPortalRecordMap();
+
+            tiles.forEach((tile) => {
+                const cimg = tile.querySelector('.cimg');
+                if (!cimg) return;
+                if (!cimg.dataset.rpBaseTip) {
+                    cimg.dataset.rpBaseTip = cimg.getAttribute('tip') || '';
+                }
+                const baseTip = cimg.dataset.rpBaseTip;
+                if (!baseTip) return;
+
+                const nick = baseTip.match(/<b>([^<]+)<\/b>/i)?.[1]?.trim() || '';
+                const world = baseTip.match(/(?:World|Świat)\s*:\s*([^<\n]+)/i)?.[1]?.trim() || '';
+                const lvl = Number(baseTip.match(/(?:Lvl|Poziom)\s*:\s*(\d+)/i)?.[1] || tile.querySelector('.clvl')?.textContent?.trim() || 0) || null;
+                if (!nick || !world) return;
+
+                const record = recordMap.get(`${nick.toLowerCase()}::${world.toLowerCase()}`) || null;
+                const effectiveLevel = Number(lvl) || Number(record?.level) || null;
+
+                let barsWrap = tile.querySelector(':scope > .rp-portal-statusbars');
+                if (!barsWrap) {
+                    barsWrap = document.createElement('span');
+                    barsWrap.className = 'rp-portal-statusbars';
+                    barsWrap.innerHTML = '<span></span><span></span><span></span>';
+                    tile.appendChild(barsWrap);
+                }
+
+                const calStatus = getEffectiveActivityStatus(record, 'calendar');
+                const deedStatus = getEffectiveActivityStatus(record, 'goodDeed');
+                const e3Status = getEffectiveActivityStatus(record, 'elite3');
+                const deedOrange = isDeedOrange(record);
+                const deedLimit = isDeedLimitReached(record);
+
+                const fields = [
+                    ['calendar', calStatus, false],
+                    ['goodDeed', deedLimit ? true : deedStatus, deedOrange],
+                    ['elite3', e3Status, false]
+                ];
+                const bars = barsWrap.querySelectorAll(':scope > span');
+                fields.forEach(([field, val, isOrange], idx) => {
+                    if (!bars[idx]) return;
+                    const applicable = isActivityApplicable(field, effectiveLevel);
+                    bars[idx].style.background = statusColor(val, applicable, isOrange);
+                    bars[idx].style.opacity = applicable ? '1' : '0.35';
+                });
+
+                const calOk = isActivityApplicable('calendar', effectiveLevel);
+                const deedOk = isActivityApplicable('goodDeed', effectiveLevel);
+                const e3Ok = isActivityApplicable('elite3', effectiveLevel);
+                const deedMeta = record ? {
+                    done: record.goodDeedDone,
+                    total: record.goodDeedTotal,
+                    doneToday: getDeedDoneToday(record),
+                    limitHit: deedLimit
+                } : null;
+
+                const statusLines =
+                    `<br />Kalendarz: <b style="color:${statusColor(calStatus, calOk)}">${statusText(calStatus, calOk, ACTIVITY_MIN_LEVEL.calendar)}</b>` +
+                    `<br />Dobry uczynek: <b style="color:${statusColor(deedLimit ? true : deedStatus, deedOk, deedOrange)}">${statusText(deedStatus, deedOk, ACTIVITY_MIN_LEVEL.goodDeed, deedMeta)}</b>` +
+                    `<br />Elita III: <b style="color:${statusColor(e3Status, e3Ok)}">${statusText(e3Status, e3Ok, ACTIVITY_MIN_LEVEL.elite3)}</b>` +
+                    (record?.scannedAt ? `<br /><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
+
+                cimg.setAttribute('tip', baseTip + statusLines);
+            });
+        };
+
+        const start = () => {
+            decoratePortalCharacters();
+            const charlist = document.getElementById('charlist');
+            if (charlist && typeof MutationObserver === 'function') {
+                let scheduled = false;
+                const obs = new MutationObserver(() => {
+                    if (scheduled) return;
+                    scheduled = true;
+                    requestAnimationFrame(() => {
+                        scheduled = false;
+                        decoratePortalCharacters();
+                    });
+                });
+                obs.observe(charlist, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+            }
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', start, { once: true });
+        } else {
+            start();
+        }
+    }
+
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) {
+        initMainPortalActivityBadges();
+        return;
+    }
+
     if (document.documentElement) observeRelogWindow();
     else document.addEventListener('DOMContentLoaded', observeRelogWindow, { once: true });
+
+    window.addEventListener('resize', () => {
+        const updatePos = () => {
+            const bar = document.querySelector('.rp-topbar-relog');
+            if (bar) positionTopbarRelog(bar);
+        };
+        requestAnimationFrame(updatePos);
+        setTimeout(updatePos, 80);
+    });
+
+    const topbarInitTimer = setInterval(() => {
+        if (!W.Engine?.allInit) return;
+        const list = W.Engine?.characterList?.getList?.();
+        if (!Array.isArray(list) || !list.length) return;
+        clearInterval(topbarInitTimer);
+        refreshTopbarRelog();
+    }, 500);
 
     document.addEventListener('mouseover', event => {
         const target = event.target;
         if (!target || typeof target.closest !== 'function') return;
-        const avatar = target.closest('.relogger__one-character');
-        if (!avatar || !avatar.closest('.relogger-window')) return;
+        const avatar = target.closest('.relogger__one-character, .rp-topbar-char');
+        if (!avatar || (!avatar.closest('.relogger-window') && !avatar.closest('.rp-topbar-relog'))) return;
         updateRelogTooltip(avatar);
     }, true);
 
@@ -7238,6 +7665,10 @@
                 </div>
                 <div style="color:#aaa;font-size:11px;">Przy każdym logowaniu lub relogowaniu skanowane są wszystkie postacie dostępne na aktualnym świecie. Przycisk pozwala ponowić skan ręcznie.</div>
                 <div style="color:#888;font-size:10px;">Relog: trzy małe paski oznaczają kalendarz, dobry uczynek i elitę III (zielony = zrobione, czerwony = do zrobienia, szary = brak danych).</div>
+                <label class="rp-check-row" style="margin-top:6px;">
+                    <input type="checkbox" id="rp-calendar-topbar-relog" ${isTopbarRelogEnabled() ? 'checked' : ''}>
+                    <span>Pokazuj pasek postaci na górnej belce (szybki relog)</span>
+                </label>
                 <div class="rp-row" style="margin-top:7px;">
                     <span>Postacie: <b>${records.length}</b></span>
                     <span>Kalendarz: <b>${calendarCount}</b></span>
@@ -7261,6 +7692,12 @@
 
         const scanButton = container.querySelector('[data-rp-scan]');
         if (scanButton) scanButton.addEventListener('click', startWorldScan);
+
+        const topbarToggle = container.querySelector('#rp-calendar-topbar-relog');
+        if (topbarToggle) topbarToggle.addEventListener('change', () => {
+            setTopbarRelogEnabled(topbarToggle.checked);
+            refreshTopbarRelog();
+        });
 
         const worldFilter = container.querySelector('#rp-calendar-world-filter');
         if (worldFilter) worldFilter.addEventListener('change', () => {
@@ -7344,6 +7781,7 @@
     'use strict';
 
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     const STORAGE_KEY = 'margo_fog_light_cfg_v1';
 
     let cfg = {
@@ -7555,6 +7993,7 @@
     'use strict';
 
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     const STORAGE_KEY = 'margo_bonus_guard_cfg_v1';
 
     const ITEM_CATEGORY_BY_CL = {
@@ -8506,6 +8945,7 @@
     'use strict';
 
     const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+    if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     const STORAGE_KEY = 'margo_reminder_cfg_v1';
 
     const DEFAULT_CFG = {
@@ -8727,6 +9167,80 @@
                 color: #9a9a9a;
                 padding: 4px 2px;
             }
+            .rp-expired-modal {
+                position: fixed;
+                z-index: 15;
+                min-width: 240px;
+                max-width: 320px;
+                background: rgba(12, 12, 14, 0.94);
+                border: 1px solid #969696;
+                border-radius: 5px;
+                box-shadow: 0 4px 18px rgba(0, 0, 0, 0.75), 0 0 0 1px #0c0c0c, inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+                color: #e6e6e6;
+                font-family: Arial, Tahoma, sans-serif;
+                user-select: none;
+            }
+            .rp-expired-body {
+                padding: 10px 12px 12px 12px;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 10px;
+            }
+            .rp-expired-desc {
+                font-size: 12px;
+                color: #dcdcdc;
+                text-align: center;
+                line-height: 1.35;
+            }
+            .rp-expired-grid {
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: center;
+                gap: 6px;
+                max-width: 280px;
+                max-height: 180px;
+                overflow-y: auto;
+                padding: 4px;
+            }
+            .rp-expired-slot {
+                position: relative;
+                width: 34px;
+                height: 34px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                background: rgba(0, 0, 0, 0.55);
+                border: 1px solid #5a5a5a;
+                border-radius: 3px;
+                box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+                overflow: hidden;
+            }
+            .rp-expired-slot .item {
+                position: relative !important;
+                left: 0 !important;
+                top: 0 !important;
+                margin: 0 !important;
+            }
+            .rp-expired-btn {
+                width: 100%;
+                padding: 5px 12px;
+                background: linear-gradient(180deg, #3c3c3c 0%, #232323 100%);
+                border: 1px solid #6e6e6e;
+                border-radius: 3px;
+                color: #f0f0f0;
+                font-size: 12px;
+                font-weight: 600;
+                cursor: pointer;
+            }
+            .rp-expired-btn:hover:not(:disabled) {
+                filter: brightness(1.15);
+                border-color: #9a9a9a;
+            }
+            .rp-expired-btn:disabled {
+                opacity: 0.6;
+                cursor: default;
+            }
         `;
         document.head.appendChild(st);
     }
@@ -8754,17 +9268,96 @@
         return btn.classList.contains('widget-notification');
     }
 
+    let expiredModalEl = null;
+
+    function closeExpiredPreview() {
+        if (expiredModalEl) {
+            expiredModalEl.remove();
+            expiredModalEl = null;
+        }
+    }
+
     function destroyExpiredItems(items) {
         if (isDestroying || !items.length) return;
         const sendCmd = W._g;
         if (typeof sendCmd !== 'function') return;
 
-        const runDestroy = () => {
+        closeExpiredPreview();
+        injectStyles();
+
+        const modal = document.createElement('div');
+        modal.className = 'rp-expired-modal';
+        modal.innerHTML = `
+            <div class="rp-reminder-head">
+                <span class="rp-reminder-title">Wygasłe przedmioty</span>
+                <button type="button" class="rp-reminder-close" title="Zamknij">×</button>
+            </div>
+            <div class="rp-expired-body">
+                <div class="rp-expired-desc">Wygasłe przedmioty do usunięcia (${items.length}):</div>
+                <div class="rp-expired-grid"></div>
+                <button type="button" class="rp-expired-btn">Usuń wszystkie (${items.length})</button>
+            </div>
+        `;
+
+        const grid = modal.querySelector('.rp-expired-grid');
+        const E = W.Engine;
+
+        items.forEach((item) => {
+            const slot = document.createElement('div');
+            slot.className = 'rp-expired-slot';
+
+            let rendered = false;
+            if (E?.items?.createViewIcon && item.id) {
+                try {
+                    const view = E.items.createViewIcon(item.id);
+                    const node = view && view[0] && (view[0][0] || view[0]);
+                    if (node && node.nodeType === 1) {
+                        node.style.position = 'relative';
+                        node.style.left = '0';
+                        node.style.top = '0';
+                        node.style.margin = '0';
+                        slot.appendChild(node);
+                        rendered = true;
+                    }
+                } catch (_) {}
+            }
+
+            if (!rendered) {
+                const label = document.createElement('span');
+                label.style.fontSize = '10px';
+                label.style.color = '#ccc';
+                label.style.textAlign = 'center';
+                label.textContent = (item.name || '?').slice(0, 4);
+                slot.title = item.name || 'Przedmiot';
+                slot.appendChild(label);
+            }
+
+            slot.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            });
+            slot.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            });
+
+            grid.appendChild(slot);
+        });
+
+        modal.querySelector('.rp-reminder-close').addEventListener('click', closeExpiredPreview);
+
+        const confirmBtn = modal.querySelector('.rp-expired-btn');
+        confirmBtn.addEventListener('click', () => {
+            if (isDestroying) return;
             isDestroying = true;
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = 'Usuwanie...';
+
             let idx = 0;
             const step = () => {
                 if (idx >= items.length) {
                     isDestroying = false;
+                    closeExpiredPreview();
                     setTimeout(updateReminderWindow, 250);
                     return;
                 }
@@ -8775,20 +9368,19 @@
                 setTimeout(step, 120);
             };
             step();
-        };
+        });
 
-        if (typeof W.askAlert === 'function') {
-            W.askAlert({
-                q: `Czy na pewno chcesz bezpowrotnie zniszczyć nieaktywne przedmioty (${items.length})?`,
-                clb: runDestroy,
-                m: 'yesno4'
-            });
-        } else {
-            runDestroy();
-        }
+        document.body.appendChild(modal);
+        const w = modal.offsetWidth || 260;
+        const h = modal.offsetHeight || 160;
+        modal.style.left = `${Math.max(8, Math.round((window.innerWidth - w) / 2))}px`;
+        modal.style.top = `${Math.max(8, Math.round((window.innerHeight - h) / 2))}px`;
+
+        makeDraggable(modal, modal.querySelector('.rp-reminder-head'), false);
+        expiredModalEl = modal;
     }
 
-    function makeDraggable(wnd, handle) {
+    function makeDraggable(wnd, handle, savePos = true) {
         let dragging = false;
         let startX = 0;
         let startY = 0;
@@ -8814,14 +9406,16 @@
             wnd.style.top = `${nextTop}px`;
             wnd.style.right = 'auto';
             wnd.style.bottom = 'auto';
-            cfg.posX = nextLeft;
-            cfg.posY = nextTop;
+            if (savePos) {
+                cfg.posX = nextLeft;
+                cfg.posY = nextTop;
+            }
         });
 
         document.addEventListener('mouseup', () => {
             if (!dragging) return;
             dragging = false;
-            saveCfg();
+            if (savePos) saveCfg();
         });
     }
 
@@ -8903,6 +9497,45 @@
         return !dayData.isOpened;
     }
 
+    function isFreePromoRecord(rec) {
+        if (!rec || rec.is_used) return false;
+        if (/free_item/i.test(String(rec.image || ''))) return true;
+        return Number(rec.price ?? 0) === 0;
+    }
+
+    function syncFreePromosFromNewsDom() {
+        const newsSection = document.querySelector('.news-for-you-section');
+        if (!newsSection) return;
+        const tiles = newsSection.querySelectorAll('.news-classic-tile');
+        if (!tiles.length) return;
+
+        let foundAnyFreeInDom = false;
+        tiles.forEach((tile) => {
+            const match = tile.className.match(/\bpromo-tile-id-(\d+)\b/);
+            if (!match) return;
+            const id = Number(match[1]);
+            const isUsed = tile.classList.contains('is-used');
+            const bgStyle = tile.querySelector('.tile-background')?.getAttribute('style') || '';
+            const isFreeTile = /free_item/i.test(bgStyle);
+
+            if (isFreeTile) {
+                foundAnyFreeInDom = true;
+                if (isUsed) {
+                    freePromoIds.delete(id);
+                } else {
+                    freePromoIds.add(id);
+                }
+            } else if (isUsed) {
+                freePromoIds.delete(id);
+            }
+        });
+
+        if (foundAnyFreeInDom || newsVerified) {
+            newsVerified = true;
+            noticeState.news = freePromoIds.size > 0;
+        }
+    }
+
     function updateReminderWindow() {
         const E = W.Engine;
         if (!cfg.enabled || dismissedForSession || !E?.allInit || !document.body) {
@@ -8920,14 +9553,16 @@
             silentCalendarCheckSent = false;
         }
 
+        syncFreePromosFromNewsDom();
+
         const claimed = getClaimedState();
         const nativeNewsNotice = hasWidgetNotice('.widget-button .news-icon, .widget-button .widget-news-icon', false);
-        if (cfg.showNews && !claimed.news && !newsVerified && !silentNewsCheckSent && nativeNewsNotice && typeof W._g === 'function') {
+        if (cfg.showNews && !newsVerified && !silentNewsCheckSent && (!claimed.news || nativeNewsNotice) && typeof W._g === 'function') {
             silentNewsCheckSent = true;
             pendingSilentNewsCheck = true;
             W._g('promotions&a=show');
         }
-        const newsActive = cfg.showNews && !claimed.news && newsVerified && noticeState.news;
+        const newsActive = cfg.showNews && newsVerified && noticeState.news && freePromoIds.size > 0;
 
         const expiredItems = cfg.showExpired ? getExpiredItems() : [];
         const heroLvl = Number(E.hero?.d?.lvl || 0);
@@ -9066,12 +9701,11 @@
                                 : (rawActive && typeof rawActive === 'object' ? Object.values(rawActive) : []);
                             freePromoIds = new Set(
                                 activeList
-                                    .filter(rec => rec && Number(rec.price ?? 0) === 0 && !rec.is_used)
-                                    .map(rec => rec.id)
+                                    .filter(isFreePromoRecord)
+                                    .map(rec => Number(rec.id))
                             );
                             newsVerified = true;
                             noticeState.news = freePromoIds.size > 0;
-                            if (!noticeState.news) markClaimedToday('news');
                             if (pendingSilentNewsCheck && !pendingAutoClaimNews) {
                                 pendingSilentNewsCheck = false;
                                 delete data.promotions;
@@ -9132,12 +9766,20 @@
                             const changed = Array.isArray(data.promotion_changed)
                                 ? data.promotion_changed
                                 : Object.values(data.promotion_changed);
+                            let claimedAnyFree = false;
                             for (const rec of changed) {
-                                if (rec && rec.is_used) freePromoIds.delete(rec.id);
+                                if (rec && rec.is_used) {
+                                    const numId = Number(rec.id);
+                                    if (freePromoIds.has(numId) || freePromoIds.has(rec.id)) {
+                                        claimedAnyFree = true;
+                                    }
+                                    freePromoIds.delete(numId);
+                                    freePromoIds.delete(rec.id);
+                                }
                             }
                             if (newsVerified) {
                                 noticeState.news = freePromoIds.size > 0;
-                                if (!noticeState.news) markClaimedToday('news');
+                                if (claimedAnyFree && !noticeState.news) markClaimedToday('news');
                             }
                             setTimeout(updateReminderWindow, 50);
                         }
@@ -9181,7 +9823,7 @@
                     if (state) {
                         newsVerified = false;
                         silentNewsCheckSent = false;
-                    } else {
+                    } else if (!newsVerified || freePromoIds.size === 0) {
                         noticeState.news = false;
                     }
                 }
@@ -9301,6 +9943,7 @@
 	'use strict';
 
 	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
 	if (W.__HYDRAULIK_LOADED__) return;
 	W.__HYDRAULIK_LOADED__ = true;
 
