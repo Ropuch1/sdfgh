@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.12
+// @version      1.9.13
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.12';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.12 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.13';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.13 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -7193,6 +7193,32 @@
         try { localStorage.setItem(TOPBAR_RELOG_KEY, val ? '1' : '0'); } catch (_) {}
     }
 
+    const TOPBAR_RELOG_POS_KEY = 'rp-calendar-topbar-relog-pos-v1';
+    const DEFAULT_TOPBAR_TOP = 16;
+
+    function loadTopbarRelogPos() {
+        try {
+            const raw = localStorage.getItem(TOPBAR_RELOG_POS_KEY);
+            if (!raw) return { x: 0, y: 0 };
+            const parsed = JSON.parse(raw);
+            return {
+                x: Number.isFinite(Number(parsed?.x)) ? Math.round(Number(parsed.x)) : 0,
+                y: Number.isFinite(Number(parsed?.y)) ? Math.round(Number(parsed.y)) : 0
+            };
+        } catch (_) {
+            return { x: 0, y: 0 };
+        }
+    }
+
+    function saveTopbarRelogPos(pos) {
+        try {
+            localStorage.setItem(TOPBAR_RELOG_POS_KEY, JSON.stringify({
+                x: Math.round(Number(pos?.x) || 0),
+                y: Math.round(Number(pos?.y) || 0)
+            }));
+        } catch (_) {}
+    }
+
     function getRelogCharacter(avatar) {
         if (avatar && avatar.__rpCharData) return avatar.__rpCharData;
         const group = avatar.closest('.relogger__char-group[data-world]');
@@ -7247,7 +7273,7 @@
             }
             .rp-topbar-relog {
                 position: absolute;
-                top: 20px;
+                top: 16px;
                 height: 32px;
                 z-index: 5;
                 display: flex;
@@ -7364,7 +7390,29 @@
         tile.style.boxShadow = 'none';
     }
 
+    function getTopbarRelogXBounds() {
+        const content = document.querySelector('.top.positioner .content');
+        const hud = content?.querySelector('.hud-container');
+        if (content && hud) {
+            const contentRect = content.getBoundingClientRect();
+            const hudRect = hud.getBoundingClientRect();
+            if (contentRect.width && hudRect.width) {
+                const zoom = Number(W.Engine?.zoomFactor) || (content.offsetWidth ? contentRect.width / content.offsetWidth : 1) || 1;
+                const baseLeft = (hudRect.right - contentRect.left) / zoom + 10;
+                const contentWidth = content.offsetWidth || (contentRect.width / zoom);
+                const barWidth = document.querySelector('.rp-topbar-relog')?.offsetWidth || 100;
+                return {
+                    minX: -Math.round(baseLeft),
+                    maxX: Math.max(200, Math.round(contentWidth - baseLeft - barWidth))
+                };
+            }
+        }
+        return { minX: -1600, maxX: 1600 };
+    }
+
     function positionTopbarRelog(bar) {
+        const pos = loadTopbarRelogPos();
+        bar.style.top = `${DEFAULT_TOPBAR_TOP + pos.y}px`;
         const content = bar.parentElement;
         const hud = content?.querySelector('.hud-container');
         if (!content || !hud) return;
@@ -7372,7 +7420,7 @@
         const hudRect = hud.getBoundingClientRect();
         if (!contentRect.width || !hudRect.width) return;
         const zoom = Number(W.Engine?.zoomFactor) || (content.offsetWidth ? contentRect.width / content.offsetWidth : 1) || 1;
-        const left = (hudRect.right - contentRect.left) / zoom + 10;
+        const left = (hudRect.right - contentRect.left) / zoom + 10 + pos.x;
         bar.style.left = `${Math.round(left)}px`;
     }
 
@@ -7785,6 +7833,9 @@
         }
 
         const cfgObj = loadActivityCfg();
+        const topbarPos = loadTopbarRelogPos();
+        const topbarXBounds = getTopbarRelogXBounds();
+        const topbarEnabled = isTopbarRelogEnabled();
         const trackedDefs = getTrackedDefinitions(cfgObj);
         const discovered = loadDiscoveredActivities();
         const worlds = Array.from(new Set(records.map(record => record.world).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'pl'));
@@ -7857,9 +7908,22 @@
                 <div style="color:#aaa;font-size:11px;">Przy każdym logowaniu lub relogowaniu skanowane są wszystkie postacie dostępne na aktualnym świecie. Przycisk pozwala ponowić skan ręcznie.</div>
                 <div style="color:#888;font-size:10px;">Paski na relogu / belce / stronie głównej odpowiadają kolejności wybranych aktywności (zielony = zrobione, pomarańczowy = w trakcie, czerwony = do zrobienia, szary = brak danych).</div>
                 <label class="rp-check-row" style="margin-top:6px;">
-                    <input type="checkbox" id="rp-calendar-topbar-relog" ${isTopbarRelogEnabled() ? 'checked' : ''}>
+                    <input type="checkbox" id="rp-calendar-topbar-relog" ${topbarEnabled ? 'checked' : ''}>
                     <span>Pokazuj pasek postaci na górnej belce (szybki relog)</span>
                 </label>
+                <div class="rp-row" id="rp-topbar-pos-row" style="margin:2px 0 4px 22px;gap:10px;font-size:11px;color:#ccc;${topbarEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <label style="display:inline-flex;align-items:center;gap:5px;">
+                        <span>Lewo/Prawo:</span>
+                        <input type="range" id="rp-topbar-pos-x-rng" min="${topbarXBounds.minX}" max="${topbarXBounds.maxX}" step="1" value="${topbarPos.x}" style="width:110px;">
+                        <input type="number" id="rp-topbar-pos-x-num" min="${topbarXBounds.minX}" max="${topbarXBounds.maxX}" step="1" value="${topbarPos.x}" style="width:58px;text-align:center;">
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:5px;">
+                        <span>Góra/Dół:</span>
+                        <input type="range" id="rp-topbar-pos-y-rng" min="-16" max="20" step="1" value="${topbarPos.y}" style="width:90px;">
+                        <input type="number" id="rp-topbar-pos-y-num" min="-16" max="20" step="1" value="${topbarPos.y}" style="width:52px;text-align:center;">
+                    </label>
+                    <button type="button" class="rp-btn secondary" id="rp-topbar-pos-reset" title="Przywróć domyślną pozycję">Reset</button>
+                </div>
                 <label class="rp-check-row">
                     <input type="checkbox" id="rp-act-hide-done" ${cfgObj.hideDone ? 'checked' : ''}>
                     <span>Ukryj paski po zakończeniu (chowa paski na awatarach, gdy wszystko zrobione)</span>
@@ -7901,10 +7965,56 @@
         if (scanButton) scanButton.addEventListener('click', startWorldScan);
 
         const topbarToggle = container.querySelector('#rp-calendar-topbar-relog');
+        const posRow = container.querySelector('#rp-topbar-pos-row');
         if (topbarToggle) topbarToggle.addEventListener('change', () => {
             setTopbarRelogEnabled(topbarToggle.checked);
+            if (posRow) {
+                posRow.style.opacity = topbarToggle.checked ? '' : '0.5';
+                posRow.style.pointerEvents = topbarToggle.checked ? '' : 'none';
+            }
             refreshTopbarRelog();
         });
+
+        const posXRng = container.querySelector('#rp-topbar-pos-x-rng');
+        const posXNum = container.querySelector('#rp-topbar-pos-x-num');
+        const posYRng = container.querySelector('#rp-topbar-pos-y-rng');
+        const posYNum = container.querySelector('#rp-topbar-pos-y-num');
+        const posReset = container.querySelector('#rp-topbar-pos-reset');
+        const applyPosChange = (nextX, nextY) => {
+            const bounds = getTopbarRelogXBounds();
+            const x = Math.max(bounds.minX, Math.min(bounds.maxX, Math.round(Number(nextX) || 0)));
+            const y = Math.max(-16, Math.min(20, Math.round(Number(nextY) || 0)));
+            saveTopbarRelogPos({ x, y });
+            if (posXRng) {
+                posXRng.min = String(bounds.minX);
+                posXRng.max = String(bounds.maxX);
+                posXRng.value = String(x);
+            }
+            if (posXNum) {
+                posXNum.min = String(bounds.minX);
+                posXNum.max = String(bounds.maxX);
+                posXNum.value = String(x);
+            }
+            if (posYRng) posYRng.value = String(y);
+            if (posYNum) posYNum.value = String(y);
+            const bar = document.querySelector('.rp-topbar-relog');
+            if (bar) positionTopbarRelog(bar);
+        };
+        if (posXRng && posXNum && posYRng && posYNum) {
+            posXRng.addEventListener('input', () => applyPosChange(posXRng.value, posYNum.value));
+            posXNum.addEventListener('input', () => {
+                if (posXNum.value === '' || posXNum.value === '-') return;
+                applyPosChange(posXNum.value, posYNum.value);
+            });
+            posYRng.addEventListener('input', () => applyPosChange(posXNum.value, posYRng.value));
+            posYNum.addEventListener('input', () => {
+                if (posYNum.value === '' || posYNum.value === '-') return;
+                applyPosChange(posXNum.value, posYNum.value);
+            });
+        }
+        if (posReset) {
+            posReset.addEventListener('click', () => applyPosChange(0, 0));
+        }
 
         const bindActChk = (selector, prop) => {
             const el = container.querySelector(selector);
