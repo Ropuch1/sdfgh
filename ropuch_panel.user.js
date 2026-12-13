@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.15
+// @version      1.9.16
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.14';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.14 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.16';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.16 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -11176,7 +11176,7 @@
 					</div>
 				</div>
 				<div class="rp-row" style="justify-content:space-between;">
-					<span>Skrót: <b>Sprzedaj</b> (kliknij Akceptuj):</span>
+					<span>Skrót: <b>Sprzedaj</b> (kliknij Accept):</span>
 					<div style="display:flex;gap:6px;align-items:center;">
 						<button type="button" id="rpsh-key-accept" class="rp-btn secondary" style="min-width:110px;">${formatKeyCode(cfg.acceptCode)}</button>
 						<button type="button" id="rpsh-clr-accept" class="rp-btn secondary" title="Wyczyść skrót">✕</button>
@@ -11251,10 +11251,10 @@
 	if (W.__ROPUCH_SETTINGS_HOST__) {
 		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
 			id: 'shop-hotkeys',
-			titlePl: 'Qucik Szop',
+			titlePl: 'Quick Szop',
 			titleEn: 'Quick Szop',
 			paneClass: 'rp-pane-shop-hotkeys',
-			keywords: ['sklep', 'shop', 'sprzedaj', 'uzupelnij', 'accept', 'merchamp', 'kupiec', 'skrot', 'hotkey', 'dodatki', 'addons'],
+			keywords: ['quick', 'szop', 'sklep', 'shop', 'sprzedaj', 'uzupelnij', 'accept', 'merchamp', 'kupiec', 'skrot', 'hotkey', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -11300,6 +11300,182 @@
 			if (triggerAcceptShop(shopEl)) {
 				e.preventDefault();
 			}
+		}
+	}, true);
+})();
+
+// =============================================================================
+// MODUŁ: LEPSZA NAWIGACJA QUESTÓW
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
+	if (W.__ROPUCH_QUEST_NAV_LOADED__) return;
+	W.__ROPUCH_QUEST_NAV_LOADED__ = true;
+
+	const CFG_KEY = 'rp_quest_navigation_cfg_v1';
+	const DEFAULT_CFG = {
+		enabled: true,
+		goCode: 'Digit1'
+	};
+
+	const loadCfg = () => {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			return raw ? { ...DEFAULT_CFG, ...JSON.parse(raw) } : { ...DEFAULT_CFG };
+		} catch (_) {
+			return { ...DEFAULT_CFG };
+		}
+	};
+	const saveCfg = (cfg) => {
+		try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+	};
+
+	let cfg = loadCfg();
+	let activeCapture = false;
+
+	function formatKeyCode(code) {
+		if (!code) return 'Brak (wyłączony)';
+		if (code.startsWith('Digit')) return code.slice(5);
+		if (code.startsWith('Key')) return code.slice(3);
+		if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+		if (code === 'Space') return 'Spacja';
+		return code;
+	}
+
+	function isTypingInInput(target) {
+		if (!target) return false;
+		const tag = target.tagName;
+		return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+	}
+
+	function goToTrackedQuestTarget() {
+		const E = W.Engine;
+		if (!E || !E.targets || !E.hero || E.dialogue) return false;
+
+		const arrows = E.targets.check?.();
+		if (!arrows) return false;
+
+		let bestPos = null;
+		let bestDist = Infinity;
+		const hx = E.hero.rx ?? E.hero.d?.x ?? 0;
+		const hy = E.hero.ry ?? E.hero.d?.y ?? 0;
+
+		for (const id in arrows) {
+			const arrow = arrows[id];
+			if (!arrow || arrow.getTypeParent?.() !== 'TRACKING_ARROW') continue;
+
+			const pos = arrow.getPos?.();
+			if (!pos || pos[1] == null || pos[2] == null) continue;
+
+			const x = Math.round(pos[1]);
+			const y = Math.round(pos[2]);
+			const dist = Math.hypot(x - hx, y - hy);
+
+			if (dist < bestDist) {
+				bestDist = dist;
+				bestPos = { x, y };
+			}
+		}
+
+		if (!bestPos) return false;
+		E.hero.autoGoTo(bestPos);
+		return true;
+	}
+
+	function renderSettingsPane(container) {
+		if (!container) return;
+		activeCapture = false;
+		container.innerHTML = `
+			<div class="opt-header interface-element-header-3">Lepsza nawigacja questów</div>
+			<div class="rp-card">
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpqn-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
+					<span><b>Włącz skrót do śledzonego questa</b></span>
+				</label>
+				<div class="rp-sep"></div>
+				<div class="rp-row" style="justify-content:space-between;">
+					<span>Skrót: <b>Podejdź</b> (cel śledzonego questa):</span>
+					<div style="display:flex;gap:6px;align-items:center;">
+						<button type="button" id="rpqn-key-go" class="rp-btn secondary" style="min-width:110px;">${formatKeyCode(cfg.goCode)}</button>
+						<button type="button" id="rpqn-clr-go" class="rp-btn secondary" title="Wyczyść skrót">✕</button>
+					</div>
+				</div>
+				<div class="rp-sep"></div>
+				<div style="color:#aaa;font-size:11px;line-height:1.45;">
+					Po naciśnięciu skrótu postać podchodzi do najbliższej aktywnej strzałki śledzonego questa (<code>TRACKING_ARROW</code>) przez natywne <code>Engine.hero.autoGoTo</code>.
+				</div>
+			</div>
+		`;
+
+		const chkEnabled = container.querySelector('#rpqn-chk-enabled');
+		const btnGo = container.querySelector('#rpqn-key-go');
+		const clrGo = container.querySelector('#rpqn-clr-go');
+
+		chkEnabled.addEventListener('change', () => { cfg.enabled = chkEnabled.checked; saveCfg(cfg); });
+
+		const refreshKeyLabel = () => {
+			btnGo.textContent = activeCapture ? 'Naciśnij klawisz...' : formatKeyCode(cfg.goCode);
+		};
+
+		btnGo.addEventListener('click', () => {
+			activeCapture = !activeCapture;
+			refreshKeyLabel();
+		});
+		clrGo.addEventListener('click', () => {
+			activeCapture = false;
+			cfg.goCode = '';
+			saveCfg(cfg);
+			refreshKeyLabel();
+		});
+
+		container._rpqnRefresh = refreshKeyLabel;
+
+		['keydown', 'keyup', 'keypress'].forEach(type => {
+			container.addEventListener(type, (e) => e.stopPropagation());
+		});
+
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'quest-navigation',
+			titlePl: 'Lepsza nawigacja questów',
+			titleEn: 'Better Quest Navigation',
+			paneClass: 'rp-pane-quest-navigation',
+			keywords: ['quest', 'questy', 'nawigacja', 'podejdz', 'strzalka', 'sledzenie', 'tracking', 'skrot', 'hotkey', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+
+	window.addEventListener('keydown', (e) => {
+		if (activeCapture) {
+			if (['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(e.code)) {
+				return;
+			}
+			e.preventDefault();
+			e.stopPropagation();
+			if (e.code !== 'Escape') {
+				cfg.goCode = e.code;
+				saveCfg(cfg);
+			}
+			activeCapture = false;
+			const pane = document.querySelector('.rp-pane-quest-navigation');
+			if (pane && typeof pane._rpqnRefresh === 'function') pane._rpqnRefresh();
+			return;
+		}
+
+		if (!cfg.enabled || !cfg.goCode || e.repeat || isTypingInInput(e.target)) return;
+		if (e.ctrlKey || e.altKey || e.metaKey) return;
+		if (e.code !== cfg.goCode) return;
+
+		if (goToTrackedQuestTarget()) {
+			e.preventDefault();
+			e.stopPropagation();
 		}
 	}, true);
 })();
