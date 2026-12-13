@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.16
+// @version      1.9.17
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.16';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.16 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.17';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.17 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -11478,4 +11478,143 @@
 			e.stopPropagation();
 		}
 	}, true);
+})();
+
+// =============================================================================
+// MODUŁ: WŁASNY CSS
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
+	if (W.__ROPUCH_CUSTOM_CSS_LOADED__) return;
+	W.__ROPUCH_CUSTOM_CSS_LOADED__ = true;
+
+	const CFG_KEY = 'rp_custom_css_cfg_v1';
+	const STYLE_ID = 'rp-custom-user-css';
+	const DEFAULT_CFG = {
+		enabled: true,
+		css: ''
+	};
+
+	const loadCfg = () => {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			return raw ? { ...DEFAULT_CFG, ...JSON.parse(raw) } : { ...DEFAULT_CFG };
+		} catch (_) {
+			return { ...DEFAULT_CFG };
+		}
+	};
+	const saveCfg = (cfg) => {
+		try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+	};
+
+	let cfg = loadCfg();
+
+	function applyCustomCss() {
+		let styleEl = document.getElementById(STYLE_ID);
+		const shouldEnable = cfg.enabled && cfg.css.trim().length > 0;
+
+		if (!shouldEnable) {
+			if (styleEl) styleEl.remove();
+			return;
+		}
+
+		if (!styleEl) {
+			styleEl = document.createElement('style');
+			styleEl.id = STYLE_ID;
+			const target = document.head || document.documentElement;
+			if (target) target.appendChild(styleEl);
+		}
+		styleEl.textContent = cfg.css;
+	}
+
+	applyCustomCss();
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', applyCustomCss, { once: true });
+	}
+
+	function renderSettingsPane(container) {
+		if (!container) return;
+		container.innerHTML = `
+			<div class="opt-header interface-element-header-3">Własny CSS</div>
+			<div class="rp-card">
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpcss-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
+					<span><b>Włącz własny CSS</b></span>
+				</label>
+				<div class="rp-sep"></div>
+				<textarea id="rpcss-textarea" spellcheck="false" placeholder="/* Przykład: */\n/* .game-window { opacity: 0.95; } */" style="width:100%;min-height:180px;background:rgba(0,0,0,0.45);color:#dcdcdc;border:1px solid #555;border-radius:3px;padding:8px;font-family:Consolas,Monaco,monospace;font-size:11px;line-height:1.4;resize:vertical;outline:none;"></textarea>
+				<div class="rp-row" style="margin-top:8px;justify-content:space-between;">
+					<div style="display:flex;gap:6px;align-items:center;">
+						<button type="button" id="rpcss-btn-apply" class="rp-btn">Zapisz i zastosuj</button>
+						<button type="button" id="rpcss-btn-clear" class="rp-btn secondary">Wyczyść</button>
+					</div>
+					<span id="rpcss-status" style="color:#8fd48f;font-size:11px;"></span>
+				</div>
+				<div class="rp-sep"></div>
+				<div style="color:#aaa;font-size:11px;line-height:1.45;">
+					Reguły zapisują się lokalnie i ładują automatycznie przy starcie gry.
+				</div>
+			</div>
+		`;
+
+		const chkEnabled = container.querySelector('#rpcss-chk-enabled');
+		const textarea = container.querySelector('#rpcss-textarea');
+		const btnApply = container.querySelector('#rpcss-btn-apply');
+		const btnClear = container.querySelector('#rpcss-btn-clear');
+		const statusEl = container.querySelector('#rpcss-status');
+
+		textarea.value = cfg.css;
+
+		const setStatus = (msg) => {
+			statusEl.textContent = msg;
+			if (msg) {
+				setTimeout(() => {
+					if (statusEl.textContent === msg) statusEl.textContent = '';
+				}, 2200);
+			}
+		};
+
+		chkEnabled.addEventListener('change', () => {
+			cfg.enabled = chkEnabled.checked;
+			saveCfg(cfg);
+			applyCustomCss();
+			setStatus(cfg.enabled ? 'Włączono' : 'Wyłączono');
+		});
+
+		btnApply.addEventListener('click', () => {
+			cfg.css = textarea.value;
+			saveCfg(cfg);
+			applyCustomCss();
+			setStatus('Zapisano i zastosowano');
+		});
+
+		btnClear.addEventListener('click', () => {
+			textarea.value = '';
+			cfg.css = '';
+			saveCfg(cfg);
+			applyCustomCss();
+			setStatus('Wyczyszczono');
+		});
+
+		['keydown', 'keyup', 'keypress'].forEach(type => {
+			container.addEventListener(type, (e) => e.stopPropagation());
+		});
+
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'custom-css',
+			titlePl: 'Własny CSS',
+			titleEn: 'Custom CSS',
+			paneClass: 'rp-pane-custom-css',
+			keywords: ['css', 'styl', 'style', 'wyglad', 'wlasny', 'custom', 'ui', 'motyw', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
 })();
