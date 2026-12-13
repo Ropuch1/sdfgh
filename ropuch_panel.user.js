@@ -11389,7 +11389,7 @@
 		if (!container) return;
 		activeCapture = false;
 		container.innerHTML = `
-			<div class="opt-header interface-element-header-3">Lepsza nawigacja questów</div>
+			<div class="opt-header interface-element-header-3">GPS</div>
 			<div class="rp-card">
 				<label class="rp-check-row">
 					<input type="checkbox" id="rpqn-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
@@ -11443,8 +11443,8 @@
 	if (W.__ROPUCH_SETTINGS_HOST__) {
 		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
 			id: 'quest-navigation',
-			titlePl: 'Lepsza nawigacja questów',
-			titleEn: 'Better Quest Navigation',
+			titlePl: 'GPS',
+			titleEn: 'GPS',
 			paneClass: 'rp-pane-quest-navigation',
 			keywords: ['quest', 'questy', 'nawigacja', 'podejdz', 'strzalka', 'sledzenie', 'tracking', 'skrot', 'hotkey', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
