@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.18
+// @version      1.9.21
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.18';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.18 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.21';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.21 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -11636,7 +11636,9 @@
 		showNormal: true,
 		showDaily: true,
 		showExclamation: true,
-		scale: 1
+		scale: 1,
+		colorMode: 'classic', // 'custom' | 'classic'
+		customColor: '#ff2bd6'
 	};
 
 	const loadCfg = () => {
@@ -11656,16 +11658,19 @@
 
 	function resolveQuestMarker(qm) {
 		if (!Array.isArray(qm) || !qm.length) return null;
+		const useCustom = cfg.colorMode !== 'classic';
+		const customCol = cfg.customColor || '#ff2bd6';
+
 		if (cfg.showExclamation) {
-			if (qm.includes('r_exclamation')) return { char: '!', color: '#ff5252' };
-			if (qm.includes('y_exclamation')) return { char: '!', color: '#ffd43b' };
-			if (qm.includes('b_exclamation')) return { char: '!', color: '#4dabf7' };
+			if (qm.includes('r_exclamation')) return { char: '!', color: useCustom ? customCol : '#ff5252' };
+			if (qm.includes('y_exclamation')) return { char: '!', color: useCustom ? customCol : '#ffd43b' };
+			if (qm.includes('b_exclamation')) return { char: '!', color: useCustom ? customCol : '#4dabf7' };
 		}
 		if (cfg.showNormal && qm.includes('NORMAL_QUEST')) {
-			return { char: '?', color: '#ffd43b' };
+			return { char: '?', color: useCustom ? customCol : '#ffd43b' };
 		}
 		if (cfg.showDaily && qm.includes('DAILY_QUEST')) {
-			return { char: '?', color: '#4dabf7' };
+			return { char: '?', color: useCustom ? customCol : '#4dabf7' };
 		}
 		return null;
 	}
@@ -11687,15 +11692,13 @@
 		const npcs = E.npcs.check?.();
 		if (!npcs) return;
 
-		const fontSize = Math.max(10, Math.round(normalSize * 2.2 * (cfg.scale || 1)));
+		const fontSize = Math.max(12, Math.round(normalSize * 2.8 * (cfg.scale || 1)));
+		const radius = Math.max(7, Math.round(fontSize * 0.56));
 
 		ctx.save();
 		ctx.font = `bold ${fontSize}px Arial, Tahoma, sans-serif`;
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
-		ctx.lineJoin = 'round';
-		ctx.lineWidth = Math.max(2.5, fontSize * 0.24);
-		ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
 
 		for (const id in npcs) {
 			const npc = npcs[id];
@@ -11711,9 +11714,22 @@
 			const x = Math.round(rx * normalSize + margin.left + normalSize * 0.5);
 			const y = Math.round(ry * normalSize + margin.top + normalSize * 0.5);
 
-			ctx.strokeText(marker.char, x, y);
+			// Tło badge'a z kolorową obwódką, żeby znak był wyraźny na każdym tle i nad graczami
+			ctx.save();
+			ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+			ctx.shadowBlur = 4;
+			ctx.beginPath();
+			ctx.arc(x, y, radius, 0, Math.PI * 2);
+			ctx.fillStyle = 'rgba(18, 18, 22, 0.92)';
+			ctx.fill();
+			ctx.shadowBlur = 0;
+			ctx.lineWidth = 1.6;
+			ctx.strokeStyle = marker.color;
+			ctx.stroke();
+			ctx.restore();
+
 			ctx.fillStyle = marker.color;
-			ctx.fillText(marker.char, x, y);
+			ctx.fillText(marker.char, x, y + 0.5);
 		}
 
 		ctx.restore();
@@ -11722,13 +11738,14 @@
 	function tryAttachMinimapHook() {
 		if (hookAttached) return true;
 		const E = W.Engine;
-		const npcCtrl = E?.miniMapController?.handHeldMiniMapController?.getMiniMapNpcController?.();
-		if (!npcCtrl || typeof npcCtrl.draw !== 'function') return false;
+		// Podpinamy się pod MiniMapHeroController.draw, bo rysuje się jako ostatnia warstwa (nad NPC i innymi graczami)
+		const heroCtrl = E?.miniMapController?.handHeldMiniMapController?.getMiniMapHeroController?.();
+		if (!heroCtrl || typeof heroCtrl.draw !== 'function') return false;
 
-		if (!npcCtrl.__rpWhereQuestsOrigDraw) {
-			const origDraw = npcCtrl.draw;
-			npcCtrl.__rpWhereQuestsOrigDraw = origDraw;
-			npcCtrl.draw = function (ctx, dt) {
+		if (!heroCtrl.__rpWhereQuestsOrigDraw) {
+			const origDraw = heroCtrl.draw;
+			heroCtrl.__rpWhereQuestsOrigDraw = origDraw;
+			heroCtrl.draw = function (ctx, dt) {
 				origDraw.apply(this, arguments);
 				drawQuestMarkersOnMinimap(ctx);
 			};
@@ -11766,8 +11783,30 @@
 					<span>Kontynuacja / oddanie (<b>!</b>)</span>
 				</label>
 				<div class="rp-sep"></div>
+				<div class="rp-row" style="justify-content:space-between;">
+					<span>Rozmiar znacznika:</span>
+					<select id="rpwq-sel-scale" style="background:#1d1d1d;color:#dcdcdc;border:1px solid #555;border-radius:3px;padding:3px 6px;font-size:11px;">
+						<option value="0.85" ${cfg.scale === 0.85 ? 'selected' : ''}>Mały</option>
+						<option value="1" ${!cfg.scale || cfg.scale === 1 ? 'selected' : ''}>Średni</option>
+						<option value="1.25" ${cfg.scale === 1.25 ? 'selected' : ''}>Duży</option>
+					</select>
+				</div>
+				<div class="rp-row" style="justify-content:space-between;margin-top:6px;">
+					<span>Kolor znacznika:</span>
+					<div style="display:flex;gap:6px;align-items:center;">
+						<select id="rpwq-sel-color" style="background:#1d1d1d;color:#dcdcdc;border:1px solid #555;border-radius:3px;padding:3px 6px;font-size:11px;">
+							<option value="#ff2bd6" ${cfg.colorMode !== 'classic' && (cfg.customColor || '#ff2bd6').toLowerCase() === '#ff2bd6' ? 'selected' : ''}>Neonowy róż</option>
+							<option value="#2eff7b" ${cfg.colorMode !== 'classic' && (cfg.customColor || '').toLowerCase() === '#2eff7b' ? 'selected' : ''}>Neonowa zieleń</option>
+							<option value="#ff6b00" ${cfg.colorMode !== 'classic' && (cfg.customColor || '').toLowerCase() === '#ff6b00' ? 'selected' : ''}>Pomarańczowy</option>
+							<option value="#00e5ff" ${cfg.colorMode !== 'classic' && (cfg.customColor || '').toLowerCase() === '#00e5ff' ? 'selected' : ''}>Cyjan</option>
+							<option value="classic" ${cfg.colorMode === 'classic' ? 'selected' : ''}>Klasyczny (żółty/niebieski)</option>
+						</select>
+						<input type="color" id="rpwq-inp-color" value="${cfg.customColor || '#ff2bd6'}" title="Własny kolor" style="width:28px;height:22px;padding:0;border:1px solid #555;border-radius:3px;background:#1d1d1d;cursor:pointer;">
+					</div>
+				</div>
+				<div class="rp-sep"></div>
 				<div style="color:#aaa;font-size:11px;line-height:1.45;">
-					Dorysowuje symbole bezpośrednio na canvasie minimapy dla NPC-ów na bieżącej mapie.
+					Dorysowuje wyraźny badge z symbolem na wierzchu minimapy (nad NPC i innymi graczami).
 				</div>
 			</div>
 		`;
@@ -11776,11 +11815,30 @@
 		const chkNormal = container.querySelector('#rpwq-chk-normal');
 		const chkDaily = container.querySelector('#rpwq-chk-daily');
 		const chkExcl = container.querySelector('#rpwq-chk-excl');
+		const selScale = container.querySelector('#rpwq-sel-scale');
+		const selColor = container.querySelector('#rpwq-sel-color');
+		const inpColor = container.querySelector('#rpwq-inp-color');
 
 		chkEnabled.addEventListener('change', () => { cfg.enabled = chkEnabled.checked; saveCfg(cfg); });
 		chkNormal.addEventListener('change', () => { cfg.showNormal = chkNormal.checked; saveCfg(cfg); });
 		chkDaily.addEventListener('change', () => { cfg.showDaily = chkDaily.checked; saveCfg(cfg); });
 		chkExcl.addEventListener('change', () => { cfg.showExclamation = chkExcl.checked; saveCfg(cfg); });
+		selScale.addEventListener('change', () => { cfg.scale = parseFloat(selScale.value) || 1; saveCfg(cfg); });
+		selColor.addEventListener('change', () => {
+			if (selColor.value === 'classic') {
+				cfg.colorMode = 'classic';
+			} else {
+				cfg.colorMode = 'custom';
+				cfg.customColor = selColor.value;
+				inpColor.value = selColor.value;
+			}
+			saveCfg(cfg);
+		});
+		inpColor.addEventListener('input', () => {
+			cfg.colorMode = 'custom';
+			cfg.customColor = inpColor.value;
+			saveCfg(cfg);
+		});
 
 		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
 	}
@@ -11788,7 +11846,7 @@
 	if (W.__ROPUCH_SETTINGS_HOST__) {
 		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
 			id: 'where-quests',
-			titlePl: 'Gdzie som te questy',
+			titlePl: 'Gdzie te questy',
 			titleEn: 'Where Are The Quests',
 			paneClass: 'rp-pane-where-quests',
 			keywords: ['quest', 'questy', 'gdzie', 'minimapa', 'minimap', 'znak', 'pytajnik', 'wykrzyknik', 'npc', 'dodatki', 'addons'],
