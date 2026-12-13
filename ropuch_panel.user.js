@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.21
+// @version      1.9.22
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.21';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.21 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.22';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.22 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -11637,6 +11637,7 @@
 		showDaily: true,
 		showExclamation: true,
 		scale: 1,
+		markerStyle: 'badge', // 'badge' | 'plain'
 		colorMode: 'classic', // 'custom' | 'classic'
 		customColor: '#ff2bd6'
 	};
@@ -11692,13 +11693,19 @@
 		const npcs = E.npcs.check?.();
 		if (!npcs) return;
 
-		const fontSize = Math.max(12, Math.round(normalSize * 2.8 * (cfg.scale || 1)));
+		const isPlain = cfg.markerStyle === 'plain';
+		const fontSize = Math.max(isPlain ? 10 : 12, Math.round(normalSize * (isPlain ? 2.2 : 2.8) * (cfg.scale || 1)));
 		const radius = Math.max(7, Math.round(fontSize * 0.56));
 
 		ctx.save();
 		ctx.font = `bold ${fontSize}px Arial, Tahoma, sans-serif`;
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
+		if (isPlain) {
+			ctx.lineJoin = 'round';
+			ctx.lineWidth = Math.max(2.5, fontSize * 0.24);
+			ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+		}
 
 		for (const id in npcs) {
 			const npc = npcs[id];
@@ -11714,22 +11721,28 @@
 			const x = Math.round(rx * normalSize + margin.left + normalSize * 0.5);
 			const y = Math.round(ry * normalSize + margin.top + normalSize * 0.5);
 
-			// Tło badge'a z kolorową obwódką, żeby znak był wyraźny na każdym tle i nad graczami
-			ctx.save();
-			ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-			ctx.shadowBlur = 4;
-			ctx.beginPath();
-			ctx.arc(x, y, radius, 0, Math.PI * 2);
-			ctx.fillStyle = 'rgba(18, 18, 22, 0.92)';
-			ctx.fill();
-			ctx.shadowBlur = 0;
-			ctx.lineWidth = 1.6;
-			ctx.strokeStyle = marker.color;
-			ctx.stroke();
-			ctx.restore();
+			if (isPlain) {
+				ctx.strokeText(marker.char, x, y);
+				ctx.fillStyle = marker.color;
+				ctx.fillText(marker.char, x, y);
+			} else {
+				// Tło badge'a z kolorową obwódką, żeby znak był wyraźny na każdym tle i nad graczami
+				ctx.save();
+				ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+				ctx.shadowBlur = 4;
+				ctx.beginPath();
+				ctx.arc(x, y, radius, 0, Math.PI * 2);
+				ctx.fillStyle = 'rgba(18, 18, 22, 0.92)';
+				ctx.fill();
+				ctx.shadowBlur = 0;
+				ctx.lineWidth = 1.6;
+				ctx.strokeStyle = marker.color;
+				ctx.stroke();
+				ctx.restore();
 
-			ctx.fillStyle = marker.color;
-			ctx.fillText(marker.char, x, y + 0.5);
+				ctx.fillStyle = marker.color;
+				ctx.fillText(marker.char, x, y + 0.5);
+			}
 		}
 
 		ctx.restore();
@@ -11784,6 +11797,13 @@
 				</label>
 				<div class="rp-sep"></div>
 				<div class="rp-row" style="justify-content:space-between;">
+					<span>Styl znacznika:</span>
+					<select id="rpwq-sel-style" style="background:#1d1d1d;color:#dcdcdc;border:1px solid #555;border-radius:3px;padding:3px 6px;font-size:11px;">
+						<option value="badge" ${cfg.markerStyle !== 'plain' ? 'selected' : ''}>Badge (kółko)</option>
+						<option value="plain" ${cfg.markerStyle === 'plain' ? 'selected' : ''}>Zwykły znak (? / !)</option>
+					</select>
+				</div>
+				<div class="rp-row" style="justify-content:space-between;margin-top:6px;">
 					<span>Rozmiar znacznika:</span>
 					<select id="rpwq-sel-scale" style="background:#1d1d1d;color:#dcdcdc;border:1px solid #555;border-radius:3px;padding:3px 6px;font-size:11px;">
 						<option value="0.85" ${cfg.scale === 0.85 ? 'selected' : ''}>Mały</option>
@@ -11815,6 +11835,7 @@
 		const chkNormal = container.querySelector('#rpwq-chk-normal');
 		const chkDaily = container.querySelector('#rpwq-chk-daily');
 		const chkExcl = container.querySelector('#rpwq-chk-excl');
+		const selStyle = container.querySelector('#rpwq-sel-style');
 		const selScale = container.querySelector('#rpwq-sel-scale');
 		const selColor = container.querySelector('#rpwq-sel-color');
 		const inpColor = container.querySelector('#rpwq-inp-color');
@@ -11823,6 +11844,7 @@
 		chkNormal.addEventListener('change', () => { cfg.showNormal = chkNormal.checked; saveCfg(cfg); });
 		chkDaily.addEventListener('change', () => { cfg.showDaily = chkDaily.checked; saveCfg(cfg); });
 		chkExcl.addEventListener('change', () => { cfg.showExclamation = chkExcl.checked; saveCfg(cfg); });
+		selStyle.addEventListener('change', () => { cfg.markerStyle = selStyle.value === 'plain' ? 'plain' : 'badge'; saveCfg(cfg); });
 		selScale.addEventListener('change', () => { cfg.scale = parseFloat(selScale.value) || 1; saveCfg(cfg); });
 		selColor.addEventListener('change', () => {
 			if (selColor.value === 'classic') {
