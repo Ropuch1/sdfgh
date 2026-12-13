@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.17
+// @version      1.9.18
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.17';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.17 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.18';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.18 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -11389,7 +11389,7 @@
 		if (!container) return;
 		activeCapture = false;
 		container.innerHTML = `
-			<div class="opt-header interface-element-header-3">GPS</div>
+			<div class="opt-header interface-element-header-3">Lepsza nawigacja questów</div>
 			<div class="rp-card">
 				<label class="rp-check-row">
 					<input type="checkbox" id="rpqn-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
@@ -11443,8 +11443,8 @@
 	if (W.__ROPUCH_SETTINGS_HOST__) {
 		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
 			id: 'quest-navigation',
-			titlePl: 'GPS',
-			titleEn: 'GPS',
+			titlePl: 'Lepsza nawigacja questów',
+			titleEn: 'Better Quest Navigation',
 			paneClass: 'rp-pane-quest-navigation',
 			keywords: ['quest', 'questy', 'nawigacja', 'podejdz', 'strzalka', 'sledzenie', 'tracking', 'skrot', 'hotkey', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
@@ -11613,6 +11613,185 @@
 			titleEn: 'Custom CSS',
 			paneClass: 'rp-pane-custom-css',
 			keywords: ['css', 'styl', 'style', 'wyglad', 'wlasny', 'custom', 'ui', 'motyw', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+})();
+
+// =============================================================================
+// MODUŁ: GDZIE TE QUESTY (ZNACZNIKI ? / ! NA MINIMAPIE)
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
+	if (W.__ROPUCH_WHERE_QUESTS_LOADED__) return;
+	W.__ROPUCH_WHERE_QUESTS_LOADED__ = true;
+
+	const CFG_KEY = 'rp_where_quests_cfg_v1';
+	const DEFAULT_CFG = {
+		enabled: true,
+		showNormal: true,
+		showDaily: true,
+		showExclamation: true,
+		scale: 1
+	};
+
+	const loadCfg = () => {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			return raw ? { ...DEFAULT_CFG, ...JSON.parse(raw) } : { ...DEFAULT_CFG };
+		} catch (_) {
+			return { ...DEFAULT_CFG };
+		}
+	};
+	const saveCfg = (cfg) => {
+		try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+	};
+
+	let cfg = loadCfg();
+	let hookAttached = false;
+
+	function resolveQuestMarker(qm) {
+		if (!Array.isArray(qm) || !qm.length) return null;
+		if (cfg.showExclamation) {
+			if (qm.includes('r_exclamation')) return { char: '!', color: '#ff5252' };
+			if (qm.includes('y_exclamation')) return { char: '!', color: '#ffd43b' };
+			if (qm.includes('b_exclamation')) return { char: '!', color: '#4dabf7' };
+		}
+		if (cfg.showNormal && qm.includes('NORMAL_QUEST')) {
+			return { char: '?', color: '#ffd43b' };
+		}
+		if (cfg.showDaily && qm.includes('DAILY_QUEST')) {
+			return { char: '?', color: '#4dabf7' };
+		}
+		return null;
+	}
+
+	function drawQuestMarkersOnMinimap(ctx) {
+		if (!cfg.enabled || !ctx) return;
+		const E = W.Engine;
+		if (!E || !E.npcs) return;
+
+		const mmCtrl = E.miniMapController?.handHeldMiniMapController;
+		const mmWin = mmCtrl?.getHandHeldMiniMapWindow?.();
+		if (!mmWin) return;
+
+		const margin = mmWin.getMargin?.();
+		const squareData = mmWin.getSquareData?.();
+		const normalSize = squareData?.normalSize;
+		if (!margin || !normalSize) return;
+
+		const npcs = E.npcs.check?.();
+		if (!npcs) return;
+
+		const fontSize = Math.max(10, Math.round(normalSize * 2.2 * (cfg.scale || 1)));
+
+		ctx.save();
+		ctx.font = `bold ${fontSize}px Arial, Tahoma, sans-serif`;
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		ctx.lineJoin = 'round';
+		ctx.lineWidth = Math.max(2.5, fontSize * 0.24);
+		ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+
+		for (const id in npcs) {
+			const npc = npcs[id];
+			if (!npc) continue;
+
+			const marker = resolveQuestMarker(npc.qm);
+			if (!marker) continue;
+
+			const rx = npc.rx ?? npc.d?.x;
+			const ry = npc.ry ?? npc.d?.y;
+			if (rx == null || ry == null) continue;
+
+			const x = Math.round(rx * normalSize + margin.left + normalSize * 0.5);
+			const y = Math.round(ry * normalSize + margin.top + normalSize * 0.5);
+
+			ctx.strokeText(marker.char, x, y);
+			ctx.fillStyle = marker.color;
+			ctx.fillText(marker.char, x, y);
+		}
+
+		ctx.restore();
+	}
+
+	function tryAttachMinimapHook() {
+		if (hookAttached) return true;
+		const E = W.Engine;
+		const npcCtrl = E?.miniMapController?.handHeldMiniMapController?.getMiniMapNpcController?.();
+		if (!npcCtrl || typeof npcCtrl.draw !== 'function') return false;
+
+		if (!npcCtrl.__rpWhereQuestsOrigDraw) {
+			const origDraw = npcCtrl.draw;
+			npcCtrl.__rpWhereQuestsOrigDraw = origDraw;
+			npcCtrl.draw = function (ctx, dt) {
+				origDraw.apply(this, arguments);
+				drawQuestMarkersOnMinimap(ctx);
+			};
+		}
+		hookAttached = true;
+		return true;
+	}
+
+	const hookTimer = setInterval(() => {
+		if (tryAttachMinimapHook()) {
+			clearInterval(hookTimer);
+		}
+	}, 500);
+
+	function renderSettingsPane(container) {
+		if (!container) return;
+		container.innerHTML = `
+			<div class="opt-header interface-element-header-3">Gdzie te questy (Minimapa)</div>
+			<div class="rp-card">
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpwq-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
+					<span><b>Pokazuj znaczniki questów (? / !) na minimapie</b></span>
+				</label>
+				<div class="rp-sep"></div>
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpwq-chk-normal" ${cfg.showNormal ? 'checked' : ''}>
+					<span>Zwykłe questy (żółte <b>?</b>)</span>
+				</label>
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpwq-chk-daily" ${cfg.showDaily ? 'checked' : ''}>
+					<span>Dzienne questy (niebieskie <b>?</b>)</span>
+				</label>
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpwq-chk-excl" ${cfg.showExclamation ? 'checked' : ''}>
+					<span>Kontynuacja / oddanie (<b>!</b>)</span>
+				</label>
+				<div class="rp-sep"></div>
+				<div style="color:#aaa;font-size:11px;line-height:1.45;">
+					Dorysowuje symbole bezpośrednio na canvasie minimapy dla NPC-ów na bieżącej mapie.
+				</div>
+			</div>
+		`;
+
+		const chkEnabled = container.querySelector('#rpwq-chk-enabled');
+		const chkNormal = container.querySelector('#rpwq-chk-normal');
+		const chkDaily = container.querySelector('#rpwq-chk-daily');
+		const chkExcl = container.querySelector('#rpwq-chk-excl');
+
+		chkEnabled.addEventListener('change', () => { cfg.enabled = chkEnabled.checked; saveCfg(cfg); });
+		chkNormal.addEventListener('change', () => { cfg.showNormal = chkNormal.checked; saveCfg(cfg); });
+		chkDaily.addEventListener('change', () => { cfg.showDaily = chkDaily.checked; saveCfg(cfg); });
+		chkExcl.addEventListener('change', () => { cfg.showExclamation = chkExcl.checked; saveCfg(cfg); });
+
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'where-quests',
+			titlePl: 'Gdzie som te questy',
+			titleEn: 'Where Are The Quests',
+			paneClass: 'rp-pane-where-quests',
+			keywords: ['quest', 'questy', 'gdzie', 'minimapa', 'minimap', 'znak', 'pytajnik', 'wykrzyknik', 'npc', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
