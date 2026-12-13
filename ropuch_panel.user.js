@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.13
+// @version      1.9.14
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.13';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.13 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.14';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.14 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -11076,4 +11076,230 @@
 			onOpen: (container) => renderSettingsPane(container)
 		});
 	}
+})();
+
+
+// =============================================================================
+// MODUŁ 10: [Ropuch] Skróty sklepu NPC (Wielki Kupiec) (v1.0.0)
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	const CFG_KEY = 'rp-shop-hotkeys-v1';
+	const DEFAULT_CFG = {
+		enabled: true,
+		fillCode: 'Digit1',
+		acceptCode: 'Digit2',
+		allBags: true,
+		requireItemsToSell: true
+	};
+
+	const loadCfg = () => {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			return raw ? { ...DEFAULT_CFG, ...JSON.parse(raw) } : { ...DEFAULT_CFG };
+		} catch (_) {
+			return { ...DEFAULT_CFG };
+		}
+	};
+	const saveCfg = (cfg) => {
+		try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+	};
+
+	let cfg = loadCfg();
+	let activeCapture = null; // 'fillCode' | 'acceptCode' | null
+
+	function formatKeyCode(code) {
+		if (!code) return 'Brak (wyłączony)';
+		if (code.startsWith('Digit')) return code.slice(5);
+		if (code.startsWith('Key')) return code.slice(3);
+		if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+		if (code === 'Space') return 'Spacja';
+		return code;
+	}
+
+	function isTypingInInput(target) {
+		if (!target) return false;
+		const tag = target.tagName;
+		return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+	}
+
+	function getVisibleShopContent() {
+		const el = document.querySelector('.shop-content.normal-shop-zl') || document.querySelector('.shop-content');
+		if (!el || el.offsetParent === null) return null;
+		return el;
+	}
+
+	function triggerFillBags(shopEl) {
+		const bags = cfg.allBags ? [1, 2, 3] : [1];
+		let clicked = false;
+		for (const nr of bags) {
+			const btn = shopEl.querySelector(`.great-merchamp .grab-bag-${nr}`);
+			if (btn && btn.offsetParent !== null) {
+				btn.click();
+				clicked = true;
+			}
+		}
+		return clicked;
+	}
+
+	function triggerAcceptShop(shopEl) {
+		const acceptBtn = shopEl.querySelector('.finalize-button .button');
+		if (!acceptBtn || acceptBtn.offsetParent === null) return false;
+		if (acceptBtn.classList.contains('disabled')) return false;
+		if (cfg.requireItemsToSell) {
+			const hasSellItems = !!shopEl.querySelector('.sell-items .item');
+			const hasBuyItems = !!shopEl.querySelector('.buy-items .item');
+			if (!hasSellItems && !hasBuyItems) return false;
+		}
+		acceptBtn.click();
+		return true;
+	}
+
+	function renderSettingsPane(container) {
+		if (!container) return;
+		activeCapture = null;
+		container.innerHTML = `
+			<div class="opt-header interface-element-header-3">Skróty sklepu NPC (Wielki Kupiec)</div>
+			<div class="rp-card">
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpsh-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
+					<span><b>Włącz skróty klawiszowe w oknie sklepu NPC</b></span>
+				</label>
+				<div class="rp-sep"></div>
+				<div class="rp-row" style="justify-content:space-between;margin-bottom:6px;">
+					<span>Skrót: <b>Uzupełnij</b> (wrzuć itemy z toreb):</span>
+					<div style="display:flex;gap:6px;align-items:center;">
+						<button type="button" id="rpsh-key-fill" class="rp-btn secondary" style="min-width:110px;">${formatKeyCode(cfg.fillCode)}</button>
+						<button type="button" id="rpsh-clr-fill" class="rp-btn secondary" title="Wyczyść skrót">✕</button>
+					</div>
+				</div>
+				<div class="rp-row" style="justify-content:space-between;">
+					<span>Skrót: <b>Sprzedaj</b> (kliknij Accept):</span>
+					<div style="display:flex;gap:6px;align-items:center;">
+						<button type="button" id="rpsh-key-accept" class="rp-btn secondary" style="min-width:110px;">${formatKeyCode(cfg.acceptCode)}</button>
+						<button type="button" id="rpsh-clr-accept" class="rp-btn secondary" title="Wyczyść skrót">✕</button>
+					</div>
+				</div>
+			</div>
+
+			<div class="opt-header interface-element-header-3">Zachowanie</div>
+			<div class="rp-card">
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpsh-chk-allbags" ${cfg.allBags ? 'checked' : ''}>
+					<span>Uzupełniaj ze wszystkich toreb po kolei (1 → 2 → 3)</span>
+				</label>
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpsh-chk-reqitems" ${cfg.requireItemsToSell ? 'checked' : ''}>
+					<span>Blokuj „Sprzedaj”, gdy koszyk sprzedaży/kupna jest pusty</span>
+				</label>
+				<div class="rp-sep"></div>
+				<div style="color:#aaa;font-size:11px;line-height:1.45;">
+					Uzupełnianie używa natywnych przycisków Wielkiego Kupca w sklepie (dodaje itemy lokalnie do koszyka, bez zapytań do serwera aż do kliknięcia Accept).
+				</div>
+			</div>
+		`;
+
+		const chkEnabled = container.querySelector('#rpsh-chk-enabled');
+		const chkAllBags = container.querySelector('#rpsh-chk-allbags');
+		const chkReqItems = container.querySelector('#rpsh-chk-reqitems');
+		const btnFill = container.querySelector('#rpsh-key-fill');
+		const btnAccept = container.querySelector('#rpsh-key-accept');
+		const clrFill = container.querySelector('#rpsh-clr-fill');
+		const clrAccept = container.querySelector('#rpsh-clr-accept');
+
+		chkEnabled.addEventListener('change', () => { cfg.enabled = chkEnabled.checked; saveCfg(cfg); });
+		chkAllBags.addEventListener('change', () => { cfg.allBags = chkAllBags.checked; saveCfg(cfg); });
+		chkReqItems.addEventListener('change', () => { cfg.requireItemsToSell = chkReqItems.checked; saveCfg(cfg); });
+
+		const refreshKeyLabels = () => {
+			btnFill.textContent = activeCapture === 'fillCode' ? 'Naciśnij klawisz...' : formatKeyCode(cfg.fillCode);
+			btnAccept.textContent = activeCapture === 'acceptCode' ? 'Naciśnij klawisz...' : formatKeyCode(cfg.acceptCode);
+		};
+
+		btnFill.addEventListener('click', () => {
+			activeCapture = activeCapture === 'fillCode' ? null : 'fillCode';
+			refreshKeyLabels();
+		});
+		btnAccept.addEventListener('click', () => {
+			activeCapture = activeCapture === 'acceptCode' ? null : 'acceptCode';
+			refreshKeyLabels();
+		});
+		clrFill.addEventListener('click', () => {
+			activeCapture = null;
+			cfg.fillCode = '';
+			saveCfg(cfg);
+			refreshKeyLabels();
+		});
+		clrAccept.addEventListener('click', () => {
+			activeCapture = null;
+			cfg.acceptCode = '';
+			saveCfg(cfg);
+			refreshKeyLabels();
+		});
+
+		container._rpshRefresh = refreshKeyLabels;
+
+		['keydown', 'keyup', 'keypress'].forEach(type => {
+			container.addEventListener(type, (e) => e.stopPropagation());
+		});
+
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'shop-hotkeys',
+			titlePl: 'Qucik Szop',
+			titleEn: 'Quick Szop',
+			paneClass: 'rp-pane-shop-hotkeys',
+			keywords: ['sklep', 'shop', 'sprzedaj', 'uzupelnij', 'accept', 'merchamp', 'kupiec', 'skrot', 'hotkey', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+
+	window.addEventListener('keydown', (e) => {
+		if (activeCapture) {
+			if (['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(e.code)) {
+				return;
+			}
+			e.preventDefault();
+			e.stopPropagation();
+			if (e.code !== 'Escape') {
+				cfg[activeCapture] = e.code;
+				saveCfg(cfg);
+			}
+			activeCapture = null;
+			const pane = document.querySelector('.rp-pane-shop-hotkeys');
+			if (pane && typeof pane._rpshRefresh === 'function') pane._rpshRefresh();
+			return;
+		}
+
+		if (!cfg.enabled || e.repeat || isTypingInInput(e.target)) return;
+		if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+		const shopEl = getVisibleShopContent();
+		if (!shopEl) return;
+
+		if (cfg.fillCode && cfg.acceptCode && cfg.fillCode === cfg.acceptCode && e.code === cfg.fillCode) {
+			const beforeCount = shopEl.querySelectorAll('.sell-items .item').length;
+			const filled = triggerFillBags(shopEl);
+			const afterCount = shopEl.querySelectorAll('.sell-items .item').length;
+			if (afterCount > beforeCount) {
+				e.preventDefault();
+			} else if (triggerAcceptShop(shopEl) || filled) {
+				e.preventDefault();
+			}
+		} else if (cfg.fillCode && e.code === cfg.fillCode) {
+			if (triggerFillBags(shopEl)) {
+				e.preventDefault();
+			}
+		} else if (cfg.acceptCode && e.code === cfg.acceptCode) {
+			if (triggerAcceptShop(shopEl)) {
+				e.preventDefault();
+			}
+		}
+	}, true);
 })();
