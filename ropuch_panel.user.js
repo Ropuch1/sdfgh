@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.14
+// @version      1.9.15
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -11161,7 +11161,7 @@
 		if (!container) return;
 		activeCapture = null;
 		container.innerHTML = `
-			<div class="opt-header interface-element-header-3">Skróty sklepu NPC (Wielki Kupiec)</div>
+			<div class="opt-header interface-element-header-3">Quick Szop</div>
 			<div class="rp-card">
 				<label class="rp-check-row">
 					<input type="checkbox" id="rpsh-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
@@ -11176,7 +11176,7 @@
 					</div>
 				</div>
 				<div class="rp-row" style="justify-content:space-between;">
-					<span>Skrót: <b>Sprzedaj</b> (kliknij Accept):</span>
+					<span>Skrót: <b>Sprzedaj</b> (kliknij Akceptuj):</span>
 					<div style="display:flex;gap:6px;align-items:center;">
 						<button type="button" id="rpsh-key-accept" class="rp-btn secondary" style="min-width:110px;">${formatKeyCode(cfg.acceptCode)}</button>
 						<button type="button" id="rpsh-clr-accept" class="rp-btn secondary" title="Wyczyść skrót">✕</button>
