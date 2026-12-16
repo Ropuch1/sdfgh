@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.28
-// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
+// @version      1.9.29
+// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll i Minigra Memo.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.28';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.28 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.29';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.29 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -13322,6 +13322,326 @@
 			titleEn: 'Minigra - Hidden Object',
 			paneClass: 'rp-pane-hidden-object',
 			keywords: ['minigra', 'hidden', 'object', 'ukryte', 'obiekty', 'szukanie', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+})();
+
+// =============================================================================
+// MODUŁ 13: [Ropuch] Minigra - Memory (Memo) (v1.0.0)
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	const CFG_KEY = 'rp-memo-solver-cfg-v1';
+
+	const DEFAULT_CFG = {
+		enabled: true,
+		highlightPairs: true,
+		opacity: 0.85
+	};
+
+	function clampOpacity(val) {
+		const num = Number(val);
+		if (!Number.isFinite(num)) return DEFAULT_CFG.opacity;
+		return Math.min(1, Math.max(0.35, Math.round(num * 100) / 100));
+	}
+
+	function loadCfg() {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			if (!raw) return { ...DEFAULT_CFG };
+			const parsed = JSON.parse(raw);
+			return {
+				enabled: parsed.enabled !== false,
+				highlightPairs: parsed.highlightPairs !== false,
+				opacity: clampOpacity(parsed.opacity)
+			};
+		} catch (_) {
+			return { ...DEFAULT_CFG };
+		}
+	}
+
+	function saveCfg() {
+		try {
+			localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+		} catch (_) {}
+	}
+
+	const cfg = loadCfg();
+
+	function ensureStyles() {
+		if (document.getElementById('rp-memo-solver-css')) return;
+		const st = document.createElement('style');
+		st.id = 'rp-memo-solver-css';
+		st.textContent = `
+			#memocard .memoCard.rp-memo-has-peek {
+				position: relative !important;
+			}
+			#memocard .memoCard .rp-memo-peek {
+				position: absolute;
+				inset: 0;
+				pointer-events: none;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				z-index: 2;
+				border-radius: 3px;
+				background: rgba(14, 18, 14, 0.72);
+				box-sizing: border-box;
+			}
+			#memocard .memoCard .rp-memo-peek > .cardSymbol {
+				margin: 0 !important;
+				position: static !important;
+				pointer-events: none !important;
+			}
+			#memocard .memoCard .rp-memo-peek.rp-memo-pair {
+				box-shadow: inset 0 0 0 2px #24f024, 0 0 6px rgba(36, 240, 36, 0.65);
+			}
+		`;
+		(document.head || document.documentElement).appendChild(st);
+	}
+
+	let currentMemoEl = null;
+	let boardObserver = null;
+	const remembered = new Map();
+	let syncScheduled = false;
+	let isApplying = false;
+
+	function resetBoardState() {
+		remembered.clear();
+		if (boardObserver) {
+			boardObserver.disconnect();
+			boardObserver = null;
+		}
+	}
+
+	function syncMemoBoard() {
+		syncScheduled = false;
+		if (!currentMemoEl || !currentMemoEl.isConnected) {
+			resetBoardState();
+			currentMemoEl = null;
+			return;
+		}
+
+		ensureStyles();
+
+		const cards = Array.from(currentMemoEl.querySelectorAll('.itemMap .memoCard'));
+		if (!cards.length) return;
+
+		for (const card of cards) {
+			if (card.classList.contains('cardBlank')) {
+				remembered.delete(card);
+				continue;
+			}
+			const nativeSym = card.querySelector(':scope > .cardSymbol');
+			if (nativeSym) {
+				const bgPos = nativeSym.style.backgroundPosition || getComputedStyle(nativeSym).backgroundPosition;
+				const bgImg = nativeSym.style.backgroundImage || '';
+				if (bgPos && bgPos !== '0% 0%') {
+					remembered.set(card, { bgPos, bgImg });
+				} else if (bgPos) {
+					remembered.set(card, { bgPos, bgImg });
+				}
+			}
+		}
+
+		const posCounts = new Map();
+		for (const card of cards) {
+			if (card.classList.contains('cardBlank')) continue;
+			const info = remembered.get(card);
+			if (info && info.bgPos) {
+				posCounts.set(info.bgPos, (posCounts.get(info.bgPos) || 0) + 1);
+			}
+		}
+
+		const opacityStr = String(clampOpacity(cfg.opacity));
+
+		isApplying = true;
+		try {
+			for (const card of cards) {
+				const existingPeek = card.querySelector(':scope > .rp-memo-peek');
+				const isBlank = card.classList.contains('cardBlank');
+				const hasNativeSym = !!card.querySelector(':scope > .cardSymbol');
+				const info = remembered.get(card);
+				const shouldShow = cfg.enabled && !isBlank && !hasNativeSym && card.classList.contains('cardBack') && info && info.bgPos;
+
+				if (shouldShow) {
+					card.classList.add('rp-memo-has-peek');
+					let peek = existingPeek;
+					let sym = peek ? peek.querySelector(':scope > .cardSymbol') : null;
+					if (!peek) {
+						peek = document.createElement('div');
+						peek.className = 'rp-memo-peek';
+						sym = document.createElement('div');
+						sym.className = 'cardSymbol';
+						peek.appendChild(sym);
+						card.appendChild(peek);
+					} else if (!sym) {
+						sym = document.createElement('div');
+						sym.className = 'cardSymbol';
+						peek.appendChild(sym);
+					}
+
+					if (sym.style.backgroundPosition !== info.bgPos) {
+						sym.style.backgroundPosition = info.bgPos;
+					}
+					if (info.bgImg && sym.style.backgroundImage !== info.bgImg) {
+						sym.style.backgroundImage = info.bgImg;
+					}
+					peek.style.opacity = opacityStr;
+
+					const isPair = cfg.highlightPairs && (posCounts.get(info.bgPos) || 0) >= 2;
+					peek.classList.toggle('rp-memo-pair', isPair);
+				} else {
+					if (existingPeek) existingPeek.remove();
+					card.classList.remove('rp-memo-has-peek');
+				}
+			}
+		} finally {
+			isApplying = false;
+		}
+	}
+
+	function scheduleSync() {
+		if (syncScheduled) return;
+		syncScheduled = true;
+		requestAnimationFrame(syncMemoBoard);
+	}
+
+	function attachBoard(memoEl) {
+		resetBoardState();
+		currentMemoEl = memoEl;
+		const target = memoEl.querySelector('.itemMap') || memoEl;
+		boardObserver = new MutationObserver(() => {
+			if (isApplying) return;
+			scheduleSync();
+		});
+		boardObserver.observe(target, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: ['class']
+		});
+		scheduleSync();
+	}
+
+	function checkMemoPresence() {
+		const memoEl = document.getElementById('memocard');
+		if (memoEl && memoEl !== currentMemoEl) {
+			attachBoard(memoEl);
+		} else if (!memoEl && currentMemoEl) {
+			resetBoardState();
+			currentMemoEl = null;
+		}
+	}
+
+	function startObservers() {
+		const target = document.body || document.documentElement;
+		if (!target) return;
+
+		const rootObserver = new MutationObserver(() => {
+			if (isApplying) return;
+			checkMemoPresence();
+		});
+		rootObserver.observe(target, { childList: true, subtree: true });
+		checkMemoPresence();
+	}
+
+	if (document.body) {
+		startObservers();
+	} else {
+		document.addEventListener('DOMContentLoaded', startObservers, { once: true });
+	}
+
+	function renderSettingsPane(container) {
+		container.innerHTML = '';
+
+		const card = document.createElement('div');
+		card.className = 'rp-card';
+
+		const title = document.createElement('div');
+		title.style.fontWeight = 'bold';
+		title.style.marginBottom = '6px';
+		title.style.color = '#ffd26a';
+		title.textContent = 'Minigra - Memo (Memory Solver)';
+		card.appendChild(title);
+
+		const desc = document.createElement('div');
+		desc.style.color = '#bdbdbd';
+		desc.style.fontSize = '11px';
+		desc.style.marginBottom = '8px';
+		desc.textContent = 'Zapamiętuje odkryte karty w minigrze Memo i pozostawia ich obrazki widoczne na zakrytych polach, bez blokowania kliknięcia.';
+		card.appendChild(desc);
+
+		function addCheckbox(key, labelText) {
+			const row = document.createElement('label');
+			row.className = 'rp-check-row';
+
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = !!cfg[key];
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				saveCfg();
+				scheduleSync();
+			});
+
+			const span = document.createElement('span');
+			span.textContent = labelText;
+
+			row.appendChild(cb);
+			row.appendChild(span);
+			card.appendChild(row);
+		}
+
+		addCheckbox('enabled', 'Pozostawiaj odkryte karty w minigrze Memo');
+		addCheckbox('highlightPairs', 'Podświetlaj na zielono znane pary');
+
+		const opRow = document.createElement('div');
+		opRow.className = 'rp-row';
+		opRow.style.marginTop = '8px';
+
+		const opLabel = document.createElement('span');
+		opLabel.textContent = 'Widoczność zapamiętanych kart:';
+
+		const opSlider = document.createElement('input');
+		opSlider.type = 'range';
+		opSlider.min = '0.35';
+		opSlider.max = '1';
+		opSlider.step = '0.05';
+		opSlider.value = String(clampOpacity(cfg.opacity));
+		opSlider.style.width = '110px';
+
+		const opVal = document.createElement('span');
+		opVal.style.minWidth = '36px';
+		opVal.textContent = `${Math.round(clampOpacity(cfg.opacity) * 100)}%`;
+
+		opSlider.addEventListener('input', () => {
+			cfg.opacity = clampOpacity(opSlider.value);
+			opVal.textContent = `${Math.round(cfg.opacity * 100)}%`;
+			saveCfg();
+			scheduleSync();
+		});
+
+		opRow.appendChild(opLabel);
+		opRow.appendChild(opSlider);
+		opRow.appendChild(opVal);
+		card.appendChild(opRow);
+
+		container.appendChild(card);
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'memo-solver',
+			titlePl: 'Minigra - Memo',
+			titleEn: 'Minigra - Memo',
+			paneClass: 'rp-pane-memo-solver',
+			keywords: ['minigra', 'memo', 'memory', 'karty', 'pary', 'solver', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
