@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.22
+// @version      1.9.25
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.22';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.22 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.25';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.25 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -11872,6 +11872,1333 @@
 			titleEn: 'Where Are The Quests',
 			paneClass: 'rp-pane-where-quests',
 			keywords: ['quest', 'questy', 'gdzie', 'minimapa', 'minimap', 'znak', 'pytajnik', 'wykrzyknik', 'npc', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+})();
+
+
+// =============================================================================
+// MODUŁ 12: [Ropuch] Minigra - Hidden Object (tylko *.margonem.com) (v1.0.0)
+// =============================================================================
+(function () {
+	'use strict';
+
+	if (!/\.margonem\.com$/i.test(location.hostname)) return;
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	const CFG_KEY = 'rp-hidden-object-cfg-v1';
+	const DB_KEY = 'rp-hidden-object-db-v1';
+
+	const DEFAULT_CFG = {
+		enabled: true,
+		showBoxes: true,
+		showNumbers: true,
+		showMiniatures: false,
+		highlightTargets: true,
+		autoLearn: true
+	};
+
+	const BUILTIN_LEARNED = {
+		'itemy/kon/jajko04.gif': ['egg'],
+		'itemy/luk/luk02.gif': ['bow'],
+		'itemy/neu/kociolek1.gif': ['cauldron'],
+		'itemy/bag/torba11.gif': ['sack'],
+		'itemy/kon/czer-japko.gif': ['apple'],
+		'itemy/drz/galaz-dendro.gif': ['branch'],
+		'itemy/mie/koch-sztylet.gif': ['dagger'],
+		'itemy/neu/gitara.gif': ['guitar'],
+		'itemy/hat/kap3.gif': ['hat'],
+		'itemy/pie/m_ring.gif': ['band'],
+		'itemy/neu/brylkasrebra.gif': ['silver nugget'],
+		'itemy/rek/furbol_r3.gif': ['bracers'],
+		'itemy/hat/kap24.gif': ['hat'],
+		'itemy/pot/miodek1.gif': ['honey'],
+		'itemy/kon/kar_drink13.gif': ['candy'],
+		'itemy/que/szafirek.gif': ['sapphire'],
+		'itemy/arr/arrow09.gif': ['arrow'],
+		'itemy/eve/old-tarcza3.gif': ['shield'],
+		'itemy/eve/boc_pioro.gif': ['feather'],
+		'itemy/eve/serwetka.gif': ['napkin'],
+		'itemy/luk/kbunny_luk.gif': ['bow'],
+		'itemy/eve/poduszka.gif': ['pillow'],
+		'itemy/neu/lina3.gif': ['rope'],
+		'itemy/kon/sur59.gif': ['potatoes'],
+		'itemy/kon/sur43.gif': ['wine'],
+		'itemy/but/buty55.gif': ['shoes'],
+		'itemy/eve/grabokulary.gif': ['glasses'],
+		'itemy/neu/zlo-manierka.gif': ['canteen'],
+		'itemy/neu/kostki.gif': ['dice'],
+		'itemy/eve/kupala-paproc2.gif': ['fern'],
+		'itemy/ros/n-wrzos.gif': ['heather'],
+		'itemy/tar/wladcy_tarcza01.gif': ['metal shield'],
+		'itemy/kon/zie-nal6.gif': ['bottle'],
+		'npc/odn/echinacea.gif': ['echinacea'],
+		'itemy/que/beza.gif': ['meringue'],
+		'npc/odn/pajeczn.gif': ['cobweb'],
+		'itemy/kon/roz-sloik1.gif': ['jar'],
+		'itemy/que/szczotka.gif': ['brush'],
+		'itemy/neu/kh-piorko.gif': ['feather'],
+		'itemy/kon/ark-lamp-nie.gif': ['lantern'],
+		'itemy/nas/naswilka5.gif': ['collar'],
+		'itemy/neu/klepsydra.gif': ['hourglass'],
+		'npc/odn/stokrotki.gif': ['daisies'],
+		'itemy/que/chusteczka.gif': ['scarf'],
+		'itemy/neu/5kier.gif': ['card'],
+		'itemy/zlo/patr_coin01.gif': ['coin'],
+		'itemy/neu/amfora11.gif': ['vase'],
+		'itemy/neu/sickle01.gif': ['sickle'],
+		'itemy/sur/foxtail.gif': ['fox tail'],
+		'itemy/que/lutnia.gif': ['lute'],
+		'itemy/que/13-podkowa.gif': ['horseshoe'],
+		'npc/odn/fiolek.gif': ['violet'],
+		'itemy/rek/rekawice322.gif': ['gloves'],
+		'itemy/kon/maj-miod.gif': ['honeycomb'],
+		'itemy/que/lapacz_quest.gif': ['dreamcatcher'],
+		'itemy/arr/trutka3.gif': ['arrow'],
+		'itemy/pap/k3.gif': ['paper'],
+		'itemy/neu/manierki01.gif': ['tankard'],
+		'itemy/neu/dom-scha.gif': ['key'],
+		'itemy/bag/toolsbag.gif': ['bag'],
+		'itemy/kon/gruszka1.gif': ['pear'],
+		'itemy/neu/balw-grzebien2.gif': ['comb'],
+		'itemy/but/sandaly1.gif': ['sandals'],
+		'itemy/que/wegiel.gif': ['charcoal'],
+		'itemy/que/kolek.gif': ['peg'],
+		'itemy/arr/wilstrz3.gif': ['arrows'],
+		'itemy/ros/tuz122.gif': ['mushroom'],
+		'itemy/bro/goral_widelec.gif': ['pitchforks'],
+		'itemy/ros/macierzanka.gif': ['marjoram'],
+		'itemy/tar/sek_tar_u.gif': ['shield'],
+		'itemy/kon/sur46.gif': ['package'],
+		'itemy/neu/atalia-miotla.gif': ['broom'],
+		'itemy/eve/lisc-debu.gif': ['leaves'],
+		'itemy/hel/tuz240.gif': ['helmet'],
+		'itemy/eve/koce.gif': ['blankets'],
+		'itemy/mie/thuz-sztyl1.gif': ['dagger'],
+		'itemy/luk/furbol_kusza.gif': ['crossbow'],
+		'itemy/neu/sidla02.gif': ['trap'],
+		'itemy/neu/neu08.gif': ['horn'],
+		'itemy/ros/grzyb3n.gif': ['truffles'],
+		'itemy/top/wladcy_topor.gif': ['axe'],
+		'itemy/mie/miecz01.gif': ['sword'],
+		'itemy/eve/cuks7.gif': ['candy'],
+		'itemy/hel/shj-helm04.gif': ['helmet'],
+		'itemy/drz/trojzab02.gif': ['trident'],
+		'itemy/hat/kap33.gif': ['hat'],
+		'npc/odn/barwinek.gif': ['periwinkle'],
+		'itemy/bro/bicz01.gif': ['whip'],
+		'itemy/eve/ev-7.gif': ['pipe'],
+		'npc/odn/grzyb3n.gif': ['mushrooms'],
+		'itemy/drz/tasak.gif': ['cleaver'],
+		'itemy/ros/alpinia.gif': ['alpinia'],
+		'itemy/neu/kosz1.gif': ['basket'],
+		'itemy/que/mirror-b.gif': ['mirror'],
+		'itemy/zlo/tuz115.gif': ['rubies'],
+		'itemy/kon/chmiel.gif': ['hops'],
+		'itemy/tar/furbol_tar03.gif': ['wooden shield'],
+		'itemy/kon/ananas.gif': ['pineapple'],
+		'itemy/kon/czajniczek1.gif': ['kettle'],
+		'itemy/sur/tuz287.gif': ['claws'],
+		'itemy/zlo/roz-brylant.gif': ['diamond'],
+		'itemy/rek/rekawice75.gif': ['gloves'],
+		'itemy/rek/rekawice88.gif': ['bracers'],
+		'itemy/kon/mis-pusta.gif': ['bowl'],
+		'itemy/neu/swieca06.gif': ['candle'],
+		'itemy/pap/mapb05.gif': ['map'],
+		'itemy/que/lopata.gif': ['shovel'],
+		'itemy/eve/wlk-podkowa.gif': ['horseshoe'],
+		'itemy/que/flos-doniczka.gif': ['flowerpot'],
+		'itemy/que/kamien.gif': ['stone'],
+		'itemy/eve/musz02.gif': ['shell'],
+		'itemy/hel/helm111.gif': ['hat'],
+		'itemy/eve/psia-kosc.gif': ['bone'],
+		'itemy/eve/maska1.gif': ['mask'],
+		'itemy/pap/pap45.gif': ['scroll'],
+		'itemy/kon/chleb1.gif': ['bread'],
+		'itemy/eve/stos.gif': ['campfire'],
+		'itemy/rek/rekawice72.gif': ['gloves'],
+		'itemy/kon/jed31.gif': ['plate'],
+		'itemy/sur/skora_korkodyla.gif': ['crocodile skin'],
+		'itemy/neu/bucket02.gif': ['bucket'],
+		'itemy/bro/barb_club02.gif': ['mace'],
+		'itemy/eve/sob-wianek4.gif': ['wreath'],
+		'itemy/neu/butelka11.gif': ['bottle'],
+		'itemy/pie/piersc30.gif': ['ring'],
+		'npc/odn/sasanka.gif': ['anemone'],
+		'itemy/neu/paleczki.gif': ['chopsticks'],
+		'itemy/hel/helm33.gif': ['helmet'],
+		'itemy/neu/kapelusz.gif': ['hat'],
+		'itemy/nas/naszyjnik239.gif': ['necklace'],
+		'itemy/eve/mik-moneta.gif': ['coin'],
+		'itemy/bag/heromonk10.gif': ['crate'],
+		'itemy/eve/karach.gif': ['cockroach'],
+		'itemy/neu/mag-pyl01.gif': ['sand']
+	};
+
+	function loadCfg() {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			if (!raw) return Object.assign({}, DEFAULT_CFG);
+			return Object.assign({}, DEFAULT_CFG, JSON.parse(raw));
+		} catch (_) {
+			return Object.assign({}, DEFAULT_CFG);
+		}
+	}
+
+	function saveCfg() {
+		try {
+			localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+		} catch (_) {}
+	}
+
+	function loadDb() {
+		const mergedLearned = {};
+		for (const [src, names] of Object.entries(BUILTIN_LEARNED)) {
+			mergedLearned[src] = names.slice();
+		}
+		const srcs = Object.keys(BUILTIN_LEARNED);
+		const namesSet = new Set();
+		for (const list of Object.values(BUILTIN_LEARNED)) {
+			for (const n of list) namesSet.add(n);
+		}
+
+		try {
+			const raw = localStorage.getItem(DB_KEY);
+			const parsed = raw ? JSON.parse(raw) : {};
+			if (parsed && typeof parsed.learned === 'object' && parsed.learned) {
+				for (const [src, list] of Object.entries(parsed.learned)) {
+					if (!Array.isArray(list)) continue;
+					if (!mergedLearned[src]) mergedLearned[src] = [];
+					for (const n of list) {
+						if (typeof n === 'string' && n.trim() && !mergedLearned[src].some((x) => x.toLowerCase() === n.trim().toLowerCase())) {
+							mergedLearned[src].push(n.trim());
+						}
+					}
+					if (!srcs.includes(src)) srcs.push(src);
+				}
+			}
+			if (Array.isArray(parsed?.srcs)) {
+				for (const s of parsed.srcs) {
+					if (typeof s === 'string' && s && !srcs.includes(s)) srcs.push(s);
+				}
+			}
+			if (Array.isArray(parsed?.names)) {
+				for (const n of parsed.names) {
+					if (typeof n === 'string' && n.trim()) namesSet.add(n.trim());
+				}
+			}
+		} catch (_) {}
+
+		return {
+			learned: mergedLearned,
+			srcs,
+			names: Array.from(namesSet)
+		};
+	}
+
+	function saveDb() {
+		try {
+			const customLearned = {};
+			for (const [src, list] of Object.entries(db.learned)) {
+				const base = BUILTIN_LEARNED[src] || [];
+				const extra = list.filter((n) => !base.some((b) => b.toLowerCase() === n.toLowerCase()));
+				if (extra.length) customLearned[src] = extra;
+			}
+			const customSrcs = db.srcs.filter((s) => !BUILTIN_LEARNED[s]);
+			localStorage.setItem(DB_KEY, JSON.stringify({
+				learned: customLearned,
+				srcs: customSrcs,
+				names: db.names
+			}));
+		} catch (_) {}
+	}
+
+	const cfg = loadCfg();
+	const db = loadDb();
+
+	let currentBoardEl = null;
+	let renderScheduled = false;
+	let pollTimer = null;
+	let lastSignature = '';
+	let lastElements = [];
+	let dbModalTab = 'unmatched';
+	let dbModalPos = null;
+
+	function recordSrc(src) {
+		if (!src || typeof src !== 'string') return false;
+		if (!db.srcs.includes(src)) {
+			db.srcs.push(src);
+			return true;
+		}
+		return false;
+	}
+
+	function recordName(name) {
+		if (!name || typeof name !== 'string') return false;
+		const clean = name.trim();
+		if (!clean) return false;
+		if (!db.names.includes(clean)) {
+			db.names.push(clean);
+			return true;
+		}
+		return false;
+	}
+
+	function showNewObjectToast(src, name) {
+		injectStyles();
+		let container = document.getElementById('rp-hh-toast-wrap');
+		if (!container) {
+			container = document.createElement('div');
+			container.id = 'rp-hh-toast-wrap';
+			container.className = 'rp-hh-toast-wrap';
+			document.body.appendChild(container);
+		}
+		const toast = document.createElement('div');
+		toast.className = 'rp-hh-toast';
+		toast.innerHTML =
+			`<div style="font-weight:700;color:#4ade80;margin-bottom:2px;">Nowy obiekt zapisany!</div>` +
+			`<div style="font-size:11px;color:#e5e7eb;"><b>${name}</b> → <code style="color:#ffd26a;">${src}</code></div>` +
+			`<div style="font-size:10px;color:#9ca3af;margin-top:2px;">Wypisano w konsoli (F12) do skopiowania.</div>`;
+		container.appendChild(toast);
+		setTimeout(() => {
+			toast.style.opacity = '0';
+			setTimeout(() => toast.remove(), 300);
+		}, 5500);
+	}
+
+	function learnMapping(src, name, notifyIfNew) {
+		if (!src || !name) return false;
+		const clean = name.trim();
+		if (!clean) return false;
+		recordSrc(src);
+		recordName(clean);
+		if (!Array.isArray(db.learned[src])) {
+			db.learned[src] = [];
+		}
+		if (!db.learned[src].some((n) => n.toLowerCase() === clean.toLowerCase())) {
+			db.learned[src].push(clean);
+			saveDb();
+			if (notifyIfNew) {
+				console.log(`[Minigra - Hidden Object] Nowy obiekt:\n"${src}": [\n  "${clean}"\n],`);
+				showNewObjectToast(src, clean);
+			}
+			return true;
+		}
+		return false;
+	}
+
+	function removeMapping(src) {
+		if (db.learned[src]) {
+			delete db.learned[src];
+			saveDb();
+			lastSignature = '';
+			scheduleRender();
+		}
+	}
+
+	function getMatchedTargetName(src, currentNames) {
+		const mapped = db.learned[src];
+		if (!Array.isArray(mapped) || !mapped.length || !currentNames.length) return null;
+		const lowerMap = new Map(currentNames.map((n) => [n.toLowerCase(), n]));
+		for (const m of mapped) {
+			const hit = lowerMap.get(m.toLowerCase());
+			if (hit) return hit;
+		}
+		return null;
+	}
+
+	function getCurrentElementsFromDom() {
+		const els = document.querySelectorAll('#hiddenobject .itemsList .itemName');
+		const list = [];
+		els.forEach((el) => {
+			const t = (el.textContent || '').trim();
+			if (t) list.push(t);
+		});
+		return list;
+	}
+
+	function findRemovedElement(prevList, nextList) {
+		if (!Array.isArray(prevList) || !Array.isArray(nextList)) return null;
+		if (prevList.length !== nextList.length + 1) return null;
+		const counts = new Map();
+		for (const n of nextList) {
+			counts.set(n, (counts.get(n) || 0) + 1);
+		}
+		for (const p of prevList) {
+			const c = counts.get(p) || 0;
+			if (c === 0) return p;
+			counts.set(p, c - 1);
+		}
+		return null;
+	}
+
+	function injectStyles() {
+		if (document.getElementById('rp-hh-css')) return;
+		const style = document.createElement('style');
+		style.id = 'rp-hh-css';
+		style.textContent = `
+			#hiddenobject .board {
+				position: relative !important;
+			}
+			#hiddenobject .timerContainer {
+				position: relative !important;
+			}
+			.rp-hh-timer-db-btn {
+				position: absolute;
+				right: 6px;
+				top: 50%;
+				transform: translateY(-50%);
+				z-index: 10;
+			}
+			.rp-hh-overlay {
+				position: absolute;
+				top: 0;
+				left: 0;
+				width: 480px;
+				height: 300px;
+				pointer-events: none;
+				z-index: 6;
+			}
+			.rp-hh-box {
+				position: absolute;
+				box-sizing: border-box;
+				border: 1.5px solid rgba(255, 210, 80, 0.9);
+				background: rgba(255, 210, 80, 0.10);
+				border-radius: 3px;
+				box-shadow: 0 0 4px rgba(0, 0, 0, 0.85);
+				transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+			}
+			.rp-hh-box.rp-hh-target {
+				border: 2px solid #24f024;
+				background: rgba(36, 240, 36, 0.18);
+				box-shadow: 0 0 8px rgba(36, 240, 36, 0.75);
+				z-index: 1;
+			}
+			.rp-hh-box.rp-hh-hover {
+				border: 2.5px solid #00f0ff !important;
+				background: rgba(0, 240, 255, 0.24) !important;
+				box-shadow: 0 0 12px rgba(0, 240, 255, 0.95), inset 0 0 6px rgba(0, 240, 255, 0.5) !important;
+				z-index: 2;
+			}
+			.rp-hh-badge {
+				position: absolute;
+				top: -7px;
+				left: -7px;
+				min-width: 14px;
+				height: 14px;
+				padding: 0 3px;
+				border-radius: 7px;
+				background: rgba(15, 18, 24, 0.92);
+				border: 1px solid rgba(255, 210, 80, 0.9);
+				color: #ffd250;
+				font-family: Arial, Tahoma, sans-serif;
+				font-size: 9px;
+				font-weight: 700;
+				line-height: 12px;
+				text-align: center;
+				white-space: nowrap;
+				box-sizing: border-box;
+			}
+			.rp-hh-box.rp-hh-target .rp-hh-badge {
+				border-color: #24f024;
+				color: #7cff7c;
+			}
+			.rp-hh-box.rp-hh-hover .rp-hh-badge {
+				border-color: #00f0ff;
+				color: #00f0ff;
+				transform: scale(1.15);
+			}
+			.rp-hh-tray {
+				margin: 6px 0 4px 0;
+				padding: 6px 8px;
+				background: rgba(0, 0, 0, 0.45);
+				border: 1px solid rgba(255, 255, 255, 0.15);
+				border-radius: 4px;
+				display: flex;
+				flex-wrap: wrap;
+				gap: 5px;
+				align-items: center;
+				justify-content: flex-start;
+				max-width: 480px;
+				box-sizing: border-box;
+			}
+			.rp-hh-tray-title {
+				width: 100%;
+				font-family: Arial, Tahoma, sans-serif;
+				font-size: 11px;
+				color: #ffd26a;
+				margin-bottom: 2px;
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 8px;
+			}
+			.rp-hh-db-btn {
+				background: linear-gradient(180deg, #353b48 0%, #22262f 100%);
+				border: 1px solid #6b7280;
+				border-radius: 3px;
+				color: #ffd26a;
+				font-family: Arial, Tahoma, sans-serif;
+				font-size: 10px;
+				font-weight: 700;
+				padding: 2px 7px;
+				cursor: pointer;
+			}
+			.rp-hh-db-btn:hover {
+				border-color: #ffd26a;
+				background: linear-gradient(180deg, #434b5c 0%, #2a2f3a 100%);
+			}
+			.rp-hh-mini {
+				position: relative;
+				width: 38px;
+				height: 38px;
+				background: rgba(20, 24, 32, 0.85);
+				border: 1px solid rgba(255, 210, 80, 0.45);
+				border-radius: 3px;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				cursor: pointer;
+				overflow: hidden;
+				box-sizing: border-box;
+			}
+			.rp-hh-mini.rp-hh-target {
+				border-color: #24f024;
+				background: rgba(36, 240, 36, 0.16);
+			}
+			.rp-hh-mini:hover,
+			.rp-hh-mini.rp-hh-hover {
+				border-color: #00f0ff;
+				background: rgba(0, 240, 255, 0.18);
+				box-shadow: 0 0 6px rgba(0, 240, 255, 0.65);
+			}
+			.rp-hh-mini-sprite {
+				pointer-events: none;
+				flex-shrink: 0;
+			}
+			.rp-hh-mini-num {
+				position: absolute;
+				top: 1px;
+				left: 2px;
+				font-family: Arial, Tahoma, sans-serif;
+				font-size: 9px;
+				font-weight: 700;
+				color: #ffd250;
+				text-shadow: 0 1px 2px #000, 0 0 2px #000;
+				pointer-events: none;
+			}
+			.rp-hh-mini.rp-hh-target .rp-hh-mini-num {
+				color: #7cff7c;
+			}
+			.rp-hh-db-modal {
+				position: fixed;
+				top: 50%;
+				left: 50%;
+				transform: translate(-50%, -50%);
+				width: 520px;
+				max-width: 92vw;
+				max-height: 80vh;
+				background: rgba(18, 21, 28, 0.97);
+				border: 1.5px solid #6b7280;
+				border-radius: 6px;
+				box-shadow: 0 10px 35px rgba(0, 0, 0, 0.85);
+				color: #e5e7eb;
+				font-family: Arial, Tahoma, sans-serif;
+				font-size: 12px;
+				z-index: 99999;
+				display: flex;
+				flex-direction: column;
+			}
+			.rp-hh-db-header {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				padding: 8px 12px;
+				border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+				background: rgba(0, 0, 0, 0.35);
+				font-weight: 700;
+				color: #ffd26a;
+				cursor: move;
+				user-select: none;
+			}
+			.rp-hh-db-body {
+				padding: 10px 12px;
+				overflow-y: auto;
+				display: flex;
+				flex-direction: column;
+				gap: 10px;
+			}
+			.rp-hh-db-tabs {
+				display: flex;
+				gap: 6px;
+				flex-wrap: wrap;
+			}
+			.rp-hh-db-tab {
+				background: #232834;
+				border: 1px solid #4b5563;
+				border-radius: 3px;
+				color: #cbd5e1;
+				font-size: 11px;
+				padding: 3px 8px;
+				cursor: pointer;
+			}
+			.rp-hh-db-tab.active {
+				border-color: #ffd26a;
+				color: #ffd26a;
+				background: #2f3545;
+				font-weight: 700;
+			}
+			.rp-hh-db-list {
+				display: flex;
+				flex-direction: column;
+				gap: 4px;
+				max-height: 360px;
+				overflow-y: auto;
+			}
+			.rp-hh-db-item {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				padding: 4px 6px;
+				background: rgba(0, 0, 0, 0.32);
+				border: 1px solid rgba(255, 255, 255, 0.08);
+				border-radius: 3px;
+			}
+			.rp-hh-toast-wrap {
+				position: fixed;
+				top: 14px;
+				right: 14px;
+				z-index: 100000;
+				display: flex;
+				flex-direction: column;
+				gap: 6px;
+				pointer-events: none;
+			}
+			.rp-hh-toast {
+				background: rgba(18, 22, 30, 0.96);
+				border: 1.5px solid #4ade80;
+				border-radius: 5px;
+				padding: 8px 11px;
+				box-shadow: 0 6px 20px rgba(0, 0, 0, 0.75);
+				font-family: Arial, Tahoma, sans-serif;
+				transition: opacity 0.3s;
+				max-width: 340px;
+			}
+		`;
+		document.head.appendChild(style);
+	}
+
+	function getHiddenGame() {
+		const game = W.Engine && W.Engine.miniGames && W.Engine.miniGames.game;
+		if (!game || !game.initData) return null;
+		if (game.initData.name && game.initData.name !== 'hidden') return null;
+		if (!Array.isArray(game.initData.objects)) return null;
+		return game;
+	}
+
+	function getItemUrl(src) {
+		const base = (W.CFG && W.CFG.a_imgpath) ? W.CFG.a_imgpath : '';
+		return base + src;
+	}
+
+	function recordGameSnapshot(game) {
+		let changed = false;
+		if (game?.initData?.objects) {
+			for (const o of game.initData.objects) {
+				if (o && o.src && recordSrc(o.src)) changed = true;
+			}
+		}
+		const domNames = getCurrentElementsFromDom();
+		for (const n of domNames) {
+			if (recordName(n)) changed = true;
+		}
+		if (domNames.length) lastElements = domNames;
+		if (changed) saveDb();
+	}
+
+	function hookGameMethods(game) {
+		if (!game || game.__rpHhHooked) return;
+		game.__rpHhHooked = true;
+		recordGameSnapshot(game);
+
+		if (typeof game.checkStatus === 'function') {
+			const origCheck = game.checkStatus;
+			game.checkStatus = function (msg) {
+				const prevEls = lastElements.length ? lastElements.slice() : getCurrentElementsFromDom();
+				let removedSrc = null;
+				if (msg && msg.removeObj !== undefined && msg.removeObj !== null) {
+					const obj = this.initData && this.initData.objects && this.initData.objects[msg.removeObj];
+					if (obj && obj.src) removedSrc = obj.src;
+				}
+
+				const res = origCheck.apply(this, arguments);
+
+				let dbChanged = false;
+				if (msg && Array.isArray(msg.elements)) {
+					for (const n of msg.elements) {
+						if (recordName(n)) dbChanged = true;
+					}
+					if (cfg.autoLearn && removedSrc) {
+						const removedName = findRemovedElement(prevEls, msg.elements);
+						if (removedName) {
+							learnMapping(removedSrc, removedName, true);
+						}
+					}
+					lastElements = msg.elements.slice();
+				}
+				if (dbChanged) saveDb();
+				scheduleRender();
+				return res;
+			};
+		}
+
+		for (const fnName of ['updateBoard', 'removeObject', 'endGame']) {
+			if (typeof game[fnName] === 'function') {
+				const orig = game[fnName];
+				game[fnName] = function () {
+					const res = orig.apply(this, arguments);
+					scheduleRender();
+					return res;
+				};
+			}
+		}
+	}
+
+	function clearUI() {
+		if (currentBoardEl) {
+			const oldOverlay = currentBoardEl.querySelector('.rp-hh-overlay');
+			if (oldOverlay) oldOverlay.remove();
+		}
+		const wrapper = document.querySelector('#hiddenobject .gameWrapper');
+		if (wrapper) {
+			const oldTray = wrapper.querySelector('.rp-hh-tray');
+			if (oldTray) oldTray.remove();
+		}
+		lastSignature = '';
+	}
+
+	function setHover(idx) {
+		if (currentBoardEl) {
+			const boxes = currentBoardEl.querySelectorAll('.rp-hh-box');
+			boxes.forEach((box, i) => {
+				box.classList.toggle('rp-hh-hover', i === idx);
+			});
+		}
+		const tray = document.querySelector('#hiddenobject .hh-tray, #hiddenobject .rp-hh-tray');
+		if (tray) {
+			const minis = tray.querySelectorAll('.rp-hh-mini');
+			minis.forEach((mini, i) => {
+				mini.classList.toggle('rp-hh-hover', i === idx);
+			});
+		}
+	}
+
+	function render() {
+		renderScheduled = false;
+		injectStyles();
+
+		const boardEl = document.querySelector('#hiddenobject .board');
+		currentBoardEl = boardEl;
+		if (!boardEl || !cfg.enabled) {
+			clearUI();
+			return;
+		}
+
+		const game = getHiddenGame();
+		if (!game) {
+			clearUI();
+			return;
+		}
+		hookGameMethods(game);
+		if (game.__rpHhHooked && pollTimer) {
+			ensurePolling(false);
+		}
+		recordGameSnapshot(game);
+
+		const objects = game.initData.objects;
+		const currentNames = getCurrentElementsFromDom();
+		const sig = objects.length + '|' +
+			objects.map((o) => `${o.pos?.[0]},${o.pos?.[1]},${o.size?.[2]},${o.size?.[3]},${o.src}`).join(';') +
+			'|' + currentNames.join(',') +
+			`|${cfg.showBoxes}|${cfg.showNumbers}|${cfg.showMiniatures}|${cfg.highlightTargets}|${Object.keys(db.learned).length}`;
+
+		if (sig === lastSignature && boardEl.querySelector('.rp-hh-overlay')) {
+			return;
+		}
+		lastSignature = sig;
+
+		let overlay = boardEl.querySelector('.rp-hh-overlay');
+		if (overlay) overlay.remove();
+
+		if (cfg.showBoxes) {
+			overlay = document.createElement('div');
+			overlay.className = 'rp-hh-overlay';
+
+			objects.forEach((obj, idx) => {
+				if (!obj || !Array.isArray(obj.pos) || !Array.isArray(obj.size)) return;
+				const [x, y] = obj.pos;
+				const w = obj.size[2];
+				const h = obj.size[3];
+				const targetName = cfg.highlightTargets ? getMatchedTargetName(obj.src, currentNames) : null;
+
+				const box = document.createElement('div');
+				box.className = 'rp-hh-box' + (targetName ? ' rp-hh-target' : '');
+				box.style.left = x + 'px';
+				box.style.top = y + 'px';
+				box.style.width = w + 'px';
+				box.style.height = h + 'px';
+
+				if (cfg.showNumbers || targetName) {
+					const badge = document.createElement('span');
+					badge.className = 'rp-hh-badge';
+					badge.textContent = targetName
+						? (cfg.showNumbers ? `${idx + 1}: ${targetName}` : targetName)
+						: String(idx + 1);
+					box.appendChild(badge);
+				}
+
+				overlay.appendChild(box);
+			});
+
+			boardEl.appendChild(overlay);
+		}
+
+		const wrapper = document.querySelector('#hiddenobject .gameWrapper');
+		if (!wrapper) return;
+
+		let tray = wrapper.querySelector('.rp-hh-tray');
+		if (tray) tray.remove();
+
+		if (cfg.showMiniatures && objects.length > 0) {
+			tray = document.createElement('div');
+			tray.className = 'rp-hh-tray';
+
+			const title = document.createElement('div');
+			title.className = 'rp-hh-tray-title';
+			title.textContent = `Obiekty na planszy (${objects.length}) — najedź, aby podświetlić:`;
+			tray.appendChild(title);
+
+			objects.forEach((obj, idx) => {
+				if (!obj || !Array.isArray(obj.size) || !obj.src) return;
+				const targetName = cfg.highlightTargets ? getMatchedTargetName(obj.src, currentNames) : null;
+
+				const mini = document.createElement('div');
+				mini.className = 'rp-hh-mini' + (targetName ? ' rp-hh-target' : '');
+				mini.title = targetName ? `${targetName} (${obj.src})` : obj.src;
+
+				const [fullW, fullH, drawW, drawH, offX, offY] = obj.size;
+				const maxBox = 32;
+				const scale = Math.min(1, maxBox / Math.max(drawW || 1, drawH || 1));
+
+				const sprite = document.createElement('div');
+				sprite.className = 'rp-hh-mini-sprite';
+				sprite.style.width = drawW + 'px';
+				sprite.style.height = drawH + 'px';
+				sprite.style.backgroundImage = `url("${getItemUrl(obj.src)}")`;
+				sprite.style.backgroundSize = `${fullW}px ${fullH}px`;
+				sprite.style.backgroundPosition = `${offX}px ${offY}px`;
+				sprite.style.backgroundRepeat = 'no-repeat';
+				if (scale < 1) {
+					sprite.style.transform = `scale(${scale.toFixed(3)})`;
+					sprite.style.transformOrigin = 'center center';
+				}
+
+				mini.appendChild(sprite);
+
+				if (cfg.showNumbers) {
+					const num = document.createElement('span');
+					num.className = 'rp-hh-mini-num';
+					num.textContent = String(idx + 1);
+					mini.appendChild(num);
+				}
+
+				mini.addEventListener('mouseenter', () => setHover(idx));
+				mini.addEventListener('mouseleave', () => setHover(-1));
+
+				tray.appendChild(mini);
+			});
+
+			const boardContainer = boardEl.closest('.boardContainer');
+			if (boardContainer && boardContainer.parentNode === wrapper) {
+				boardContainer.insertAdjacentElement('afterend', tray);
+			} else {
+				wrapper.appendChild(tray);
+			}
+		}
+	}
+
+	function scheduleRender() {
+		if (renderScheduled) return;
+		renderScheduled = true;
+		requestAnimationFrame(render);
+	}
+
+	function ensurePolling(active) {
+		if (active && !pollTimer) {
+			pollTimer = setInterval(() => {
+				if (!document.querySelector('#hiddenobject .board')) {
+					ensurePolling(false);
+					return;
+				}
+				render();
+			}, 350);
+		} else if (!active && pollTimer) {
+			clearInterval(pollTimer);
+			pollTimer = null;
+		}
+	}
+
+	function startObservers() {
+		const target = document.body || document.documentElement;
+		if (!target) return;
+
+		const observer = new MutationObserver(() => {
+			if (currentBoardEl && currentBoardEl.isConnected) return;
+			const hiddenEl = document.getElementById('hiddenobject');
+			const boardEl = hiddenEl ? hiddenEl.querySelector('.board') : null;
+			if (boardEl) {
+				const game = getHiddenGame();
+				if (!game || !game.__rpHhHooked) {
+					ensurePolling(true);
+				}
+				scheduleRender();
+			} else if (currentBoardEl) {
+				currentBoardEl = null;
+				lastSignature = '';
+				lastElements = [];
+				ensurePolling(false);
+			}
+		});
+
+		observer.observe(target, { childList: true, subtree: true });
+
+		const initHidden = document.getElementById('hiddenobject');
+		if (initHidden && initHidden.querySelector('.board')) {
+			ensurePolling(true);
+			scheduleRender();
+		}
+	}
+
+	if (document.body) {
+		startObservers();
+	} else {
+		document.addEventListener('DOMContentLoaded', startObservers, { once: true });
+	}
+
+	function makeModalDraggable(modal, handle) {
+		handle.addEventListener('mousedown', (e) => {
+			if (e.button !== 0 || e.target.closest('button')) return;
+			e.preventDefault();
+			const rect = modal.getBoundingClientRect();
+			modal.style.transform = 'none';
+			modal.style.left = rect.left + 'px';
+			modal.style.top = rect.top + 'px';
+			const offX = e.clientX - rect.left;
+			const offY = e.clientY - rect.top;
+
+			function onMove(ev) {
+				const maxL = Math.max(0, window.innerWidth - modal.offsetWidth);
+				const maxT = Math.max(0, window.innerHeight - modal.offsetHeight);
+				const left = Math.min(maxL, Math.max(0, ev.clientX - offX));
+				const top = Math.min(maxT, Math.max(0, ev.clientY - offY));
+				modal.style.left = left + 'px';
+				modal.style.top = top + 'px';
+				dbModalPos = { left, top };
+			}
+
+			function onUp() {
+				document.removeEventListener('mousemove', onMove);
+				document.removeEventListener('mouseup', onUp);
+			}
+
+			document.addEventListener('mousemove', onMove);
+			document.addEventListener('mouseup', onUp);
+		});
+	}
+
+	function openDbModal() {
+		injectStyles();
+		let modal = document.getElementById('rp-hh-db-modal');
+		if (modal) {
+			const r = modal.getBoundingClientRect();
+			dbModalPos = { left: r.left, top: r.top };
+			modal.remove();
+		}
+
+		modal = document.createElement('div');
+		modal.id = 'rp-hh-db-modal';
+		modal.className = 'rp-hh-db-modal';
+		if (dbModalPos) {
+			modal.style.transform = 'none';
+			modal.style.left = dbModalPos.left + 'px';
+			modal.style.top = dbModalPos.top + 'px';
+		}
+
+		const header = document.createElement('div');
+		header.className = 'rp-hh-db-header';
+		makeModalDraggable(modal, header);
+
+		const hTitle = document.createElement('span');
+		hTitle.textContent = 'Minigra - Hidden Object — Baza grafik';
+
+		const closeBtn = document.createElement('button');
+		closeBtn.type = 'button';
+		closeBtn.className = 'rp-hh-db-btn';
+		closeBtn.textContent = 'Zamknij ✕';
+		closeBtn.addEventListener('click', () => modal.remove());
+
+		header.appendChild(hTitle);
+		header.appendChild(closeBtn);
+		modal.appendChild(header);
+
+		const body = document.createElement('div');
+		body.className = 'rp-hh-db-body';
+
+		const matchedSrcs = db.srcs.filter((s) => Array.isArray(db.learned[s]) && db.learned[s].length);
+		const unmatchedSrcs = db.srcs.filter((s) => !db.learned[s] || !db.learned[s].length);
+
+		const topBar = document.createElement('div');
+		topBar.style.display = 'flex';
+		topBar.style.justifyContent = 'space-between';
+		topBar.style.alignItems = 'center';
+		topBar.style.flexWrap = 'wrap';
+		topBar.style.gap = '6px';
+
+		const tabs = document.createElement('div');
+		tabs.className = 'rp-hh-db-tabs';
+
+		const tabDefs = [
+			{ id: 'unmatched', label: `Niedopasowane (${unmatchedSrcs.length})` },
+			{ id: 'matched', label: `Dopasowane (${matchedSrcs.length})` },
+			{ id: 'names', label: `Nazwy (${db.names.length})` }
+		];
+
+		tabDefs.forEach((t) => {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.className = 'rp-hh-db-tab' + (dbModalTab === t.id ? ' active' : '');
+			b.textContent = t.label;
+			b.addEventListener('click', () => {
+				dbModalTab = t.id;
+				openDbModal();
+			});
+			tabs.appendChild(b);
+		});
+
+		const actions = document.createElement('div');
+		actions.style.display = 'flex';
+		actions.style.gap = '5px';
+
+		const copyBtn = document.createElement('button');
+		copyBtn.type = 'button';
+		copyBtn.className = 'rp-hh-db-btn';
+		copyBtn.textContent = 'Kopiuj JSON';
+		copyBtn.addEventListener('click', async () => {
+			const txt = exportJson();
+			try {
+				await navigator.clipboard.writeText(txt);
+				copyBtn.textContent = 'Skopiowano!';
+				setTimeout(() => { copyBtn.textContent = 'Kopiuj JSON'; }, 1500);
+			} catch (_) {
+				prompt('Skopiuj JSON:', txt);
+			}
+		});
+
+		const importBtn = document.createElement('button');
+		importBtn.type = 'button';
+		importBtn.className = 'rp-hh-db-btn';
+		importBtn.textContent = 'Importuj JSON';
+		importBtn.addEventListener('click', () => {
+			const raw = prompt('Wklej JSON z dopasowaniami:');
+			if (!raw) return;
+			try {
+				const added = importLearned(JSON.parse(raw));
+				openDbModal();
+				alert(`Zaimportowano nowych wpisów: ${added}`);
+			} catch (err) {
+				alert('Niepoprawny JSON: ' + err.message);
+			}
+		});
+
+		actions.appendChild(copyBtn);
+		actions.appendChild(importBtn);
+		topBar.appendChild(tabs);
+		topBar.appendChild(actions);
+		body.appendChild(topBar);
+
+		const datalistId = 'rp-hh-names-datalist';
+		let datalist = document.getElementById(datalistId);
+		if (!datalist) {
+			datalist = document.createElement('datalist');
+			datalist.id = datalistId;
+			document.body.appendChild(datalist);
+		}
+		datalist.innerHTML = '';
+		db.names.slice().sort().forEach((n) => {
+			const opt = document.createElement('option');
+			opt.value = n;
+			datalist.appendChild(opt);
+		});
+
+		const list = document.createElement('div');
+		list.className = 'rp-hh-db-list';
+
+		if (dbModalTab === 'unmatched') {
+			if (!unmatchedSrcs.length) {
+				const empty = document.createElement('div');
+				empty.style.color = '#9ca3af';
+				empty.textContent = 'Wszystkie zebrane grafiki są już dopasowane!';
+				list.appendChild(empty);
+			} else {
+				unmatchedSrcs.forEach((src) => {
+					const row = document.createElement('div');
+					row.className = 'rp-hh-db-item';
+
+					const img = document.createElement('img');
+					img.src = getItemUrl(src);
+					img.width = 28;
+					img.height = 28;
+					img.style.objectFit = 'contain';
+					img.style.flexShrink = '0';
+
+					const label = document.createElement('span');
+					label.textContent = src;
+					label.style.flex = '1';
+					label.style.fontSize = '11px';
+					label.style.color = '#cbd5e1';
+					label.style.overflow = 'hidden';
+					label.style.textOverflow = 'ellipsis';
+					label.style.whiteSpace = 'nowrap';
+					label.title = src;
+
+					const input = document.createElement('input');
+					input.type = 'text';
+					input.setAttribute('list', datalistId);
+					input.placeholder = 'wpisz nazwę...';
+					input.style.width = '125px';
+					input.style.fontSize = '11px';
+					input.style.background = '#111827';
+					input.style.color = '#fff';
+					input.style.border = '1px solid #4b5563';
+					input.style.borderRadius = '3px';
+					input.style.padding = '3px 5px';
+
+					const okBtn = document.createElement('button');
+					okBtn.type = 'button';
+					okBtn.className = 'rp-hh-db-btn';
+					okBtn.textContent = 'Zapisz';
+					okBtn.addEventListener('click', () => {
+						const val = input.value.trim();
+						if (!val) return;
+						learnMapping(src, val, true);
+						lastSignature = '';
+						scheduleRender();
+						openDbModal();
+					});
+
+					row.appendChild(img);
+					row.appendChild(label);
+					row.appendChild(input);
+					row.appendChild(okBtn);
+					list.appendChild(row);
+				});
+			}
+		} else if (dbModalTab === 'matched') {
+			matchedSrcs.forEach((src) => {
+				const row = document.createElement('div');
+				row.className = 'rp-hh-db-item';
+
+				const img = document.createElement('img');
+				img.src = getItemUrl(src);
+				img.width = 28;
+				img.height = 28;
+				img.style.objectFit = 'contain';
+				img.style.flexShrink = '0';
+
+				const label = document.createElement('span');
+				label.textContent = src;
+				label.style.flex = '1';
+				label.style.fontSize = '11px';
+				label.style.color = '#9ca3af';
+				label.style.overflow = 'hidden';
+				label.style.textOverflow = 'ellipsis';
+				label.style.whiteSpace = 'nowrap';
+				label.title = src;
+
+				const namesSpan = document.createElement('span');
+				namesSpan.textContent = db.learned[src].join(', ');
+				namesSpan.style.color = '#4ade80';
+				namesSpan.style.fontWeight = '700';
+				namesSpan.style.fontSize = '11px';
+
+				row.appendChild(img);
+				row.appendChild(label);
+				row.appendChild(namesSpan);
+
+				if (!BUILTIN_LEARNED[src]) {
+					const delBtn = document.createElement('button');
+					delBtn.type = 'button';
+					delBtn.className = 'rp-hh-db-btn';
+					delBtn.textContent = '×';
+					delBtn.title = 'Usuń dopasowanie';
+					delBtn.addEventListener('click', () => {
+						removeMapping(src);
+						openDbModal();
+					});
+					row.appendChild(delBtn);
+				}
+
+				list.appendChild(row);
+			});
+		} else {
+			const wrap = document.createElement('div');
+			wrap.style.display = 'flex';
+			wrap.style.flexWrap = 'wrap';
+			wrap.style.gap = '5px';
+			db.names.slice().sort().forEach((n) => {
+				const tag = document.createElement('span');
+				tag.textContent = n;
+				tag.style.padding = '2px 7px';
+				tag.style.background = '#1f2937';
+				tag.style.border = '1px solid #374151';
+				tag.style.borderRadius = '3px';
+				tag.style.fontSize = '11px';
+				wrap.appendChild(tag);
+			});
+			list.appendChild(wrap);
+		}
+
+		body.appendChild(list);
+		modal.appendChild(body);
+		document.body.appendChild(modal);
+	}
+
+	function exportJson() {
+		return JSON.stringify({
+			learned: db.learned,
+			unmatchedSrcs: db.srcs.filter((s) => !db.learned[s] || !db.learned[s].length),
+			names: db.names
+		}, null, 2);
+	}
+
+	function importLearned(obj) {
+		if (!obj || typeof obj !== 'object') return 0;
+		let count = 0;
+		const srcMap = obj.learned || obj;
+		for (const [src, val] of Object.entries(srcMap)) {
+			const list = Array.isArray(val) ? val : [val];
+			for (const name of list) {
+				if (typeof name === 'string' && learnMapping(src, name, false)) count++;
+			}
+		}
+		lastSignature = '';
+		scheduleRender();
+		return count;
+	}
+
+	function renderSettingsPane(container) {
+		container.innerHTML = '';
+
+		const card = document.createElement('div');
+		card.className = 'rp-card';
+
+		const title = document.createElement('div');
+		title.style.fontWeight = 'bold';
+		title.style.marginBottom = '6px';
+		title.style.color = '#ffd26a';
+		title.textContent = 'Minigra - Hidden Object (.com)';
+		card.appendChild(title);
+
+		const desc = document.createElement('div');
+		desc.style.color = '#bdbdbd';
+		desc.style.fontSize = '11px';
+		desc.style.marginBottom = '8px';
+		desc.textContent = 'Zaznacza obiekty na planszy i podświetla na zielono rozpoznane cele w wersji angielskiej (margonem.com). Nowe trafienia zapisują się lokalnie i wypisują w konsoli.';
+		card.appendChild(desc);
+
+		function addCheckbox(key, labelText) {
+			const row = document.createElement('label');
+			row.className = 'rp-row';
+			row.style.cursor = 'pointer';
+
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = !!cfg[key];
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				saveCfg();
+				lastSignature = '';
+				scheduleRender();
+			});
+
+			const span = document.createElement('span');
+			span.textContent = labelText;
+
+			row.appendChild(cb);
+			row.appendChild(span);
+			card.appendChild(row);
+		}
+
+		addCheckbox('enabled', 'Włącz podpowiedzi w minigrze Hidden Object');
+		addCheckbox('showBoxes', 'Pokazuj ramki wokół obiektów na planszy');
+		addCheckbox('showNumbers', 'Pokazuj numery na ramkach');
+		addCheckbox('highlightTargets', 'Podświetlaj na zielono rozpoznane cele');
+		addCheckbox('autoLearn', 'Automatycznie ucz się nowych obiektów (z powiadomieniem + console.log)');
+		addCheckbox('showMiniatures', 'Pokazuj pasek miniatur pod planszą');
+
+		const sep = document.createElement('div');
+		sep.className = 'rp-sep';
+		card.appendChild(sep);
+
+		const matchedCount = Object.keys(db.learned).filter((k) => Array.isArray(db.learned[k]) && db.learned[k].length).length;
+		const stats = document.createElement('div');
+		stats.style.fontSize = '11px';
+		stats.style.color = '#dcdcdc';
+		stats.style.marginBottom = '6px';
+		stats.textContent = `Baza: ${matchedCount} dopasowanych grafik | ${db.names.length} nazw`;
+		card.appendChild(stats);
+
+		const btnRow = document.createElement('div');
+		btnRow.className = 'rp-row';
+
+		const openBtn = document.createElement('button');
+		openBtn.type = 'button';
+		openBtn.className = 'rp-btn';
+		openBtn.textContent = 'Otwórz listę w oknie';
+		openBtn.addEventListener('click', () => openDbModal());
+
+		const copyBtn = document.createElement('button');
+		copyBtn.type = 'button';
+		copyBtn.className = 'rp-btn';
+		copyBtn.textContent = 'Kopiuj JSON';
+		copyBtn.addEventListener('click', async () => {
+			const txt = exportJson();
+			try {
+				await navigator.clipboard.writeText(txt);
+				copyBtn.textContent = 'Skopiowano!';
+				setTimeout(() => { copyBtn.textContent = 'Kopiuj JSON'; }, 1500);
+			} catch (_) {
+				prompt('Skopiuj JSON:', txt);
+			}
+		});
+
+		btnRow.appendChild(openBtn);
+		btnRow.appendChild(copyBtn);
+		card.appendChild(btnRow);
+
+		container.appendChild(card);
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'hidden-object',
+			titlePl: 'Minigra - Hidden Object',
+			titleEn: 'Minigra - Hidden Object',
+			paneClass: 'rp-pane-hidden-object',
+			keywords: ['minigra', 'hidden', 'object', 'ukryte', 'obiekty', 'szukanie', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
