@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.25
+// @version      1.9.28
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków i Block & Roll.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.25';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.25 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.28';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.28 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -6149,7 +6149,7 @@
     function getDeedDoneToday(record) {
         if (!record || record.deedDayKey !== getMargonemDayKey()) return 0;
         if (typeof record.goodDeedDone !== 'number' || typeof record.deedDayStartDone !== 'number') return 0;
-        return Math.max(0, record.goodDeedDone - record.deedDayStartDone);
+        return Math.min(3, Math.max(0, record.goodDeedDone - record.deedDayStartDone));
     }
 
     function isDeedLimitReached(record) {
@@ -6383,8 +6383,6 @@
         if (typeof goodDeedDone === 'number') {
             if (existingRecord && existingRecord.deedDayKey === dayKey && typeof existingRecord.deedDayStartDone === 'number') {
                 deedDayStartDone = Math.min(existingRecord.deedDayStartDone, goodDeedDone);
-            } else if (existingRecord && typeof existingRecord.goodDeedDone === 'number') {
-                deedDayStartDone = Math.min(existingRecord.goodDeedDone, goodDeedDone);
             } else {
                 deedDayStartDone = goodDeedDone;
             }
@@ -6503,44 +6501,108 @@
 
     const PENDING_VERIFY_KEY = 'margo_rp_pending_activity_verify_v1';
 
-    function setPendingVerifyTarget(characterId, world) {
-        if (!characterId || !world) return;
-        try {
-            localStorage.setItem(PENDING_VERIFY_KEY, JSON.stringify({
-                id: String(characterId),
-                world: String(world),
-                ts: Date.now()
-            }));
-        } catch (_) {}
-    }
+    const PENDING_VERIFY_TTL_MS = 180000;
+    const PENDING_SETTLE_MS = 5500;
 
-    function getPendingVerifyTarget(world) {
+    function loadPendingVerifyQueueRaw() {
         try {
             const raw = localStorage.getItem(PENDING_VERIFY_KEY);
-            if (!raw) return null;
+            if (!raw) return [];
             const parsed = JSON.parse(raw);
-            if (!parsed || !parsed.id || Date.now() - Number(parsed.ts || 0) > 120000) {
-                localStorage.removeItem(PENDING_VERIFY_KEY);
-                return null;
-            }
-            if (world && String(parsed.world || '').toLowerCase() !== String(world).toLowerCase()) {
-                return null;
-            }
-            return parsed;
+            const list = Array.isArray(parsed) ? parsed : (parsed && parsed.id ? [parsed] : []);
+            const now = Date.now();
+            return list.filter(item =>
+                item && item.id && item.world && (now - Number(item.ts || 0) <= PENDING_VERIFY_TTL_MS)
+            );
         } catch (_) {
-            return null;
+            return [];
         }
     }
 
-    function clearPendingVerifyTarget(characterId) {
+    function savePendingVerifyQueueRaw(queue) {
         try {
-            const raw = localStorage.getItem(PENDING_VERIFY_KEY);
-            if (!raw) return;
-            const parsed = JSON.parse(raw);
-            if (!characterId || String(parsed?.id) === String(characterId)) {
+            if (!queue || !queue.length) {
                 localStorage.removeItem(PENDING_VERIFY_KEY);
+            } else {
+                localStorage.setItem(PENDING_VERIFY_KEY, JSON.stringify(queue));
             }
         } catch (_) {}
+    }
+
+    function setPendingVerifyTarget(characterId, world, field) {
+        if (!characterId || !world) return;
+        const idStr = String(characterId);
+        const worldStr = String(world);
+        const now = Date.now();
+        const queue = loadPendingVerifyQueueRaw();
+        let entry = queue.find(item =>
+            String(item.id) === idStr && String(item.world).toLowerCase() === worldStr.toLowerCase()
+        );
+        if (!entry) {
+            entry = {
+                id: idStr,
+                world: worldStr,
+                ts: now,
+                nextCheckAt: now + 350,
+                retriesLeft: 3,
+                fields: []
+            };
+            queue.push(entry);
+        } else {
+            entry.ts = now;
+            entry.nextCheckAt = now + 350;
+            entry.retriesLeft = Math.max(Number(entry.retriesLeft || 0), 3);
+        }
+        if (field && (!Array.isArray(entry.fields) || !entry.fields.includes(field))) {
+            entry.fields = Array.isArray(entry.fields) ? entry.fields : [];
+            entry.fields.push(field);
+        }
+        savePendingVerifyQueueRaw(queue);
+    }
+
+    function getPendingVerifyQueue(world) {
+        const queue = loadPendingVerifyQueueRaw();
+        savePendingVerifyQueueRaw(queue);
+        if (!world) return queue;
+        const wLow = String(world).toLowerCase();
+        return queue.filter(item => String(item.world || '').toLowerCase() === wLow);
+    }
+
+    function getPendingVerifyEntry(characterId, world) {
+        if (!characterId) return null;
+        const idStr = String(characterId);
+        const wLow = world ? String(world).toLowerCase() : '';
+        return loadPendingVerifyQueueRaw().find(item =>
+            String(item.id) === idStr && (!wLow || String(item.world || '').toLowerCase() === wLow)
+        ) || null;
+    }
+
+    function updatePendingVerifyEntry(characterId, world, updater) {
+        if (!characterId) return;
+        const idStr = String(characterId);
+        const wLow = world ? String(world).toLowerCase() : '';
+        const queue = loadPendingVerifyQueueRaw();
+        const idx = queue.findIndex(item =>
+            String(item.id) === idStr && (!wLow || String(item.world || '').toLowerCase() === wLow)
+        );
+        if (idx === -1) return;
+        const next = updater(queue[idx]);
+        if (!next) queue.splice(idx, 1);
+        else queue[idx] = next;
+        savePendingVerifyQueueRaw(queue);
+    }
+
+    function clearPendingVerifyTarget(characterId, world) {
+        if (!characterId) {
+            savePendingVerifyQueueRaw([]);
+            return;
+        }
+        const idStr = String(characterId);
+        const wLow = world ? String(world).toLowerCase() : '';
+        const queue = loadPendingVerifyQueueRaw().filter(item =>
+            !(String(item.id) === idStr && (!wLow || String(item.world || '').toLowerCase() === wLow))
+        );
+        savePendingVerifyQueueRaw(queue);
     }
 
     function refreshCharacterById(targetCharId) {
@@ -6595,8 +6657,38 @@
     }
 
     function flushPendingActivityRefresh() {
-        if (!pendingActivityRefresh || activeScan || backgroundRefreshId) return;
-        const remainingThrottle = 1200 - (Date.now() - lastRefreshRequestAt);
+        if (activeScan || backgroundRefreshId || W.Engine?.logOff) return;
+        const now = Date.now();
+        const remainingThrottle = 1200 - (now - lastRefreshRequestAt);
+        const world = currentWorld();
+        const queue = world ? getPendingVerifyQueue(world) : [];
+        const curId = String(W.Engine?.hero?.d?.id || '');
+
+        let nextDelay = null;
+        let targetIdToRefresh = null;
+
+        if (pendingActivityRefresh && curId) {
+            targetIdToRefresh = curId;
+        } else if (queue.length) {
+            const dueItem = queue.find(item => Number(item.nextCheckAt || 0) <= now);
+            if (dueItem) {
+                targetIdToRefresh = String(dueItem.id);
+            } else {
+                const earliest = Math.min(...queue.map(item => Math.max(200, Number(item.nextCheckAt || 0) - now)));
+                nextDelay = earliest;
+            }
+        }
+
+        if (!targetIdToRefresh) {
+            if (nextDelay !== null && !activityRefreshRetryTimer) {
+                activityRefreshRetryTimer = setTimeout(() => {
+                    activityRefreshRetryTimer = null;
+                    flushPendingActivityRefresh();
+                }, nextDelay);
+            }
+            return;
+        }
+
         if (remainingThrottle > 0) {
             if (!activityRefreshRetryTimer) {
                 activityRefreshRetryTimer = setTimeout(() => {
@@ -6607,8 +6699,10 @@
             return;
         }
 
-        pendingActivityRefresh = false;
-        refreshCurrentCharacter();
+        if (targetIdToRefresh === curId) {
+            pendingActivityRefresh = false;
+        }
+        refreshCharacterById(targetIdToRefresh);
     }
 
     function updatePane() {
@@ -6767,13 +6861,12 @@
                 markWorldScannedThisSession(accountId, world);
                 const currentRecord = getCurrentHeroRecord();
                 const level = getCurrentHeroLevel(currentRecord);
-                const pendingOld = getPendingVerifyTarget(world);
-                const curId = String(W.Engine?.hero?.d?.id || '');
-                if (pendingOld && pendingOld.id !== curId) {
-                    setTimeout(() => refreshCharacterById(pendingOld.id), 250);
-                }
+                const pendingQueue = getPendingVerifyQueue(world);
                 if (hasAnyTodo(currentRecord, level)) {
-                    scheduleCurrentCharacterRefresh(400);
+                    pendingActivityRefresh = true;
+                }
+                if (pendingQueue.length || pendingActivityRefresh) {
+                    setTimeout(() => flushPendingActivityRefresh(), 300);
                 }
                 return;
             }
@@ -6929,7 +7022,37 @@
                             : `Sprawdzono i zapisano statusy postaci ${character?.nick || data.targetId}.`
                         : `Nie udało się zapisać statusu postaci ${data.targetId}.`;
                     const result = original.call(this, forwardPayload);
-                    clearPendingVerifyTarget(targetId);
+                    const charWorld = character?.world || currentWorld();
+                    const queuedEntry = getPendingVerifyEntry(targetId, charWorld);
+                    if (queuedEntry && saved) {
+                        const savedRec = getRecords().find(r =>
+                            String(r.id) === targetId &&
+                            String(r.world).toLowerCase() === String(charWorld).toLowerCase()
+                        ) || null;
+                        const recLvl = Number(character?.lvl) || Number(savedRec?.level) || null;
+                        const fields = Array.isArray(queuedEntry.fields) && queuedEntry.fields.length
+                            ? queuedEntry.fields
+                            : ['elite3'];
+                        const stillPending = fields.some(f => isFieldPending(savedRec, f, recLvl));
+                        const elapsed = Date.now() - Number(queuedEntry.ts || 0);
+                        const retriesLeft = Number(queuedEntry.retriesLeft ?? 0);
+
+                        if (!stillPending || (elapsed >= PENDING_SETTLE_MS + 1500 && retriesLeft <= 0)) {
+                            clearPendingVerifyTarget(targetId, charWorld);
+                        } else if (retriesLeft > 0) {
+                            const nextAt = elapsed < PENDING_SETTLE_MS
+                                ? Number(queuedEntry.ts) + PENDING_SETTLE_MS
+                                : Date.now() + 2000;
+                            updatePendingVerifyEntry(targetId, charWorld, (entry) => Object.assign({}, entry, {
+                                nextCheckAt: nextAt,
+                                retriesLeft: retriesLeft - 1
+                            }));
+                        } else {
+                            clearPendingVerifyTarget(targetId, charWorld);
+                        }
+                    } else if (queuedEntry) {
+                        clearPendingVerifyTarget(targetId, charWorld);
+                    }
                     if (pendingFollowupVerify && saved) {
                         const updatedRecord = getCurrentHeroRecord();
                         const level = getCurrentHeroLevel(updatedRecord);
@@ -7055,7 +7178,7 @@
                                     markCurrentHeroCalendarDone('kalendarz');
                                 }
                             }, 120);
-                            setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
+                            setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld(), 'calendar');
                             queueFollowupVerify('calendar', 2);
                             recordActivityTrigger('on_rewards_calendar', 'Zdarzenie kalendarza (on_rewards_calendar)');
                             scheduleCurrentCharacterRefresh(350);
@@ -7067,7 +7190,7 @@
                     return result;
                 }
                 if (isFieldPending(currentRecord, 'goodDeed', level)) {
-                    setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
+                    setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld(), 'goodDeed');
                     queueFollowupVerify(
                         'goodDeed',
                         4,
@@ -7091,7 +7214,7 @@
             const currentRecord = getCurrentHeroRecord();
             const level = getCurrentHeroLevel(currentRecord);
             if (isFieldPending(currentRecord, 'elite3', level)) {
-                setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld());
+                setPendingVerifyTarget(W.Engine?.hero?.d?.id, currentWorld(), 'elite3');
                 queueFollowupVerify('elite3', 2);
                 recordActivityTrigger('endBattle', 'Zakończono walkę (endBattle)');
                 scheduleCurrentCharacterRefresh(250);
@@ -7165,7 +7288,7 @@
     function statusText(value, applicable = true, minLevel = 0, deedMeta = null) {
         if (!applicable) return `Od ${minLevel} lvl`;
         if (deedMeta && typeof deedMeta.done === 'number' && typeof deedMeta.total === 'number') {
-            const base = value === true ? 'Zrobione' : 'Niezrobione';
+            const base = value === true ? 'Zrobione' : (deedMeta.limitHit ? 'Limit' : 'Niezrobione');
             return `${base} [${deedMeta.done}/${deedMeta.total}]${deedMeta.doneToday > 0 ? ` (dziś ${deedMeta.doneToday}/3)` : ''}`;
         }
         return value === true ? 'Zrobione' : value === false ? 'Niezrobione' : 'Nie zczytano';
