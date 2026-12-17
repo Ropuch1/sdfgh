@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.29
-// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll i Minigra Memo.
+// @version      1.9.30
+// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo i Saper.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.29';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.29 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.30';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.30 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -13642,6 +13642,524 @@
 			titleEn: 'Minigra - Memo',
 			paneClass: 'rp-pane-memo-solver',
 			keywords: ['minigra', 'memo', 'memory', 'karty', 'pary', 'solver', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+})();
+
+// =============================================================================
+// MODUŁ 14: [Ropuch] Minigra - Saper (v1.0.0)
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	const CFG_KEY = 'rp-saper-solver-cfg-v1';
+
+	const DEFAULT_CFG = {
+		enabled: true,
+		showSafe: true,
+		showMines: true,
+		showProb: true
+	};
+
+	function loadCfg() {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			if (!raw) return { ...DEFAULT_CFG };
+			const parsed = JSON.parse(raw);
+			return {
+				enabled: parsed.enabled !== false,
+				showSafe: parsed.showSafe !== false,
+				showMines: parsed.showMines !== false,
+				showProb: parsed.showProb !== false
+			};
+		} catch (_) {
+			return { ...DEFAULT_CFG };
+		}
+	}
+
+	function saveCfg() {
+		try {
+			localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+		} catch (_) {}
+	}
+
+	const cfg = loadCfg();
+
+	function ensureStyles() {
+		if (document.getElementById('rp-saper-solver-css')) return;
+		const st = document.createElement('style');
+		st.id = 'rp-saper-solver-css';
+		st.textContent = `
+			#saper .jvl .rp-saper-mark {
+				position: absolute;
+				inset: 0;
+				pointer-events: none;
+				border-radius: 2px;
+				box-sizing: border-box;
+				z-index: 3;
+			}
+			#saper .jvl .rp-saper-mark.rp-saper-safe {
+				background: rgba(36, 240, 36, 0.16);
+				box-shadow: inset 0 0 0 2px #24f024, 0 0 6px rgba(36, 240, 36, 0.75);
+			}
+			#saper .jvl .rp-saper-mark.rp-saper-mine {
+				background: rgba(190, 25, 25, 0.38);
+				box-shadow: inset 0 0 0 2px rgba(255, 65, 65, 0.85);
+			}
+			#saper .jvl .rp-saper-mark.rp-saper-best {
+				background: rgba(255, 210, 106, 0.16);
+				box-shadow: inset 0 0 0 2px #ffd26a, 0 0 5px rgba(255, 210, 106, 0.7);
+			}
+			#saper .jvl .rp-saper-badge {
+				position: absolute;
+				top: 1px;
+				right: 1px;
+				padding: 0 2px;
+				font-size: 9px;
+				line-height: 11px;
+				font-weight: bold;
+				font-family: Arial, sans-serif;
+				border-radius: 2px;
+				pointer-events: none;
+				text-shadow: 0 1px 1px #000;
+			}
+			#saper .jvl .rp-saper-mark.rp-saper-mine .rp-saper-badge {
+				color: #ff9c9c;
+				background: rgba(60, 0, 0, 0.75);
+			}
+			#saper .jvl .rp-saper-mark.rp-saper-guess .rp-saper-badge,
+			#saper .jvl .rp-saper-mark.rp-saper-best .rp-saper-badge {
+				color: #ffe28a;
+				background: rgba(20, 18, 12, 0.82);
+			}
+		`;
+		(document.head || document.documentElement).appendChild(st);
+	}
+
+	function parseClueFromTile(el) {
+		const rawPos = el.style.backgroundPosition || getComputedStyle(el).backgroundPosition || '';
+		const match = rawPos.match(/(-?\d+(?:\.\d+)?)\s*(?:px)?/);
+		if (!match) return null;
+		const x = parseFloat(match[1]);
+		if (!Number.isFinite(x)) return null;
+		const val = Math.round(-x / 30);
+		if (val < 0 || val > 4) return null;
+		return val;
+	}
+
+	function readBoard(saperEl) {
+		const arrayEl = saperEl.querySelector('.array');
+		if (!arrayEl) return null;
+
+		const tileEls = Array.from(arrayEl.querySelectorAll('.jvl[id^="jevel_"]'));
+		if (!tileEls.length) return null;
+
+		const size = Math.round(Math.sqrt(tileEls.length));
+		if (size * size !== tileEls.length || size < 2) return null;
+
+		const cells = new Array(tileEls.length);
+		let revealedGreen = 0;
+
+		for (const el of tileEls) {
+			const m = el.id.match(/^jevel_(\d+)$/);
+			if (!m) return null;
+			const idx = parseInt(m[1], 10);
+			if (idx < 0 || idx >= tileEls.length) return null;
+
+			let color = 'b';
+			if (el.classList.contains('g')) {
+				color = 'g';
+				revealedGreen++;
+			} else if (el.classList.contains('r')) {
+				color = 'r';
+			}
+
+			cells[idx] = {
+				idx,
+				el,
+				color,
+				clue: parseClueFromTile(el)
+			};
+		}
+
+		for (let i = 0; i < cells.length; i++) {
+			if (!cells[i]) return null;
+		}
+
+		let targetTotalGreen = null;
+		const leftEl = document.getElementById('_saper_fieldsleft');
+		if (leftEl) {
+			const rem = parseInt((leftEl.textContent || '').trim(), 10);
+			if (Number.isFinite(rem) && rem >= 0) {
+				targetTotalGreen = revealedGreen + rem;
+			}
+		}
+
+		return { size, cells, targetTotalGreen };
+	}
+
+	function buildOrthoNeighbors(size) {
+		const n = size * size;
+		const neighbors = new Array(n);
+		const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+		for (let i = 0; i < n; i++) {
+			const r = Math.floor(i / size);
+			const c = i % size;
+			const list = [];
+			for (const [dr, dc] of dirs) {
+				const nr = r + dr;
+				const nc = c + dc;
+				if (nr >= 0 && nr < size && nc >= 0 && nc < size) {
+					list.push(nr * size + nc);
+				}
+			}
+			neighbors[i] = list;
+		}
+		return neighbors;
+	}
+
+	function solveBoard(board, useGlobalSum) {
+		const { size, cells, targetTotalGreen } = board;
+		const n = size * size;
+		const ortho = buildOrthoNeighbors(size);
+
+		const initialState = new Int8Array(n);
+		const constraints = [];
+		const cellConstraintCount = new Int32Array(n);
+
+		for (let i = 0; i < n; i++) {
+			if (cells[i].color === 'g') initialState[i] = 1;
+			else if (cells[i].color === 'r') initialState[i] = 0;
+			else initialState[i] = -1;
+
+			if (cells[i].clue !== null) {
+				const nbrs = ortho[i];
+				constraints.push({ nbrs, target: cells[i].clue });
+				for (const nb of nbrs) cellConstraintCount[nb]++;
+			}
+		}
+
+		const enforceTarget = useGlobalSum && targetTotalGreen !== null;
+		const greenCounts = new Int32Array(n);
+		let solutionCount = 0;
+		const MAX_SOLUTIONS = 256;
+
+		function propagate(state) {
+			let changed = true;
+			while (changed) {
+				changed = false;
+				for (let ci = 0; ci < constraints.length; ci++) {
+					const { nbrs, target } = constraints[ci];
+					let ones = 0;
+					let unkCount = 0;
+					for (let k = 0; k < nbrs.length; k++) {
+						const v = state[nbrs[k]];
+						if (v === 1) ones++;
+						else if (v === -1) unkCount++;
+					}
+					if (ones > target || ones + unkCount < target) return false;
+					if (unkCount > 0) {
+						if (ones === target) {
+							for (let k = 0; k < nbrs.length; k++) {
+								if (state[nbrs[k]] === -1) {
+									state[nbrs[k]] = 0;
+									changed = true;
+								}
+							}
+						} else if (ones + unkCount === target) {
+							for (let k = 0; k < nbrs.length; k++) {
+								if (state[nbrs[k]] === -1) {
+									state[nbrs[k]] = 1;
+									changed = true;
+								}
+							}
+						}
+					}
+				}
+
+				if (enforceTarget) {
+					let totalOnes = 0;
+					let totalUnk = 0;
+					for (let i = 0; i < n; i++) {
+						if (state[i] === 1) totalOnes++;
+						else if (state[i] === -1) totalUnk++;
+					}
+					if (totalOnes > targetTotalGreen || totalOnes + totalUnk < targetTotalGreen) return false;
+					if (totalUnk > 0) {
+						if (totalOnes === targetTotalGreen) {
+							for (let i = 0; i < n; i++) {
+								if (state[i] === -1) {
+									state[i] = 0;
+									changed = true;
+								}
+							}
+						} else if (totalOnes + totalUnk === targetTotalGreen) {
+							for (let i = 0; i < n; i++) {
+								if (state[i] === -1) {
+									state[i] = 1;
+									changed = true;
+								}
+							}
+						}
+					}
+				}
+			}
+			return true;
+		}
+
+		function search(state) {
+			if (solutionCount >= MAX_SOLUTIONS) return;
+			if (!propagate(state)) return;
+
+			let pick = -1;
+			let bestScore = -1;
+			for (let i = 0; i < n; i++) {
+				if (state[i] === -1) {
+					const score = cellConstraintCount[i];
+					if (score > bestScore) {
+						bestScore = score;
+						pick = i;
+					}
+				}
+			}
+
+			if (pick === -1) {
+				solutionCount++;
+				for (let i = 0; i < n; i++) {
+					if (state[i] === 1) greenCounts[i]++;
+				}
+				return;
+			}
+
+			const s1 = state.slice();
+			s1[pick] = 1;
+			search(s1);
+
+			if (solutionCount >= MAX_SOLUTIONS) return;
+			const s0 = state.slice();
+			s0[pick] = 0;
+			search(s0);
+		}
+
+		search(initialState);
+		return { solutionCount, greenCounts };
+	}
+
+	let currentSaperEl = null;
+	let boardObserver = null;
+	let syncScheduled = false;
+	let isApplying = false;
+
+	function clearMarks(saperEl) {
+		if (!saperEl) return;
+		const marks = saperEl.querySelectorAll('.rp-saper-mark');
+		for (const m of marks) m.remove();
+	}
+
+	function syncSaperBoard() {
+		syncScheduled = false;
+		if (!currentSaperEl || !currentSaperEl.isConnected) {
+			if (boardObserver) {
+				boardObserver.disconnect();
+				boardObserver = null;
+			}
+			currentSaperEl = null;
+			return;
+		}
+
+		ensureStyles();
+
+		if (!cfg.enabled) {
+			isApplying = true;
+			try {
+				clearMarks(currentSaperEl);
+			} finally {
+				isApplying = false;
+			}
+			return;
+		}
+
+		const board = readBoard(currentSaperEl);
+		if (!board) return;
+
+		let result = solveBoard(board, true);
+		if (result.solutionCount === 0 && board.targetTotalGreen !== null) {
+			result = solveBoard(board, false);
+		}
+
+		isApplying = true;
+		try {
+			clearMarks(currentSaperEl);
+			if (result.solutionCount === 0) return;
+
+			let hasCertainSafe = false;
+			let bestGuessProb = 0;
+			for (let i = 0; i < board.cells.length; i++) {
+				const cell = board.cells[i];
+				if (cell.color !== 'b') continue;
+				const prob = result.greenCounts[i] / result.solutionCount;
+				if (prob === 1) {
+					hasCertainSafe = true;
+					break;
+				}
+				if (prob > bestGuessProb) bestGuessProb = prob;
+			}
+
+			for (let i = 0; i < board.cells.length; i++) {
+				const cell = board.cells[i];
+				if (cell.color !== 'b') continue;
+
+				const prob = result.greenCounts[i] / result.solutionCount;
+				let cls = '';
+				let badgeText = '';
+
+				if (prob === 1) {
+					if (!cfg.showSafe) continue;
+					cls = 'rp-saper-safe';
+				} else if (prob === 0) {
+					if (!cfg.showMines) continue;
+					cls = 'rp-saper-mine';
+					badgeText = '✕';
+				} else if (cfg.showProb) {
+					const isBest = !hasCertainSafe && prob === bestGuessProb;
+					cls = isBest ? 'rp-saper-best' : 'rp-saper-guess';
+					badgeText = `${Math.round(prob * 100)}%`;
+				} else {
+					continue;
+				}
+
+				const mark = document.createElement('div');
+				mark.className = `rp-saper-mark ${cls}`;
+				if (badgeText) {
+					const badge = document.createElement('span');
+					badge.className = 'rp-saper-badge';
+					badge.textContent = badgeText;
+					mark.appendChild(badge);
+				}
+				cell.el.appendChild(mark);
+			}
+		} finally {
+			isApplying = false;
+		}
+	}
+
+	function scheduleSync() {
+		if (syncScheduled) return;
+		syncScheduled = true;
+		requestAnimationFrame(syncSaperBoard);
+	}
+
+	function attachBoard(saperEl) {
+		if (boardObserver) {
+			boardObserver.disconnect();
+			boardObserver = null;
+		}
+		currentSaperEl = saperEl;
+		const target = saperEl.querySelector('.array') || saperEl;
+		boardObserver = new MutationObserver(() => {
+			if (isApplying) return;
+			scheduleSync();
+		});
+		boardObserver.observe(target, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: ['class', 'style']
+		});
+		scheduleSync();
+	}
+
+	function checkSaperPresence() {
+		const saperEl = document.getElementById('saper');
+		if (saperEl && saperEl !== currentSaperEl) {
+			attachBoard(saperEl);
+		} else if (!saperEl && currentSaperEl) {
+			if (boardObserver) {
+				boardObserver.disconnect();
+				boardObserver = null;
+			}
+			currentSaperEl = null;
+		}
+	}
+
+	function startObservers() {
+		const target = document.body || document.documentElement;
+		if (!target) return;
+
+		const rootObserver = new MutationObserver(() => {
+			if (isApplying) return;
+			checkSaperPresence();
+		});
+		rootObserver.observe(target, { childList: true, subtree: true });
+		checkSaperPresence();
+	}
+
+	if (document.body) {
+		startObservers();
+	} else {
+		document.addEventListener('DOMContentLoaded', startObservers, { once: true });
+	}
+
+	function renderSettingsPane(container) {
+		container.innerHTML = '';
+
+		const card = document.createElement('div');
+		card.className = 'rp-card';
+
+		const title = document.createElement('div');
+		title.style.fontWeight = 'bold';
+		title.style.marginBottom = '6px';
+		title.style.color = '#ffd26a';
+		title.textContent = 'Minigra - Saper (Solver)';
+		card.appendChild(title);
+
+		const desc = document.createElement('div');
+		desc.style.color = '#bdbdbd';
+		desc.style.fontSize = '11px';
+		desc.style.marginBottom = '8px';
+		desc.textContent = 'Analizuje cyfry na kryształach (sąsiedztwo góra/dół/lewo/prawo) i podświetla pewne zielone oraz czerwone pola.';
+		card.appendChild(desc);
+
+		function addCheckbox(key, labelText) {
+			const row = document.createElement('label');
+			row.className = 'rp-check-row';
+
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = !!cfg[key];
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				saveCfg();
+				scheduleSync();
+			});
+
+			const span = document.createElement('span');
+			span.textContent = labelText;
+
+			row.appendChild(cb);
+			row.appendChild(span);
+			card.appendChild(row);
+		}
+
+		addCheckbox('enabled', 'Włącz solver minigry Saper');
+		addCheckbox('showSafe', 'Podświetlaj na zielono pewne kryształy');
+		addCheckbox('showMines', 'Oznaczaj na czerwono pewne pułapki (✕)');
+		addCheckbox('showProb', 'Pokazuj % szansy przy polach niejednoznacznych');
+
+		container.appendChild(card);
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'saper-solver',
+			titlePl: 'Minigra - Saper',
+			titleEn: 'Minigra - Saper',
+			paneClass: 'rp-pane-saper-solver',
+			keywords: ['minigra', 'saper', 'minesweeper', 'krysztaly', 'diamenty', 'solver', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
