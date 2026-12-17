@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.30
+// @version      1.9.32
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo i Saper.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.30';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.30 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.32';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.32 aktywny.');
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -13340,6 +13340,7 @@
 	const DEFAULT_CFG = {
 		enabled: true,
 		highlightPairs: true,
+		highlightActiveMatch: true,
 		opacity: 0.85
 	};
 
@@ -13357,6 +13358,7 @@
 			return {
 				enabled: parsed.enabled !== false,
 				highlightPairs: parsed.highlightPairs !== false,
+				highlightActiveMatch: parsed.highlightActiveMatch !== false,
 				opacity: clampOpacity(parsed.opacity)
 			};
 		} catch (_) {
@@ -13399,6 +13401,11 @@
 			}
 			#memocard .memoCard .rp-memo-peek.rp-memo-pair {
 				box-shadow: inset 0 0 0 2px #24f024, 0 0 6px rgba(36, 240, 36, 0.65);
+			}
+			#memocard .memoCard .rp-memo-peek.rp-memo-match-now {
+				box-shadow: inset 0 0 0 3px #00e5ff, 0 0 12px rgba(0, 229, 255, 0.95);
+				background: rgba(0, 45, 55, 0.65);
+				opacity: 1 !important;
 			}
 		`;
 		(document.head || document.documentElement).appendChild(st);
@@ -13449,13 +13456,18 @@
 		}
 
 		const posCounts = new Map();
+		const openPositions = [];
 		for (const card of cards) {
 			if (card.classList.contains('cardBlank')) continue;
 			const info = remembered.get(card);
 			if (info && info.bgPos) {
 				posCounts.set(info.bgPos, (posCounts.get(info.bgPos) || 0) + 1);
+				if (card.classList.contains('cardFront') && card.querySelector(':scope > .cardSymbol')) {
+					openPositions.push(info.bgPos);
+				}
 			}
 		}
+		const activeOpenPos = (cfg.highlightActiveMatch && openPositions.length === 1) ? openPositions[0] : null;
 
 		const opacityStr = String(clampOpacity(cfg.opacity));
 
@@ -13491,9 +13503,13 @@
 					if (info.bgImg && sym.style.backgroundImage !== info.bgImg) {
 						sym.style.backgroundImage = info.bgImg;
 					}
-					peek.style.opacity = opacityStr;
+					if (peek.style.opacity !== opacityStr) {
+						peek.style.opacity = opacityStr;
+					}
 
-					const isPair = cfg.highlightPairs && (posCounts.get(info.bgPos) || 0) >= 2;
+					const isMatchNow = !!(activeOpenPos && info.bgPos === activeOpenPos);
+					const isPair = !isMatchNow && cfg.highlightPairs && (posCounts.get(info.bgPos) || 0) >= 2;
+					peek.classList.toggle('rp-memo-match-now', isMatchNow);
 					peek.classList.toggle('rp-memo-pair', isPair);
 				} else {
 					if (existingPeek) existingPeek.remove();
@@ -13539,12 +13555,22 @@
 	}
 
 	function startObservers() {
-		const target = document.body || document.documentElement;
+		const target = document.querySelector('.alerts-layer') || document.body || document.documentElement;
 		if (!target) return;
+
+		let presenceScheduled = false;
+		const schedulePresence = () => {
+			if (presenceScheduled) return;
+			presenceScheduled = true;
+			requestAnimationFrame(() => {
+				presenceScheduled = false;
+				checkMemoPresence();
+			});
+		};
 
 		const rootObserver = new MutationObserver(() => {
 			if (isApplying) return;
-			checkMemoPresence();
+			schedulePresence();
 		});
 		rootObserver.observe(target, { childList: true, subtree: true });
 		checkMemoPresence();
@@ -13599,6 +13625,7 @@
 
 		addCheckbox('enabled', 'Pozostawiaj odkryte karty w minigrze Memo');
 		addCheckbox('highlightPairs', 'Podświetlaj na zielono znane pary');
+		addCheckbox('highlightActiveMatch', 'Wyróżniaj na niebiesko pasującą kartę do aktualnie odkrytej');
 
 		const opRow = document.createElement('div');
 		opRow.className = 'rp-row';
@@ -14065,9 +14092,7 @@
 		});
 		boardObserver.observe(target, {
 			childList: true,
-			subtree: true,
-			attributes: true,
-			attributeFilter: ['class', 'style']
+			subtree: false
 		});
 		scheduleSync();
 	}
@@ -14086,12 +14111,22 @@
 	}
 
 	function startObservers() {
-		const target = document.body || document.documentElement;
+		const target = document.querySelector('.alerts-layer') || document.body || document.documentElement;
 		if (!target) return;
+
+		let presenceScheduled = false;
+		const schedulePresence = () => {
+			if (presenceScheduled) return;
+			presenceScheduled = true;
+			requestAnimationFrame(() => {
+				presenceScheduled = false;
+				checkSaperPresence();
+			});
+		};
 
 		const rootObserver = new MutationObserver(() => {
 			if (isApplying) return;
-			checkSaperPresence();
+			schedulePresence();
 		});
 		rootObserver.observe(target, { childList: true, subtree: true });
 		checkSaperPresence();
