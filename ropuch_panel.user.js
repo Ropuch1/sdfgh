@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.32
+// @version      1.9.38
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo i Saper.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,101 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.32';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.32 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.38';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.38 aktywny.');
+
+    (function migrateLegacyDefaultsToExplicitEnabled() {
+        const MIGRATION_KEY = 'rp_defaults_off_migrated_v1';
+        try {
+            if (localStorage.getItem(MIGRATION_KEY) === '1') return;
+        } catch (_) {}
+
+        const EXISTING_USER_KEYS = [
+            'll_in_game_chat_settings_v59',
+            'margo_tp_boss_icons_cfg_v1',
+            'margo_tp_boss_icons_rules_v1',
+            'margo_npc_frame_cfg_v1',
+            'margo_salvage_autofiller_cfg_v1',
+            'rp-calendar-good-deeds-v1',
+            'rp-calendar-activity-cfg-v1',
+            'margo_fog_light_cfg_v1',
+            'margo_bonus_guard_cfg_v1',
+            'margo_reminder_cfg_v1',
+            'hydraulik_cfg_v1',
+            'rp-shop-hotkeys-v1',
+            'rp_quest_navigation_cfg_v1',
+            'rp_custom_css_cfg_v1',
+            'rp_where_quests_cfg_v1',
+            'rp-hidden-object-cfg-v1',
+            'rp-memo-solver-cfg-v1',
+            'rp-saper-solver-cfg-v1'
+        ];
+        const LEGACY_MODULES = [
+            { key: 'll_in_game_chat_settings_v59', gm: false },
+            { key: 'margo_tp_boss_icons_cfg_v1', gm: true },
+            { key: 'margo_npc_frame_cfg_v1', gm: false },
+            { key: 'margo_salvage_autofiller_cfg_v1', gm: false },
+            { key: 'margo_fog_light_cfg_v1', gm: false },
+            { key: 'margo_bonus_guard_cfg_v1', gm: false },
+            { key: 'margo_reminder_cfg_v1', gm: false },
+            { key: 'hydraulik_cfg_v1', gm: false },
+            { key: 'rp-shop-hotkeys-v1', gm: false },
+            { key: 'rp_quest_navigation_cfg_v1', gm: false },
+            { key: 'rp_custom_css_cfg_v1', gm: false },
+            { key: 'rp_where_quests_cfg_v1', gm: false },
+            { key: 'rp-hidden-object-cfg-v1', gm: false },
+            { key: 'rp-memo-solver-cfg-v1', gm: false },
+            { key: 'rp-saper-solver-cfg-v1', gm: false }
+        ];
+
+        const hasKeyInStorage = (key) => {
+            try {
+                const lsVal = localStorage.getItem(key);
+                if (lsVal !== null && lsVal !== undefined && lsVal !== '') return true;
+            } catch (_) {}
+            try {
+                if (typeof GM_getValue === 'function') {
+                    const gmVal = GM_getValue(key, null);
+                    if (gmVal !== null && gmVal !== undefined && gmVal !== '') return true;
+                }
+            } catch (_) {}
+            return false;
+        };
+
+        const isExistingUser = EXISTING_USER_KEYS.some(hasKeyInStorage);
+        if (isExistingUser) {
+            for (const mod of LEGACY_MODULES) {
+                let parsed = null;
+                try {
+                    if (mod.gm && typeof GM_getValue === 'function') {
+                        const gmRaw = GM_getValue(mod.key, null);
+                        if (gmRaw !== null && gmRaw !== undefined && gmRaw !== '') {
+                            parsed = typeof gmRaw === 'string' ? JSON.parse(gmRaw) : gmRaw;
+                        }
+                    }
+                } catch (_) {}
+                if (!parsed || typeof parsed !== 'object') {
+                    try {
+                        const lsRaw = localStorage.getItem(mod.key);
+                        if (lsRaw) parsed = JSON.parse(lsRaw);
+                    } catch (_) {}
+                }
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    parsed = {};
+                }
+                if (typeof parsed.enabled !== 'boolean') {
+                    parsed.enabled = true;
+                    const serialized = JSON.stringify(parsed);
+                    try { localStorage.setItem(mod.key, serialized); } catch (_) {}
+                    if (mod.gm) {
+                        try { if (typeof GM_setValue === 'function') GM_setValue(mod.key, serialized); } catch (_) {}
+                    }
+                }
+            }
+        }
+
+        try { localStorage.setItem(MIGRATION_KEY, '1'); } catch (_) {}
+    })();
 
     const addons = [];
     const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
@@ -578,7 +671,7 @@
     const HL_SCOPES = [['card', 'tylko karta potwora'], ['message', 'cała wiadomość']];
 
     const defaultSettings = {
-        enabled: true,               // Główny przełącznik modułu LL na czacie
+        enabled: false,              // Główny przełącznik modułu LL na czacie
         dockWindowInTab: true,       // Okno czatu Lootloga w zakładce [LL]
         mirrorToClan: true,          // Pokazuj na czacie Klanowym
         mirrorToGeneral: true,       // Pokazuj na czacie Ogólnym
@@ -2885,7 +2978,7 @@
     const NPC_CDN_BASE = 'https://micc.garmory-cdn.cloud/obrazki/npc/';
 
     const DEFAULT_CFG = {
-        enabled: true,        // Włącz podpisy / ikony na kamykach
+        enabled: false,       // Włącz podpisy / ikony na kamykach
         visualStyle: 'vivid', // 'vivid' | 'pixel' | 'normal' | 'dimmed' | 'silhouette'
         iconScale: 31,        // Powiększenie w px wewnątrz slotu 32x32 (24..44)
         cooldownPos: 'br',    // 'br' | 'tr' | 'tl' | 'bl' | 'hide' | 'default'
@@ -4989,7 +5082,7 @@
     const BTN_POS_KEY = 'margo_npc_frame_btn_pos_v1';
 
     const DEFAULT_CFG = {
-        enabled: true,
+        enabled: false,
         rules: [
             // Przykładowa reguła (możesz edytować w oknie dodatku):
             // { id: 'r1', name: 'Karmazynowy Mściciel', color: '#ff2a2a', style: 'glow', thickness: 2, padding: 3, exact: false, enabled: true }
@@ -5010,7 +5103,7 @@
             if (!raw) return { ...DEFAULT_CFG, rules: [] };
             const parsed = JSON.parse(raw);
             return {
-                enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+                enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_CFG.enabled,
                 rules: Array.isArray(parsed.rules) ? parsed.rules : []
             };
         } catch (e) {
@@ -5453,7 +5546,7 @@
     const MAX_SLOTS = 25;
 
     const DEFAULT_CFG = {
-        enabled: true,
+        enabled: false,
         hotkeysEnabled: true,
         key1AllBags: true,
         minLvl: 20,
@@ -8299,7 +8392,7 @@
     const STORAGE_KEY = 'margo_fog_light_cfg_v1';
 
     let cfg = {
-        enabled: true,
+        enabled: false,
         heroes: true,
         titans: true,
         colossus: true,
@@ -8589,7 +8682,7 @@
     };
 
     const DEFAULT_CFG = {
-        enabled: true,
+        enabled: false,
         blockStep1: true,
         targets: {
             weapons: [],
@@ -8618,7 +8711,7 @@
             const parsed = JSON.parse(raw);
             if (!parsed || typeof parsed !== 'object') return cloneDefaultCfg();
             return {
-                enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : true,
+                enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : DEFAULT_CFG.enabled,
                 blockStep1: parsed.blockStep1 !== undefined ? Boolean(parsed.blockStep1) : true,
                 targets: {
                     weapons: normalizeTargetList(parsed.targets?.weapons),
@@ -9463,7 +9556,7 @@
     const STORAGE_KEY = 'margo_reminder_cfg_v1';
 
     const DEFAULT_CFG = {
-        enabled: true,
+        enabled: false,
         showNews: true,
         showExpired: true,
         showCalendar: true,
@@ -9562,7 +9655,7 @@
             const parsed = JSON.parse(raw);
             if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_CFG };
             return {
-                enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : true,
+                enabled: parsed.enabled !== undefined ? Boolean(parsed.enabled) : DEFAULT_CFG.enabled,
                 showNews: parsed.showNews !== undefined ? Boolean(parsed.showNews) : true,
                 showExpired: parsed.showExpired !== undefined ? Boolean(parsed.showExpired) : true,
                 showCalendar: parsed.showCalendar !== undefined ? Boolean(parsed.showCalendar) : true,
@@ -10482,7 +10575,7 @@
 
 	const CFG_KEY = 'hydraulik_cfg_v1';
 	const DEFAULT_CFG = {
-		enabled: true,
+		enabled: false,
 		showPath: true,
 		showNextMove: true,
 		showSecondMove: true,
@@ -11211,7 +11304,7 @@
 	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
 	const CFG_KEY = 'rp-shop-hotkeys-v1';
 	const DEFAULT_CFG = {
-		enabled: true,
+		enabled: false,
 		fillCode: 'Digit1',
 		acceptCode: 'Digit2',
 		allBags: true,
@@ -11440,7 +11533,7 @@
 
 	const CFG_KEY = 'rp_quest_navigation_cfg_v1';
 	const DEFAULT_CFG = {
-		enabled: true,
+		enabled: false,
 		goCode: 'Digit1'
 	};
 
@@ -11617,7 +11710,7 @@
 	const CFG_KEY = 'rp_custom_css_cfg_v1';
 	const STYLE_ID = 'rp-custom-user-css';
 	const DEFAULT_CFG = {
-		enabled: true,
+		enabled: false,
 		css: ''
 	};
 
@@ -11755,7 +11848,7 @@
 
 	const CFG_KEY = 'rp_where_quests_cfg_v1';
 	const DEFAULT_CFG = {
-		enabled: true,
+		enabled: false,
 		showNormal: true,
 		showDaily: true,
 		showExclamation: true,
@@ -11817,7 +11910,8 @@
 		if (!npcs) return;
 
 		const isPlain = cfg.markerStyle === 'plain';
-		const fontSize = Math.max(isPlain ? 10 : 12, Math.round(normalSize * (isPlain ? 2.2 : 2.8) * (cfg.scale || 1)));
+		const baseFontSize = Math.min(isPlain ? 16 : 18, Math.max(isPlain ? 10 : 12, Math.round(normalSize * (isPlain ? 2.2 : 2.8))));
+		const fontSize = Math.max(8, Math.round(baseFontSize * (cfg.scale || 1)));
 		const radius = Math.max(7, Math.round(fontSize * 0.56));
 
 		ctx.save();
@@ -12015,7 +12109,7 @@
 	const DB_KEY = 'rp-hidden-object-db-v1';
 
 	const DEFAULT_CFG = {
-		enabled: true,
+		enabled: false,
 		showBoxes: true,
 		showNumbers: true,
 		showMiniatures: false,
@@ -13338,7 +13432,7 @@
 	const CFG_KEY = 'rp-memo-solver-cfg-v1';
 
 	const DEFAULT_CFG = {
-		enabled: true,
+		enabled: false,
 		highlightPairs: true,
 		highlightActiveMatch: true,
 		opacity: 0.85
@@ -13356,7 +13450,7 @@
 			if (!raw) return { ...DEFAULT_CFG };
 			const parsed = JSON.parse(raw);
 			return {
-				enabled: parsed.enabled !== false,
+				enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_CFG.enabled,
 				highlightPairs: parsed.highlightPairs !== false,
 				highlightActiveMatch: parsed.highlightActiveMatch !== false,
 				opacity: clampOpacity(parsed.opacity)
@@ -13685,7 +13779,7 @@
 	const CFG_KEY = 'rp-saper-solver-cfg-v1';
 
 	const DEFAULT_CFG = {
-		enabled: true,
+		enabled: false,
 		showSafe: true,
 		showMines: true,
 		showProb: true
@@ -13697,7 +13791,7 @@
 			if (!raw) return { ...DEFAULT_CFG };
 			const parsed = JSON.parse(raw);
 			return {
-				enabled: parsed.enabled !== false,
+				enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_CFG.enabled,
 				showSafe: parsed.showSafe !== false,
 				showMines: parsed.showMines !== false,
 				showProb: parsed.showProb !== false
