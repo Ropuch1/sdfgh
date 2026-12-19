@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.57
+// @version      1.9.62
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo i Saper.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.57';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.57 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.62';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.62 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -11707,6 +11707,7 @@
 		enabled: false,
 		goCode: 'Digit1',
 		preferLocalTargets: true,
+		avoidElite2: true,
 		prioritizeQuestAnswers: true,
 		useCommunityDb: true,
 		customPhrases: ''
@@ -12071,8 +12072,51 @@
 		return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 	}
 
-	function classifyQuestTarget(E, x, y) {
-		const hasNpc = Boolean(E.npcs?.checkNpcPos?.(x, y));
+	function getNpcStatsMap(E) {
+		const npcs = E.npcs?.check?.();
+		const groupHasElite2 = new Map();
+		const list = [];
+		if (!npcs) return { list, groupHasElite2 };
+
+		for (const id in npcs) {
+			const npc = npcs[id];
+			if (!npc || !npc.d) continue;
+			list.push(npc);
+			const grp = Number(npc.d.grp || 0);
+			const wt = Number(npc.d.wt || 0);
+			if (grp > 0 && ((wt >= 20 && wt < 30) || Number(npc.d.groupType) === 2)) {
+				groupHasElite2.set(grp, true);
+			}
+		}
+		return { list, groupHasElite2 };
+	}
+
+	function findNpcsAt(npcStats, x, y) {
+		const matches = [];
+		for (const npc of npcStats.list) {
+			const nx = Math.round(npc.rx ?? npc.d.x ?? -999);
+			const ny = Math.round(npc.ry ?? npc.d.y ?? -999);
+			if ((npc.d.x === x && npc.d.y === y) || (nx === x && ny === y)) {
+				matches.push(npc);
+			}
+		}
+		return matches;
+	}
+
+	function isNpcElite2(npcStats, npc) {
+		if (!npc || !npc.d) return false;
+		const wt = Number(npc.d.wt || 0);
+		if (wt >= 20 && wt < 30) return true;
+		const grp = Number(npc.d.grp || 0);
+		return grp > 0 && (Number(npc.d.groupType) === 2 || npcStats.groupHasElite2.has(grp));
+	}
+
+	function classifyQuestTarget(E, npcStats, x, y) {
+		const npcsAt = findNpcsAt(npcStats, x, y);
+		if (cfg.avoidElite2 && npcsAt.some(npc => isNpcElite2(npcStats, npc))) {
+			return 'elite2';
+		}
+		const hasNpc = npcsAt.length > 0 || Boolean(E.npcs?.checkNpcPos?.(x, y));
 		const hasItem = Boolean(E.map?.groundItems?.getGroundItemOnPosition?.(x, y)?.length);
 		if (hasNpc || hasItem) return 'entity';
 		if (E.map?.gateways?.getGtwAtPosition?.(x, y)) return 'gateway';
@@ -12088,6 +12132,7 @@
 
 		const hx = E.hero.rx ?? E.hero.d?.x ?? 0;
 		const hy = E.hero.ry ?? E.hero.d?.y ?? 0;
+		const npcStats = getNpcStatsMap(E);
 
 		let bestEntityPos = null;
 		let bestEntityDist = Infinity;
@@ -12105,8 +12150,10 @@
 
 			const x = Math.round(pos[1]);
 			const y = Math.round(pos[2]);
-			const dist = Math.hypot(x - hx, y - hy);
+			const kind = classifyQuestTarget(E, npcStats, x, y);
+			if (kind === 'elite2') continue;
 
+			const dist = Math.hypot(x - hx, y - hy);
 			if (dist < bestAnyDist) {
 				bestAnyDist = dist;
 				bestAnyPos = { x, y };
@@ -12114,7 +12161,6 @@
 
 			if (!cfg.preferLocalTargets) continue;
 
-			const kind = classifyQuestTarget(E, x, y);
 			if (kind === 'entity' && dist < bestEntityDist) {
 				bestEntityDist = dist;
 				bestEntityPos = { x, y };
@@ -12146,6 +12192,11 @@
 				<label class="rp-check-row">
 					<input type="checkbox" id="rpqn-chk-prefer-local" ${cfg.preferLocalTargets ? 'checked' : ''}>
 					<span><b>Ignoruj strzałki do przejść, gdy na mapie jest inny cel</b></span>
+				</label>
+				<div class="rp-sep"></div>
+				<label class="rp-check-row">
+					<input type="checkbox" id="rpqn-chk-avoid-elite2" ${cfg.avoidElite2 ? 'checked' : ''}>
+					<span><b>Pomijaj Elity II</b> (w tym grupy z Elitą II)</span>
 				</label>
 				<div class="rp-sep"></div>
 				<label class="rp-check-row">
@@ -12192,6 +12243,7 @@
 
 		const chkEnabled = container.querySelector('#rpqn-chk-enabled');
 		const chkPreferLocal = container.querySelector('#rpqn-chk-prefer-local');
+		const chkAvoidElite2 = container.querySelector('#rpqn-chk-avoid-elite2');
 		const chkPrioritize = container.querySelector('#rpqn-chk-prioritize');
 		const chkCommunity = container.querySelector('#rpqn-chk-community');
 		const communityInfo = container.querySelector('#rpqn-community-info');
@@ -12218,6 +12270,7 @@
 
 		chkEnabled.addEventListener('change', () => { cfg.enabled = chkEnabled.checked; saveCfg(cfg); });
 		chkPreferLocal.addEventListener('change', () => { cfg.preferLocalTargets = chkPreferLocal.checked; saveCfg(cfg); });
+		chkAvoidElite2.addEventListener('change', () => { cfg.avoidElite2 = chkAvoidElite2.checked; saveCfg(cfg); });
 		chkPrioritize.addEventListener('change', () => {
 			cfg.prioritizeQuestAnswers = chkPrioritize.checked;
 			saveCfg(cfg);
