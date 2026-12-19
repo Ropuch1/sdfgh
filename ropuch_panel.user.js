@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.53
+// @version      1.9.57
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo i Saper.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.53';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.53 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.57';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.57 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -11697,14 +11697,16 @@
 	if (W.__ROPUCH_QUEST_NAV_LOADED__ || W.__ROPUCH_ACCESS_BLOCKED__) return;
 	W.__ROPUCH_QUEST_NAV_LOADED__ = true;
 
+	const QUEST_REGION = /\.margonem\.com$/i.test(location.hostname) ? 'com' : 'pl';
 	const CFG_KEY = 'rp_quest_navigation_cfg_v1';
-	const COMMUNITY_CACHE_KEY = 'rp_quest_community_cache_v1';
-	const LOCAL_LEARNED_KEY = 'rp_quest_local_learned_v1';
+	const COMMUNITY_CACHE_KEY = 'rp_quest_community_cache_v1_' + QUEST_REGION;
+	const LOCAL_LEARNED_KEY = 'rp_quest_local_learned_v1_' + QUEST_REGION;
 	const COMMUNITY_API_URL = 'https://rzabboard.cytr.us/klany/api/quest_lines.php';
 	const COMMUNITY_TTL_MS = 6 * 60 * 60 * 1000;
 	const DEFAULT_CFG = {
 		enabled: false,
 		goCode: 'Digit1',
+		preferLocalTargets: true,
 		prioritizeQuestAnswers: true,
 		useCommunityDb: true,
 		customPhrases: ''
@@ -11795,6 +11797,7 @@
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify({
 						action: 'propose',
+						region: QUEST_REGION,
 						npc: entry.npc || '',
 						question: entry.question || '',
 						answer: entry.answer || '',
@@ -11819,7 +11822,7 @@
 			if (force) {
 				await pushLocalLearnedToServer();
 			}
-			const res = await fetch(COMMUNITY_API_URL, { method: 'GET', cache: 'no-store' });
+			const res = await fetch(COMMUNITY_API_URL + '?region=' + encodeURIComponent(QUEST_REGION), { method: 'GET', cache: 'no-store' });
 			const data = await res.json();
 			if (data && data.ok && Array.isArray(data.approved)) {
 				communityCache = { fetchedAt: Date.now(), items: data.approved };
@@ -11953,6 +11956,7 @@
 						headers: { 'Content-Type': 'application/json' },
 						body: JSON.stringify({
 							action: 'propose',
+							region: QUEST_REGION,
 							npc: ctx.npc,
 							question: ctx.question,
 							answer: answerRaw,
@@ -12067,6 +12071,14 @@
 		return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 	}
 
+	function classifyQuestTarget(E, x, y) {
+		const hasNpc = Boolean(E.npcs?.checkNpcPos?.(x, y));
+		const hasItem = Boolean(E.map?.groundItems?.getGroundItemOnPosition?.(x, y)?.length);
+		if (hasNpc || hasItem) return 'entity';
+		if (E.map?.gateways?.getGtwAtPosition?.(x, y)) return 'gateway';
+		return 'placeholder';
+	}
+
 	function goToTrackedQuestTarget() {
 		const E = W.Engine;
 		if (!E || !E.targets || !E.hero || E.dialogue) return false;
@@ -12074,10 +12086,15 @@
 		const arrows = E.targets.check?.();
 		if (!arrows) return false;
 
-		let bestPos = null;
-		let bestDist = Infinity;
 		const hx = E.hero.rx ?? E.hero.d?.x ?? 0;
 		const hy = E.hero.ry ?? E.hero.d?.y ?? 0;
+
+		let bestEntityPos = null;
+		let bestEntityDist = Infinity;
+		let bestGatewayPos = null;
+		let bestGatewayDist = Infinity;
+		let bestAnyPos = null;
+		let bestAnyDist = Infinity;
 
 		for (const id in arrows) {
 			const arrow = arrows[id];
@@ -12090,14 +12107,28 @@
 			const y = Math.round(pos[2]);
 			const dist = Math.hypot(x - hx, y - hy);
 
-			if (dist < bestDist) {
-				bestDist = dist;
-				bestPos = { x, y };
+			if (dist < bestAnyDist) {
+				bestAnyDist = dist;
+				bestAnyPos = { x, y };
+			}
+
+			if (!cfg.preferLocalTargets) continue;
+
+			const kind = classifyQuestTarget(E, x, y);
+			if (kind === 'entity' && dist < bestEntityDist) {
+				bestEntityDist = dist;
+				bestEntityPos = { x, y };
+			} else if (kind === 'gateway' && dist < bestGatewayDist) {
+				bestGatewayDist = dist;
+				bestGatewayPos = { x, y };
 			}
 		}
 
-		if (!bestPos) return false;
-		E.hero.autoGoTo(bestPos);
+		const targetPos = cfg.preferLocalTargets
+			? (bestEntityPos || bestGatewayPos || bestAnyPos)
+			: bestAnyPos;
+		if (!targetPos) return false;
+		E.hero.autoGoTo(targetPos);
 		return true;
 	}
 
@@ -12113,6 +12144,11 @@
 				</label>
 				<div class="rp-sep"></div>
 				<label class="rp-check-row">
+					<input type="checkbox" id="rpqn-chk-prefer-local" ${cfg.preferLocalTargets ? 'checked' : ''}>
+					<span><b>Ignoruj strzałki do przejść, gdy na mapie jest inny cel</b></span>
+				</label>
+				<div class="rp-sep"></div>
+				<label class="rp-check-row">
 					<input type="checkbox" id="rpqn-chk-prioritize" ${cfg.prioritizeQuestAnswers ? 'checked' : ''}>
 					<span><b>Przenoś pogrubione odpowiedzi (questowe) na górę dialogu</b></span>
 				</label>
@@ -12121,10 +12157,14 @@
 					<input type="checkbox" id="rpqn-chk-community" ${cfg.useCommunityDb ? 'checked' : ''}>
 					<span><b>Używaj wspólnej bazy linii dialogowych</b> (lekki cache co 6h)</span>
 				</label>
-				<div class="rp-row" style="margin-top:6px;justify-content:space-between;">
-					<span id="rpqn-community-info" style="color:#aaa;font-size:11px;">W cache: <b>${communityCache.items.length}</b> · Z (+): <b>${localLearned.length}</b></span>
-					<button type="button" id="rpqn-btn-sync-community" class="rp-btn secondary">Odśwież bazę</button>
+				<div class="rp-row" style="margin-top:6px;justify-content:space-between;gap:6px;">
+					<span id="rpqn-community-info" style="color:#aaa;font-size:11px;">W cache (${QUEST_REGION.toUpperCase()}): <b>${communityCache.items.length}</b> · Z (+): <b>${localLearned.length}</b></span>
+					<div style="display:flex;gap:5px;align-items:center;">
+						<button type="button" id="rpqn-btn-toggle-db" class="rp-btn secondary">Pokaż bazę</button>
+						<button type="button" id="rpqn-btn-sync-community" class="rp-btn secondary">Odśwież bazę</button>
+					</div>
 				</div>
+				<div id="rpqn-db-preview" style="display:none;margin-top:8px;max-height:170px;overflow-y:auto;background:rgba(0,0,0,0.4);border:1px solid #444;border-radius:3px;padding:6px;font-size:11px;line-height:1.4;"></div>
 				<div class="rp-sep"></div>
 				<div class="rp-row" style="justify-content:space-between;">
 					<span>Skrót: <b>Podejdź</b> (cel śledzonego questa):</span>
@@ -12151,9 +12191,12 @@
 		`;
 
 		const chkEnabled = container.querySelector('#rpqn-chk-enabled');
+		const chkPreferLocal = container.querySelector('#rpqn-chk-prefer-local');
 		const chkPrioritize = container.querySelector('#rpqn-chk-prioritize');
 		const chkCommunity = container.querySelector('#rpqn-chk-community');
 		const communityInfo = container.querySelector('#rpqn-community-info');
+		const btnToggleDb = container.querySelector('#rpqn-btn-toggle-db');
+		const dbPreview = container.querySelector('#rpqn-db-preview');
 		const btnSyncCommunity = container.querySelector('#rpqn-btn-sync-community');
 		const txtPhrases = container.querySelector('#rpqn-custom-phrases');
 		const btnSavePhrases = container.querySelector('#rpqn-btn-save-phrases');
@@ -12174,17 +12217,67 @@
 		};
 
 		chkEnabled.addEventListener('change', () => { cfg.enabled = chkEnabled.checked; saveCfg(cfg); });
+		chkPreferLocal.addEventListener('change', () => { cfg.preferLocalTargets = chkPreferLocal.checked; saveCfg(cfg); });
 		chkPrioritize.addEventListener('change', () => {
 			cfg.prioritizeQuestAnswers = chkPrioritize.checked;
 			saveCfg(cfg);
 			if (cfg.prioritizeQuestAnswers) scanDialogueWindows();
 		});
+		const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+		const refreshCommunityInfo = () => {
+			communityInfo.innerHTML = `W cache (${QUEST_REGION.toUpperCase()}): <b>${communityCache.items.length}</b> · Z (+): <b>${localLearned.length}</b>`;
+		};
+
+		const renderDbPreview = () => {
+			if (!dbPreview || dbPreview.style.display === 'none') return;
+			const parts = [];
+			if (localLearned.length) {
+				parts.push(`<div style="color:#7dd3fc;font-weight:bold;margin-bottom:4px;">Zapamiętane lokalnie (+):</div>`);
+				localLearned.forEach((it, idx) => {
+					const npcLabel = it.npc ? `<span style="color:#ffd26a;">${escHtml(it.npc)}</span> → ` : '';
+					const qTitle = it.question ? ` title="${escHtml(it.question)}"` : '';
+					parts.push(`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.06);"${qTitle}><span>${npcLabel}<b>${escHtml(it.answer)}</b></span><button type="button" data-del-local="${idx}" class="rp-btn secondary" style="padding:0 5px;font-size:10px;line-height:15px;" title="Usuń z lokalnych">✕</button></div>`);
+				});
+			}
+			if (communityCache.items.length) {
+				parts.push(`<div style="color:#8fd48f;font-weight:bold;margin:${localLearned.length ? '8px' : '0'} 0 4px;">Wspólna baza (${QUEST_REGION.toUpperCase()}):</div>`);
+				communityCache.items.forEach((it) => {
+					const npcLabel = it.npc ? `<span style="color:#ffd26a;">${escHtml(it.npc)}</span> → ` : '';
+					const qTitle = it.question ? ` title="${escHtml(it.question)}"` : '';
+					parts.push(`<div style="padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.06);"${qTitle}>${npcLabel}<b>${escHtml(it.answer)}</b></div>`);
+				});
+			}
+			dbPreview.innerHTML = parts.length ? parts.join('') : '<div style="color:#888;">Brak wpisów w bazie dla tego regionu.</div>';
+			dbPreview.querySelectorAll('[data-del-local]').forEach(btn => {
+				btn.addEventListener('click', () => {
+					const idx = parseInt(btn.getAttribute('data-del-local'), 10);
+					if (!Number.isNaN(idx) && idx >= 0 && idx < localLearned.length) {
+						localLearned.splice(idx, 1);
+						try { localStorage.setItem(LOCAL_LEARNED_KEY, JSON.stringify(localLearned)); } catch (_) {}
+						refreshCommunityInfo();
+						renderDbPreview();
+					}
+				});
+			});
+			if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+		};
+
+		btnToggleDb.addEventListener('click', () => {
+			const open = dbPreview.style.display === 'none';
+			dbPreview.style.display = open ? 'block' : 'none';
+			btnToggleDb.textContent = open ? 'Ukryj bazę' : 'Pokaż bazę';
+			if (open) renderDbPreview();
+			else if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+		});
+
 		chkCommunity.addEventListener('change', () => {
 			cfg.useCommunityDb = chkCommunity.checked;
 			saveCfg(cfg);
 			if (cfg.useCommunityDb) {
-				syncCommunityDb(false).then((cnt) => {
-					communityInfo.innerHTML = `W cache: <b>${cnt}</b> · Z (+): <b>${localLearned.length}</b>`;
+				syncCommunityDb(false).then(() => {
+					refreshCommunityInfo();
+					renderDbPreview();
 					scanDialogueWindows();
 				});
 			}
@@ -12192,8 +12285,9 @@
 		btnSyncCommunity.addEventListener('click', async () => {
 			btnSyncCommunity.disabled = true;
 			btnSyncCommunity.textContent = 'Pobieranie...';
-			const cnt = await syncCommunityDb(true);
-			communityInfo.innerHTML = `W cache: <b>${cnt}</b> · Z (+): <b>${localLearned.length}</b>`;
+			await syncCommunityDb(true);
+			refreshCommunityInfo();
+			renderDbPreview();
 			btnSyncCommunity.disabled = false;
 			btnSyncCommunity.textContent = 'Odśwież bazę';
 			scanDialogueWindows();
