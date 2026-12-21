@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.62
-// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo i Saper.
+// @version      1.9.63
+// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper i Mastermind.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.62';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.62 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.63';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.63 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -15015,6 +15015,698 @@
 			titleEn: 'Minigra - Saper',
 			paneClass: 'rp-pane-saper-solver',
 			keywords: ['minigra', 'saper', 'minesweeper', 'krysztaly', 'diamenty', 'solver', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+})();
+
+// =============================================================================
+// MODUŁ 15: [Ropuch] Minigra - Mastermind (v1.0.0)
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	const CFG_KEY = 'rp-mastermind-solver-cfg-v1';
+	const MAX_ENUM_CODES = 10000;
+	const MAX_FULL_MINIMAX_CODES = 2000;
+	const MAX_MINIMAX_CANDIDATES = 250;
+	const AUTO_OPEN_DELAY_MS = 400;
+
+	const DEFAULT_CFG = {
+		enabled: false,
+		showHint: true,
+		showStatus: true,
+		autoSelect: false,
+		autoOpen: false
+	};
+
+	function loadCfg() {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			if (!raw) return { ...DEFAULT_CFG };
+			const parsed = JSON.parse(raw);
+			return {
+				enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_CFG.enabled,
+				showHint: parsed.showHint !== false,
+				showStatus: parsed.showStatus !== false,
+				autoSelect: parsed.autoSelect === true,
+				autoOpen: parsed.autoOpen === true
+			};
+		} catch (_) {
+			return { ...DEFAULT_CFG };
+		}
+	}
+
+	function saveCfg() {
+		try {
+			localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+		} catch (_) {}
+	}
+
+	const cfg = loadCfg();
+
+	function ensureStyles() {
+		if (document.getElementById('rp-mastermind-solver-css')) return;
+		const st = document.createElement('style');
+		st.id = 'rp-mastermind-solver-css';
+		st.textContent = `
+			#mastermind .colorMatrix .cBox.rp-mm-hint {
+				opacity: 0.92 !important;
+				box-shadow: inset 0 0 0 2px #24f024, 0 0 8px rgba(36, 240, 36, 0.85) !important;
+				position: absolute;
+			}
+			#mastermind .colorMatrix .cBox.rp-mm-hint.active {
+				opacity: 1 !important;
+				box-shadow: inset 0 0 0 2px #ffd26a, 0 0 10px rgba(255, 210, 106, 0.9) !important;
+			}
+			#mastermind .colorMatrix .cBox .rp-mm-dot {
+				position: absolute;
+				top: 2px;
+				right: 2px;
+				width: 10px;
+				height: 10px;
+				border-radius: 50%;
+				background: #143d14;
+				border: 1px solid #24f024;
+				color: #7dff7d;
+				font-size: 8px;
+				font-weight: 700;
+				line-height: 8px;
+				text-align: center;
+				pointer-events: none;
+				z-index: 4;
+			}
+			#mastermind .rp-mm-status {
+				position: absolute;
+				bottom: 8px;
+				left: 50%;
+				transform: translateX(-50%);
+				z-index: 20;
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				padding: 4px 10px;
+				background: rgba(18, 16, 14, 0.92);
+				border: 1px solid #7d6b47;
+				border-radius: 4px;
+				box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+				color: #f0e4c8;
+				font-family: Tahoma, Verdana, Arial, sans-serif;
+				font-size: 11px;
+				white-space: nowrap;
+				pointer-events: auto;
+			}
+			#mastermind .rp-mm-status.rp-mm-solved {
+				border-color: #24f024;
+				color: #9dff9d;
+			}
+			#mastermind .rp-mm-status.rp-mm-warn {
+				border-color: #ff6b6b;
+				color: #ffb3b3;
+			}
+			#mastermind .rp-mm-btn {
+				background: linear-gradient(180deg, #3c5d2f 0%, #243b1b 100%);
+				border: 1px solid #6fa857;
+				border-radius: 3px;
+				color: #efffdf;
+				font-size: 10px;
+				font-weight: bold;
+				padding: 2px 8px;
+				cursor: pointer;
+				line-height: 14px;
+			}
+			#mastermind .rp-mm-btn:hover {
+				background: linear-gradient(180deg, #4b743b 0%, #2f4d23 100%);
+			}
+			#mastermind .rp-mm-btn:disabled {
+				opacity: 0.45;
+				cursor: default;
+			}
+		`;
+		document.head.appendChild(st);
+	}
+
+	function parseBoard(mmEl) {
+		const matrixEl = mmEl.querySelector('.colorMatrix');
+		if (!matrixEl) return null;
+
+		const boxEls = matrixEl.querySelectorAll('.cBox');
+		if (!boxEls.length) return null;
+
+		const colors = [];
+		const colorSet = new Set();
+		const colSet = new Set();
+		const boxMap = new Map();
+
+		for (let i = 0; i < boxEls.length; i++) {
+			const el = boxEls[i];
+			const boxAttr = el.getAttribute('box') || '';
+			const sep = boxAttr.lastIndexOf('_');
+			if (sep <= 0) continue;
+			const color = boxAttr.slice(0, sep);
+			const col = Number(boxAttr.slice(sep + 1));
+			if (!color || !Number.isInteger(col) || col < 0) continue;
+
+			if (!colorSet.has(color)) {
+				colorSet.add(color);
+				colors.push(color);
+			}
+			colSet.add(col);
+			boxMap.set(`${col}:${color}`, el);
+		}
+
+		const columns = Array.from(colSet).sort((a, b) => a - b);
+		if (!colors.length || !columns.length) return null;
+
+		const colorToIdx = new Map();
+		colors.forEach((c, idx) => colorToIdx.set(c, idx));
+
+		const attempts = [];
+		const attemptEls = mmEl.querySelectorAll('.attemptList .attempt');
+		for (let i = 0; i < attemptEls.length; i++) {
+			const row = attemptEls[i];
+			const miniEls = row.querySelectorAll('.mini_cBox');
+			const code = [];
+			for (let j = 0; j < miniEls.length; j++) {
+				const clsList = miniEls[j].classList;
+				let found = -1;
+				for (let k = 0; k < clsList.length; k++) {
+					const cls = clsList[k];
+					if (cls === 'mini_cBox') continue;
+					if (colorToIdx.has(cls)) {
+						found = colorToIdx.get(cls);
+						break;
+					}
+				}
+				if (found >= 0) code.push(found);
+			}
+
+			let a = null;
+			let b = null;
+			const infoSpans = row.querySelectorAll('.step_info span');
+			for (let j = 0; j < infoSpans.length; j++) {
+				const txt = (infoSpans[j].textContent || '').trim();
+				const m = txt.match(/^([AB])\s*:\s*(\d+)$/i);
+				if (!m) continue;
+				const letter = m[1].toUpperCase();
+				const val = Number(m[2]);
+				if (letter === 'A') a = val;
+				else if (letter === 'B') b = val;
+			}
+
+			if (code.length === columns.length && a !== null && b !== null) {
+				attempts.push({ code, a, b });
+			}
+		}
+
+		let triesLeft = null;
+		const infoCEl = mmEl.querySelector('.infoPanel .infoC span');
+		if (infoCEl) {
+			const t = Number((infoCEl.textContent || '').trim());
+			if (Number.isFinite(t)) triesLeft = t;
+		}
+
+		return {
+			colors,
+			columns,
+			numColors: colors.length,
+			numCols: columns.length,
+			boxMap,
+			attempts,
+			triesLeft
+		};
+	}
+
+	function scoreCodes(guess, secret, numColors) {
+		const len = guess.length;
+		let exact = 0;
+		const gCount = new Int16Array(numColors);
+		const sCount = new Int16Array(numColors);
+		for (let i = 0; i < len; i++) {
+			const g = guess[i];
+			const s = secret[i];
+			if (g === s) {
+				exact++;
+			} else {
+				gCount[g]++;
+				sCount[s]++;
+			}
+		}
+		let partial = 0;
+		for (let c = 0; c < numColors; c++) {
+			partial += gCount[c] < sCount[c] ? gCount[c] : sCount[c];
+		}
+		return exact * (len + 1) + partial;
+	}
+
+	function generateAllCodes(numColors, numCols) {
+		const total = Math.pow(numColors, numCols);
+		const list = new Array(total);
+		for (let idx = 0; idx < total; idx++) {
+			let n = idx;
+			const code = new Int8Array(numCols);
+			for (let pos = numCols - 1; pos >= 0; pos--) {
+				code[pos] = n % numColors;
+				n = (n / numColors) | 0;
+			}
+			list[idx] = code;
+		}
+		return list;
+	}
+
+	function solveBoard(board) {
+		const { numColors, numCols, attempts } = board;
+		const lastAttempt = attempts.length ? attempts[attempts.length - 1] : null;
+		if (lastAttempt && lastAttempt.a === numCols) {
+			return { status: 'solved', candidatesCount: 1, guess: lastAttempt.code };
+		}
+
+		const totalSpace = Math.pow(numColors, numCols);
+		if (!Number.isFinite(totalSpace) || totalSpace > MAX_ENUM_CODES) {
+			return { status: 'too_large', candidatesCount: 0, guess: null };
+		}
+
+		const allCodes = generateAllCodes(numColors, numCols);
+		const candidates = [];
+		for (let i = 0; i < allCodes.length; i++) {
+			const code = allCodes[i];
+			let ok = true;
+			for (let j = 0; j < attempts.length; j++) {
+				const att = attempts[j];
+				const expected = att.a * (numCols + 1) + att.b;
+				if (scoreCodes(att.code, code, numColors) !== expected) {
+					ok = false;
+					break;
+				}
+			}
+			if (ok) candidates.push(code);
+		}
+
+		if (candidates.length === 0) {
+			return { status: 'inconsistent', candidatesCount: 0, guess: null };
+		}
+		if (candidates.length === 1) {
+			return { status: 'found', candidatesCount: 1, guess: candidates[0] };
+		}
+
+		// Szybkie otwarcie dla bardzo dużych przestrzeni (np. 6^4 = 1296)
+		if (attempts.length === 0 && allCodes.length > 500) {
+			const opener = new Int8Array(numCols);
+			for (let p = 0; p < numCols; p++) {
+				opener[p] = numColors >= 2 ? Math.floor(p / 2) % numColors : 0;
+			}
+			return { status: 'guess', candidatesCount: candidates.length, guess: opener };
+		}
+
+		const candKeySet = new Set();
+		for (let i = 0; i < candidates.length; i++) {
+			const c = candidates[i];
+			let key = 0;
+			for (let p = 0; p < numCols; p++) key = key * numColors + c[p];
+			candKeySet.add(key);
+		}
+
+		const searchPool =
+			allCodes.length <= MAX_FULL_MINIMAX_CODES && candidates.length <= MAX_MINIMAX_CANDIDATES
+				? allCodes
+				: candidates;
+
+		const bucketSize = (numCols + 1) * (numCols + 1);
+		const buckets = new Int32Array(bucketSize);
+		let bestGuess = candidates[0];
+		let bestWorst = Infinity;
+		let bestIsCand = true;
+
+		const sampleLimit = searchPool.length;
+		for (let i = 0; i < sampleLimit; i++) {
+			const g = searchPool[i];
+			buckets.fill(0);
+			let worst = 0;
+			for (let j = 0; j < candidates.length; j++) {
+				const score = scoreCodes(g, candidates[j], numColors);
+				const cnt = ++buckets[score];
+				if (cnt > worst) {
+					worst = cnt;
+					if (worst > bestWorst) break;
+				}
+			}
+
+			let gKey = 0;
+			for (let p = 0; p < numCols; p++) gKey = gKey * numColors + g[p];
+			const isCand = candKeySet.has(gKey);
+
+			if (worst < bestWorst || (worst === bestWorst && isCand && !bestIsCand)) {
+				bestWorst = worst;
+				bestGuess = g;
+				bestIsCand = isCand;
+				if (worst === 1 && isCand) break;
+			}
+		}
+
+		return { status: 'guess', candidatesCount: candidates.length, guess: bestGuess };
+	}
+
+	let currentMmEl = null;
+	let boardObserver = null;
+	let isApplying = false;
+	let syncScheduled = false;
+	let lastAutoStep = -1;
+	let autoOpenTimer = null;
+
+	function cancelAutoOpen() {
+		if (autoOpenTimer !== null) {
+			clearTimeout(autoOpenTimer);
+			autoOpenTimer = null;
+		}
+	}
+
+	function clearMarks(mmEl) {
+		if (!mmEl) return;
+		const hints = mmEl.querySelectorAll('.rp-mm-hint');
+		for (let i = 0; i < hints.length; i++) hints[i].classList.remove('rp-mm-hint');
+		const dots = mmEl.querySelectorAll('.rp-mm-dot');
+		for (let i = 0; i < dots.length; i++) dots[i].remove();
+	}
+
+	function removeStatus(mmEl) {
+		if (!mmEl) return;
+		const st = mmEl.querySelector('.rp-mm-status');
+		if (st) st.remove();
+	}
+
+	function selectCodeInBoard(board, guess) {
+		if (!board || !guess) return false;
+		let allOk = true;
+		for (let pos = 0; pos < board.numCols; pos++) {
+			const col = board.columns[pos];
+			const color = board.colors[guess[pos]];
+			const el = board.boxMap.get(`${col}:${color}`);
+			if (!el) {
+				allOk = false;
+				continue;
+			}
+			if (!el.classList.contains('active')) {
+				el.click();
+			}
+		}
+		return allOk;
+	}
+
+	function renderStatus(mmEl, board, result) {
+		if (!cfg.showStatus) {
+			removeStatus(mmEl);
+			return;
+		}
+		const wrapper = mmEl.querySelector('.gameWrapper') || mmEl;
+		let bar = mmEl.querySelector('.rp-mm-status');
+		if (!bar) {
+			bar = document.createElement('div');
+			bar.className = 'rp-mm-status';
+			wrapper.appendChild(bar);
+		}
+		bar.classList.remove('rp-mm-solved', 'rp-mm-warn');
+
+		let text = '';
+		let canSelect = false;
+
+		if (result.status === 'solved') {
+			bar.classList.add('rp-mm-solved');
+			text = 'Kod odgadnięty!';
+		} else if (result.status === 'found') {
+			bar.classList.add('rp-mm-solved');
+			text = 'Pewny kod! (1 możliwość)';
+			canSelect = true;
+		} else if (result.status === 'guess') {
+			text = `Możliwości: ${result.candidatesCount} · Próba ${board.attempts.length + 1}`;
+			canSelect = true;
+		} else if (result.status === 'inconsistent') {
+			bar.classList.add('rp-mm-warn');
+			text = 'Sprzeczne wyniki A/B';
+		} else if (result.status === 'too_large') {
+			bar.classList.add('rp-mm-warn');
+			text = 'Za duża plansza';
+		}
+
+		let textEl = bar.querySelector('.rp-mm-text');
+		if (!textEl) {
+			textEl = document.createElement('span');
+			textEl.className = 'rp-mm-text';
+			bar.appendChild(textEl);
+		}
+		textEl.textContent = text;
+
+		let btnEl = bar.querySelector('.rp-mm-btn');
+		if (canSelect && result.guess) {
+			if (!btnEl) {
+				btnEl = document.createElement('button');
+				btnEl.type = 'button';
+				btnEl.className = 'rp-mm-btn';
+				btnEl.textContent = 'Zaznacz';
+				bar.appendChild(btnEl);
+			}
+			btnEl.onclick = (e) => {
+				e.stopPropagation();
+				const fresh = parseBoard(mmEl);
+				if (fresh) {
+					const freshRes = solveBoard(fresh);
+					if (freshRes.guess) selectCodeInBoard(fresh, freshRes.guess);
+				}
+			};
+		} else if (btnEl) {
+			btnEl.remove();
+		}
+	}
+
+	function syncBoard() {
+		syncScheduled = false;
+		if (!currentMmEl || !currentMmEl.isConnected) {
+			cancelAutoOpen();
+			if (boardObserver) {
+				boardObserver.disconnect();
+				boardObserver = null;
+			}
+			currentMmEl = null;
+			lastAutoStep = -1;
+			return;
+		}
+
+		if (!cfg.enabled) {
+			cancelAutoOpen();
+			isApplying = true;
+			clearMarks(currentMmEl);
+			removeStatus(currentMmEl);
+			isApplying = false;
+			return;
+		}
+
+		ensureStyles();
+		const board = parseBoard(currentMmEl);
+		if (!board) {
+			isApplying = true;
+			clearMarks(currentMmEl);
+			removeStatus(currentMmEl);
+			isApplying = false;
+			return;
+		}
+
+		// Reset stanu auto-ruchu, gdy pojawi się nowa gra
+		if (board.attempts.length < lastAutoStep) {
+			lastAutoStep = -1;
+			cancelAutoOpen();
+		}
+
+		const result = solveBoard(board);
+
+		isApplying = true;
+		clearMarks(currentMmEl);
+		if (cfg.showHint && result.guess && result.status !== 'solved') {
+			for (let pos = 0; pos < board.numCols; pos++) {
+				const col = board.columns[pos];
+				const color = board.colors[result.guess[pos]];
+				const el = board.boxMap.get(`${col}:${color}`);
+				if (!el) continue;
+				el.classList.add('rp-mm-hint');
+				const dot = document.createElement('span');
+				dot.className = 'rp-mm-dot';
+				dot.textContent = '✓';
+				el.appendChild(dot);
+			}
+		}
+		renderStatus(currentMmEl, board, result);
+		isApplying = false;
+
+		const stepCount = board.attempts.length;
+		const canAutoAct =
+			(cfg.autoSelect || cfg.autoOpen) &&
+			result.guess &&
+			(result.status === 'guess' || result.status === 'found') &&
+			(board.triesLeft === null || board.triesLeft > 0) &&
+			stepCount !== lastAutoStep;
+
+		if (canAutoAct) {
+			lastAutoStep = stepCount;
+			const mmRef = currentMmEl;
+			const guessCopy = Int8Array.from(result.guess);
+			const selectedAll = selectCodeInBoard(board, guessCopy);
+
+			if (cfg.autoOpen && selectedAll) {
+				cancelAutoOpen();
+				autoOpenTimer = setTimeout(() => {
+					autoOpenTimer = null;
+					if (!cfg.enabled || !cfg.autoOpen || currentMmEl !== mmRef || !mmRef.isConnected) return;
+					const latest = parseBoard(mmRef);
+					if (!latest || latest.attempts.length !== stepCount) return;
+					if (latest.triesLeft !== null && latest.triesLeft <= 0) return;
+					const sendBtn = mmRef.querySelector('.infoPanel .sendButton');
+					if (sendBtn) sendBtn.click();
+				}, AUTO_OPEN_DELAY_MS);
+			}
+		}
+	}
+
+	function scheduleSync() {
+		if (syncScheduled) return;
+		syncScheduled = true;
+		requestAnimationFrame(syncBoard);
+	}
+
+	function attachBoard(mmEl) {
+		cancelAutoOpen();
+		if (boardObserver) {
+			boardObserver.disconnect();
+			boardObserver = null;
+		}
+		currentMmEl = mmEl;
+		lastAutoStep = -1;
+		boardObserver = new MutationObserver(() => {
+			if (isApplying) return;
+			scheduleSync();
+		});
+		const attemptList = mmEl.querySelector('.attemptList');
+		if (attemptList) {
+			boardObserver.observe(attemptList, { childList: true, subtree: true });
+		}
+		const infoPanel = mmEl.querySelector('.infoPanel');
+		if (infoPanel) {
+			boardObserver.observe(infoPanel, { childList: true, subtree: true, characterData: true });
+		}
+		if (!attemptList && !infoPanel) {
+			boardObserver.observe(mmEl, { childList: true, subtree: true });
+		}
+		scheduleSync();
+	}
+
+	function checkPresence() {
+		const mmEl = document.getElementById('mastermind');
+		if (mmEl && mmEl !== currentMmEl) {
+			attachBoard(mmEl);
+		} else if (!mmEl && currentMmEl) {
+			cancelAutoOpen();
+			if (boardObserver) {
+				boardObserver.disconnect();
+				boardObserver = null;
+			}
+			currentMmEl = null;
+			lastAutoStep = -1;
+		}
+	}
+
+	function startObservers() {
+		const target = document.querySelector('.alerts-layer') || document.body || document.documentElement;
+		if (!target) return;
+
+		let presenceScheduled = false;
+		const schedulePresence = () => {
+			if (presenceScheduled) return;
+			presenceScheduled = true;
+			requestAnimationFrame(() => {
+				presenceScheduled = false;
+				checkPresence();
+			});
+		};
+
+		const rootObserver = new MutationObserver(() => {
+			if (isApplying) return;
+			schedulePresence();
+		});
+		rootObserver.observe(target, { childList: true, subtree: true });
+		checkPresence();
+	}
+
+	if (document.body) {
+		startObservers();
+	} else {
+		document.addEventListener('DOMContentLoaded', startObservers, { once: true });
+	}
+
+	function renderSettingsPane(container) {
+		container.innerHTML = '';
+
+		const card = document.createElement('div');
+		card.className = 'rp-card';
+
+		const title = document.createElement('div');
+		title.style.fontWeight = 'bold';
+		title.style.marginBottom = '6px';
+		title.style.color = '#ffd26a';
+		title.textContent = 'Minigra - Mastermind (Solver)';
+		card.appendChild(title);
+
+		const desc = document.createElement('div');
+		desc.style.color = '#bdbdbd';
+		desc.style.fontSize = '11px';
+		desc.style.marginBottom = '8px';
+		desc.textContent = 'Czyta historię prób i podpowiedzi A/B z okna minigry, po czym wyznacza optymalny następny kod (minimax Knutha — dla 3×4 rozwiązuje max w 4 próbach).';
+		card.appendChild(desc);
+
+		function addCheckbox(key, labelText) {
+			const row = document.createElement('label');
+			row.className = 'rp-check-row';
+
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = !!cfg[key];
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				if (key === 'autoOpen' && cb.checked) {
+					cfg.autoSelect = true;
+				}
+				saveCfg();
+				lastAutoStep = -1;
+				cancelAutoOpen();
+				scheduleSync();
+				if (key === 'autoOpen' && cb.checked) {
+					renderSettingsPane(container);
+				}
+			});
+
+			const span = document.createElement('span');
+			span.textContent = labelText;
+
+			row.appendChild(cb);
+			row.appendChild(span);
+			card.appendChild(row);
+		}
+
+		addCheckbox('enabled', 'Włącz solver minigry Mastermind');
+		addCheckbox('showHint', 'Podświetlaj sugerowane pola na planszy (zielona ramka ✓)');
+		addCheckbox('showStatus', 'Pokazuj pasek z liczbą możliwości i przyciskiem „Zaznacz”');
+		addCheckbox('autoSelect', 'Automatycznie zaznaczaj sugerowany kod po każdej próbie');
+		addCheckbox('autoOpen', 'Automatycznie klikaj „Open” po zaznaczeniu (testowe)');
+
+		container.appendChild(card);
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'mastermind-solver',
+			titlePl: 'Minigra - Mastermind',
+			titleEn: 'Minigra - Mastermind',
+			paneClass: 'rp-pane-mastermind-solver',
+			keywords: ['minigra', 'mastermind', 'kod', 'kolory', 'solver', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
