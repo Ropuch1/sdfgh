@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.63
-// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper i Mastermind.
+// @version      1.9.69
+// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanka z desek.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.63';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.63 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.69';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.69 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -11977,6 +11977,7 @@
 
 	function reorderDialogueAnswers(answersEl) {
 		if (W.__ROPUCH_ACCESS_BLOCKED__) return;
+		if (answersEl && answersEl.dataset && answersEl.dataset.rpPsLock === '1') return;
 		const phrases = getCustomPhrasesList();
 		const useComm = !!cfg.useCommunityDb && communityCache.items.length > 0;
 		const hasLocal = localLearned.length > 0;
@@ -15707,6 +15708,582 @@
 			titleEn: 'Minigra - Mastermind',
 			paneClass: 'rp-pane-mastermind-solver',
 			keywords: ['minigra', 'mastermind', 'kod', 'kolory', 'solver', 'dodatki', 'addons'],
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+})();
+
+// =============================================================================
+// MODUŁ 16: [Ropuch] Minigra - Układanka z desek / Choinka (v1.0.0)
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	const CFG_KEY = 'rp-puzzle-swap-cfg-v1';
+	const STYLE_ID = 'rp-puzzle-swap-styles';
+	const STATUS_CLASS = 'rp-puzzle-swap-status';
+	const BADGE_CLASS = 'rp-puzzle-swap-badge';
+	const EMPTY = -1;
+
+	const SLOT_LABELS_PL = [
+		'lewo, góra',
+		'środek, góra',
+		'prawo, góra',
+		'lewo, środek',
+		'środek, środek',
+		'prawo, środek',
+		'lewo, dół',
+		'środek, dół',
+		'prawo, dół'
+	];
+
+	const DEFAULT_CFG = {
+		enabled: false,
+		highlightAnswer: true,
+		highlightGrid: true,
+		showStatus: true,
+		showStepButton: true,
+		moveToTop: true
+	};
+
+	function loadCfg() {
+		try {
+			const raw = localStorage.getItem(CFG_KEY);
+			if (!raw) return { ...DEFAULT_CFG };
+			const parsed = JSON.parse(raw);
+			return {
+				enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_CFG.enabled,
+				highlightAnswer: parsed.highlightAnswer !== false,
+				highlightGrid: parsed.highlightGrid !== false,
+				showStatus: parsed.showStatus !== false,
+				showStepButton: parsed.showStepButton !== false,
+				moveToTop: parsed.moveToTop !== false
+			};
+		} catch (_) {
+			return { ...DEFAULT_CFG };
+		}
+	}
+
+	function saveCfg() {
+		try {
+			localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+		} catch (_) {}
+	}
+
+	const cfg = loadCfg();
+	let isApplying = false;
+	let syncScheduled = false;
+	let dialogueObserver = null;
+	let observedDialogueEl = null;
+
+	function ensureStyles() {
+		if (document.getElementById(STYLE_ID)) return;
+		const st = document.createElement('style');
+		st.id = STYLE_ID;
+		st.textContent = `
+			.${STATUS_CLASS} {
+				margin: 6px auto 4px;
+				padding: 5px 8px;
+				max-width: 380px;
+				background: rgba(16, 22, 20, 0.9);
+				border: 1px solid #4d6b57;
+				border-radius: 4px;
+				color: #e6efe9;
+				font-size: 11px;
+				line-height: 1.35;
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 8px;
+				flex-wrap: wrap;
+				box-sizing: border-box;
+			}
+			.${STATUS_CLASS} .rp-ps-info {
+				display: flex;
+				flex-direction: column;
+				gap: 1px;
+			}
+			.${STATUS_CLASS} .rp-ps-title {
+				color: #ffd26a;
+				font-weight: bold;
+			}
+			.${STATUS_CLASS} .rp-ps-next {
+				color: #6ef095;
+				font-weight: bold;
+			}
+			.${STATUS_CLASS} .rp-ps-done {
+				color: #6ef095;
+				font-weight: bold;
+			}
+			.${STATUS_CLASS} .rp-ps-btn {
+				background: linear-gradient(180deg, #2d6f43 0%, #1e4d2e 100%);
+				border: 1px solid #59c97e;
+				color: #f4fff7;
+				border-radius: 3px;
+				padding: 3px 9px;
+				font-size: 11px;
+				font-weight: bold;
+				cursor: pointer;
+				white-space: nowrap;
+			}
+			.${STATUS_CLASS} .rp-ps-btn:hover {
+				background: linear-gradient(180deg, #378752 0%, #246138 100%);
+			}
+			.rp-ps-img-target {
+				outline: 2px solid #49e07a !important;
+				outline-offset: -2px;
+				box-shadow: 0 0 8px rgba(73, 224, 122, 0.85) !important;
+				position: relative;
+				z-index: 2;
+			}
+			.rp-ps-img-lone {
+				outline: 2px solid #ffd26a !important;
+				outline-offset: -2px;
+				box-shadow: 0 0 8px rgba(255, 210, 106, 0.75) !important;
+				position: relative;
+				z-index: 2;
+			}
+			.rp-ps-answer-next {
+				background: rgba(45, 140, 78, 0.28) !important;
+				box-shadow: inset 3px 0 0 #49e07a, inset 0 0 0 1px rgba(73, 224, 122, 0.45) !important;
+				border-radius: 3px;
+			}
+			.rp-ps-answers-flex {
+				display: flex !important;
+				flex-direction: column !important;
+			}
+			.rp-ps-answers-flex > .rp-ps-answer-top {
+				order: -1 !important;
+			}
+			.${BADGE_CLASS} {
+				display: inline-block;
+				margin-left: 6px;
+				padding: 0 5px;
+				font-size: 10px;
+				font-weight: bold;
+				line-height: 15px;
+				color: #0d2114;
+				background: #5ee68a;
+				border-radius: 3px;
+				vertical-align: middle;
+			}
+		`;
+		(document.head || document.documentElement).appendChild(st);
+	}
+
+	function parseTileIndex(src) {
+		if (!src || typeof src !== 'string') return EMPTY;
+		const m = src.match(/(?:^|[-_/])(lewo|srodek|prawo)[-_](gora|srodek|dol)(?=\.[a-z0-9]+(?:[?#]|$))/i);
+		if (!m) return EMPTY;
+		const colMap = { lewo: 0, srodek: 1, prawo: 2 };
+		const rowMap = { gora: 0, srodek: 1, dol: 2 };
+		const col = colMap[m[1].toLowerCase()];
+		const row = rowMap[m[2].toLowerCase()];
+		if (col === undefined || row === undefined) return EMPTY;
+		return row * 3 + col;
+	}
+
+	function parsePuzzleBoard(npcMsgEl) {
+		if (!npcMsgEl) return null;
+		const centers = npcMsgEl.querySelectorAll('center');
+		for (const center of centers) {
+			const rows = [];
+			let current = [];
+			for (const node of center.childNodes) {
+				if (node.nodeType === 1 && node.tagName === 'BR') {
+					if (current.length > 0) {
+						rows.push(current);
+						current = [];
+					}
+				} else if (node.nodeType === 1 && node.tagName === 'IMG') {
+					current.push(node);
+				}
+			}
+			if (current.length > 0) rows.push(current);
+			if (rows.length !== 3) continue;
+
+			const gridImgs = [];
+			let loneImg = null;
+			let valid = true;
+
+			for (let r = 0; r < 3; r++) {
+				const imgs = rows[r];
+				let leftSpacers = 0;
+				let rightSpacers = 0;
+				const centerImgs = [];
+				let rowRightImg = null;
+
+				for (const img of imgs) {
+					const fl = (img.style && img.style.float ? img.style.float : '').toLowerCase();
+					if (fl === 'left') {
+						leftSpacers++;
+					} else if (fl === 'right') {
+						rightSpacers++;
+						rowRightImg = img;
+					} else {
+						centerImgs.push(img);
+					}
+				}
+
+				if (centerImgs.length === 3 && (leftSpacers > 0 || rightSpacers > 0)) {
+					gridImgs.push(...centerImgs);
+					if (r === 1 && rowRightImg) loneImg = rowRightImg;
+				} else if (imgs.length === 5) {
+					gridImgs.push(imgs[1], imgs[2], imgs[3]);
+					if (r === 1) loneImg = imgs[4];
+				} else if (r === 1 && imgs.length === 4 && rightSpacers === 1) {
+					gridImgs.push(imgs[0], imgs[1], imgs[2]);
+					loneImg = rowRightImg;
+				} else {
+					valid = false;
+					break;
+				}
+			}
+
+			if (!valid || gridImgs.length !== 9 || !loneImg) continue;
+
+			const grid = gridImgs.map(img => parseTileIndex(img.getAttribute('src') || img.src || ''));
+			const lone = parseTileIndex(loneImg.getAttribute('src') || loneImg.src || '');
+
+			const seen = new Set();
+			let namedCount = 0;
+			let dup = false;
+			for (const val of [...grid, lone]) {
+				if (val !== EMPTY) {
+					namedCount++;
+					if (seen.has(val)) {
+						dup = true;
+						break;
+					}
+					seen.add(val);
+				}
+			}
+			if (dup || namedCount < 3) continue;
+
+			return { centerEl: center, gridImgs, loneImg, grid, lone };
+		}
+		return null;
+	}
+
+	function computeSolutionSteps(grid, lone) {
+		const g = grid.slice();
+		let l = lone;
+		const steps = [];
+		for (let iter = 0; iter < 40; iter++) {
+			let nextIdx = -1;
+			if (l >= 0 && l < 9) {
+				nextIdx = l;
+			} else {
+				for (let i = 0; i < 9; i++) {
+					if (g[i] !== i) {
+						nextIdx = i;
+						break;
+					}
+				}
+			}
+			if (nextIdx === -1) break;
+			if (g[nextIdx] === l) break;
+			steps.push(nextIdx);
+			const tmp = g[nextIdx];
+			g[nextIdx] = l;
+			l = tmp;
+		}
+		return steps;
+	}
+
+	function parseAnswerSlot(text) {
+		if (!text) return -1;
+		const clean = text.toLowerCase();
+		const target = clean.includes(':') ? clean.split(':').slice(1).join(':') : clean;
+		const re = /(left|center|middle|lewo|lewej|lewą|lewy|srodek|środek|środka|środkowy|right|prawo|prawej|prawą|prawy)\s*[,;/\-]+\s*(top|upper|center|middle|bottom|lower|gora|góra|górę|gore|górny|góry|srodek|środek|środka|środkowy|dol|dół|dołu|dolny)/i;
+		const m = target.match(re);
+		if (!m) return -1;
+
+		const cRaw = m[1].toLowerCase();
+		const rRaw = m[2].toLowerCase();
+		let col = -1;
+		let row = -1;
+		if (/^(left|lewo|lewej|lewą|lewy)$/.test(cRaw)) col = 0;
+		else if (/^(center|middle|srodek|środek|środka|środkowy)$/.test(cRaw)) col = 1;
+		else if (/^(right|prawo|prawej|prawą|prawy)$/.test(cRaw)) col = 2;
+
+		if (/^(top|upper|gora|góra|górę|gore|górny|góry)$/.test(rRaw)) row = 0;
+		else if (/^(center|middle|srodek|środek|środka|środkowy)$/.test(rRaw)) row = 1;
+		else if (/^(bottom|lower|dol|dół|dołu|dolny)$/.test(rRaw)) row = 2;
+
+		if (col === -1 || row === -1) return -1;
+		return row * 3 + col;
+	}
+
+	const FINISH_ANSWER_RE = /(judge whether|check whether|verify whether|everything is where it should be|sprawdz|sprawdź|ocen|oceń|czy wszystko|na swoim miejscu)/i;
+
+	function findFinishAnswerElement(dlgEl) {
+		if (!dlgEl) return null;
+		const answersContainer = dlgEl.querySelector('.answers');
+		if (!answersContainer) return null;
+		const items = Array.from(answersContainer.children);
+		for (const item of items) {
+			const textEl = item.querySelector('.answer-text') || item;
+			if (FINISH_ANSWER_RE.test(textEl.textContent || '')) return item;
+		}
+		return null;
+	}
+
+	function findAnswerElement(dlgEl, slotIdx) {
+		if (!dlgEl || slotIdx < 0 || slotIdx > 8) return null;
+		const answersContainer = dlgEl.querySelector('.answers');
+		if (!answersContainer) return null;
+		const items = Array.from(answersContainer.children);
+		for (const item of items) {
+			const textEl = item.querySelector('.answer-text') || item;
+			const parsed = parseAnswerSlot(textEl.textContent || '');
+			if (parsed === slotIdx) return item;
+		}
+		return null;
+	}
+
+	function renumberAnswerItems(items) {
+		items.forEach((li, idx) => {
+			const textEl = li.querySelector('.answer-text');
+			if (!textEl) return;
+			const walker = document.createTreeWalker(textEl, NodeFilter.SHOW_TEXT, null);
+			const firstText = walker.nextNode();
+			if (!firstText) return;
+			if (/^\s*\d+\.\s*/.test(firstText.nodeValue || '')) {
+				firstText.nodeValue = firstText.nodeValue.replace(/^\s*\d+\.\s*/, `${idx + 1}. `);
+			}
+		});
+	}
+
+	function clearMarks(dlgEl) {
+		if (!dlgEl) return;
+		dlgEl.querySelectorAll(`.${STATUS_CLASS}`).forEach(el => el.remove());
+		dlgEl.querySelectorAll(`.${BADGE_CLASS}`).forEach(el => el.remove());
+		dlgEl.querySelectorAll('.rp-ps-img-target').forEach(el => el.classList.remove('rp-ps-img-target'));
+		dlgEl.querySelectorAll('.rp-ps-img-lone').forEach(el => el.classList.remove('rp-ps-img-lone'));
+		dlgEl.querySelectorAll('.rp-ps-answer-next').forEach(el => el.classList.remove('rp-ps-answer-next'));
+		dlgEl.querySelectorAll('.rp-ps-answer-top').forEach(el => el.classList.remove('rp-ps-answer-top'));
+		dlgEl.querySelectorAll('.rp-ps-answers-flex').forEach(el => el.classList.remove('rp-ps-answers-flex'));
+		const answersContainer = dlgEl.querySelector('.answers');
+		if (answersContainer) {
+			delete answersContainer.dataset.rpPsLock;
+			if (answersContainer.dataset.rpPsReordered === '1') {
+				const children = Array.from(answersContainer.children);
+				if (children.every(ch => ch.dataset.rpPsOrigIdx !== undefined)) {
+					children.sort((a, b) => Number(a.dataset.rpPsOrigIdx) - Number(b.dataset.rpPsOrigIdx));
+					children.forEach(ch => answersContainer.appendChild(ch));
+					renumberAnswerItems(children);
+				}
+				delete answersContainer.dataset.rpPsReordered;
+			}
+		}
+	}
+
+	function syncPuzzle() {
+		const dlgEl = document.querySelector('.dialogue-window');
+		if (!dlgEl) return;
+		isApplying = true;
+		try {
+			clearMarks(dlgEl);
+			if (!cfg.enabled) return;
+			const npcMsg = dlgEl.querySelector('.content .npc-message') || dlgEl.querySelector('.npc-message');
+			const board = parsePuzzleBoard(npcMsg);
+			if (!board) return;
+
+			ensureStyles();
+			const steps = computeSolutionSteps(board.grid, board.lone);
+			const isSolved = steps.length === 0;
+			const nextSlot = isSolved ? -1 : steps[0];
+			const answerEl = isSolved ? findFinishAnswerElement(dlgEl) : findAnswerElement(dlgEl, nextSlot);
+
+			if (cfg.highlightGrid) {
+				if (nextSlot >= 0 && board.gridImgs[nextSlot]) {
+					board.gridImgs[nextSlot].classList.add('rp-ps-img-target');
+					board.loneImg.classList.add('rp-ps-img-lone');
+				}
+			}
+
+			if (cfg.highlightAnswer && answerEl) {
+				answerEl.classList.add('rp-ps-answer-next');
+				const textEl = answerEl.querySelector('.answer-text') || answerEl;
+				const badge = document.createElement('span');
+				badge.className = BADGE_CLASS;
+				badge.textContent = isSolved ? '✓ SPRAWDŹ' : '✓ RUCH';
+				textEl.appendChild(badge);
+			}
+
+			if (cfg.moveToTop && answerEl) {
+				const answersContainer = answerEl.parentElement;
+				if (answersContainer) {
+					answersContainer.dataset.rpPsLock = '1';
+					const children = Array.from(answersContainer.children);
+					if (children.some(ch => ch.dataset.rpPsOrigIdx === undefined)) {
+						children.forEach((ch, idx) => { ch.dataset.rpPsOrigIdx = String(idx); });
+					}
+					if (answersContainer.firstChild !== answerEl) {
+						answersContainer.insertBefore(answerEl, answersContainer.firstChild);
+					}
+					renumberAnswerItems(Array.from(answersContainer.children));
+					answersContainer.dataset.rpPsReordered = '1';
+					const scrollWrap = dlgEl.querySelector('.answers-scroll');
+					if (scrollWrap) scrollWrap.scrollTop = 0;
+					const scrollPane = dlgEl.querySelector('.answers-scroll .scroll-pane');
+					if (scrollPane) scrollPane.scrollTop = 0;
+				}
+			}
+
+			if (cfg.showStatus) {
+				const bar = document.createElement('div');
+				bar.className = STATUS_CLASS;
+
+				const info = document.createElement('div');
+				info.className = 'rp-ps-info';
+
+				const title = document.createElement('div');
+				title.className = 'rp-ps-title';
+				title.textContent = steps.length > 0
+					? `Układanka • do końca: ${steps.length} ${steps.length === 1 ? 'ruch' : (steps.length < 5 ? 'ruchy' : 'ruchów')}`
+					: 'Układanka';
+				info.appendChild(title);
+
+				const detail = document.createElement('div');
+				if (steps.length === 0) {
+					detail.className = 'rp-ps-done';
+					detail.textContent = '✓ Wszystko na swoim miejscu!';
+				} else {
+					detail.className = 'rp-ps-next';
+					const numPrefix = answerEl ? `${(answerEl.textContent || '').trim().split('.')[0]}. ` : '';
+					detail.textContent = `Następny: ${numPrefix}${SLOT_LABELS_PL[nextSlot]}`;
+				}
+				info.appendChild(detail);
+				bar.appendChild(info);
+
+				if (cfg.showStepButton && answerEl) {
+					const btn = document.createElement('button');
+					btn.type = 'button';
+					btn.className = 'rp-ps-btn';
+					btn.textContent = isSolved ? 'Sprawdź' : 'Wykonaj ruch';
+					btn.addEventListener('click', (e) => {
+						e.preventDefault();
+						e.stopPropagation();
+						answerEl.click();
+					});
+					bar.appendChild(btn);
+				}
+
+				if (board.centerEl && board.centerEl.parentNode) {
+					board.centerEl.parentNode.insertBefore(bar, board.centerEl.nextSibling);
+				}
+			}
+		} finally {
+			setTimeout(() => { isApplying = false; }, 0);
+		}
+	}
+
+	function scheduleSync() {
+		if (syncScheduled) return;
+		syncScheduled = true;
+		requestAnimationFrame(() => {
+			syncScheduled = false;
+			syncPuzzle();
+		});
+	}
+
+	function attachDialogueObserver() {
+		const dlgEl = document.querySelector('.dialogue-window');
+		if (dlgEl === observedDialogueEl) return;
+		if (dialogueObserver) {
+			dialogueObserver.disconnect();
+			dialogueObserver = null;
+		}
+		observedDialogueEl = dlgEl;
+		if (!dlgEl) return;
+		dialogueObserver = new MutationObserver(() => {
+			if (isApplying) return;
+			scheduleSync();
+		});
+		dialogueObserver.observe(dlgEl, { childList: true, subtree: true });
+		scheduleSync();
+	}
+
+	function startObservers() {
+		const target = document.body || document.documentElement;
+		if (!target) return;
+		const rootObserver = new MutationObserver(() => {
+			if (isApplying) return;
+			attachDialogueObserver();
+		});
+		rootObserver.observe(target, { childList: true, subtree: true });
+		attachDialogueObserver();
+	}
+
+	if (document.body) {
+		startObservers();
+	} else {
+		document.addEventListener('DOMContentLoaded', startObservers, { once: true });
+	}
+
+	function renderSettingsPane(container) {
+		container.innerHTML = '';
+
+		const card = document.createElement('div');
+		card.className = 'rp-card';
+
+		const title = document.createElement('div');
+		title.style.fontWeight = 'bold';
+		title.style.marginBottom = '6px';
+		title.style.color = '#ffd26a';
+		title.textContent = 'Minigra - Układanka z desek (Solver)';
+		card.appendChild(title);
+
+		const desc = document.createElement('div');
+		desc.style.color = '#bdbdbd';
+		desc.style.fontSize = '11px';
+		desc.style.marginBottom = '8px';
+		desc.textContent = 'Rozwiązuje dialogowe układanki 3×3 z samotnym kwadratem (np. świąteczna choinka z desek). Wyznacza optymalny następny ruch na podstawie nazw plików kafelków.';
+		card.appendChild(desc);
+
+		function addCheckbox(key, labelText) {
+			const row = document.createElement('label');
+			row.className = 'rp-check-row';
+
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = !!cfg[key];
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				saveCfg();
+				scheduleSync();
+			});
+
+			const span = document.createElement('span');
+			span.textContent = labelText;
+
+			row.appendChild(cb);
+			row.appendChild(span);
+			card.appendChild(row);
+		}
+
+		addCheckbox('enabled', 'Włącz solver układanki z desek');
+		addCheckbox('highlightAnswer', 'Podświetlaj następną poprawną odpowiedź w dialogu');
+		addCheckbox('moveToTop', 'Przenoś poprawną odpowiedź na samą górę dialogu');
+		addCheckbox('highlightGrid', 'Podświetlaj zamieniane kafelki na siatce 3×3');
+		addCheckbox('showStatus', 'Pokazuj pasek z liczbą ruchów do końca');
+		addCheckbox('showStepButton', 'Pokazuj przycisk „Wykonaj ruch”');
+
+		container.appendChild(card);
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'puzzle-swap-solver',
+			titlePl: 'Minigra - Układanka z desek',
+			titleEn: 'Minigra - Układanka z desek',
+			paneClass: 'rp-pane-puzzle-swap-solver',
+			keywords: ['minigra', 'ukladanka', 'układanka', 'choinka', 'puzzle', 'deski', 'kwadrat', 'solver', 'dodatki', 'addons'],
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
