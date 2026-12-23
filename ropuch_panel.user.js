@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.72
+// @version      1.9.74
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanka z desek.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.72';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.72 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.74';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.74 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -11298,13 +11298,20 @@
 		dragListenersAttached = true;
 
 		const onPick = (e) => {
-			if (!cfg.enabled || !cfg.showFitOnDrag || !currentArrayEl) return;
+			if (!cfg.enabled || !cfg.showFitOnDrag) return;
 			const tile = e.target && e.target.closest ? e.target.closest('#pipes .gameWrapper .array .tile:not(.bl)') : null;
-			if (!tile || !currentArrayEl.contains(tile)) return;
+			if (!tile) return;
+			const arr = tile.closest('.array');
+			if (arr && arr !== currentArrayEl) attachToArray(arr);
+			if (!currentArrayEl || !currentArrayEl.contains(tile)) return;
 			const res = extractPipeFromElement(tile);
 			if (res && res.norm !== 'bl') {
 				heldPipeType = res.norm;
-				renderHeldFitHighlights();
+				if (!lastRenderState) {
+					renderHints();
+				} else {
+					renderHeldFitHighlights();
+				}
 			}
 		};
 
@@ -11312,6 +11319,8 @@
 			if (!heldPipeType) return;
 			heldPipeType = null;
 			renderHeldFitHighlights();
+			// Po upuszczeniu rurki odśwież stan planszy nawet jeśli gra podmieniła tylko klasę CSS
+			setTimeout(scheduleRender, 60);
 		};
 
 		document.addEventListener('pointerdown', onPick, true);
@@ -11339,6 +11348,14 @@
 
 		arrayObserver = new MutationObserver((mutations) => {
 			for (const m of mutations) {
+				if (m.type === 'attributes') {
+					const t = m.target;
+					if (t && t.nodeType === 1 && !t.closest('.pipes-solver-overlay') && t.matches?.('.tile[id^="pipecell_"]')) {
+						scheduleRender();
+						return;
+					}
+					continue;
+				}
 				for (const node of m.addedNodes) {
 					if (node.nodeType === 1 && !node.classList.contains('pipes-solver-overlay')) {
 						scheduleRender();
@@ -11353,7 +11370,7 @@
 				}
 			}
 		});
-		arrayObserver.observe(arrayEl, { childList: true });
+		arrayObserver.observe(arrayEl, { childList: true, attributes: true, attributeFilter: ['class'], subtree: true });
 		scheduleRender();
 	}
 
@@ -11762,17 +11779,22 @@
 	function saveLocalLearnedEntry(entry) {
 		const nNpc = String(entry.npc || '').trim().toLowerCase();
 		const nAns = String(entry.answer || '').trim().toLowerCase();
+		const lineNum = Math.max(0, Math.min(99, parseInt(entry.line_num, 10) || 0));
 		if (!nAns) return;
-		const exists = localLearned.some(it =>
+		const existing = localLearned.find(it =>
 			String(it.npc || '').trim().toLowerCase() === nNpc &&
 			String(it.answer || '').trim().toLowerCase() === nAns
 		);
-		if (!exists) {
+		if (!existing) {
 			localLearned.push({
 				npc: String(entry.npc || '').trim(),
 				question: String(entry.question || '').trim(),
-				answer: String(entry.answer || '').trim()
+				answer: String(entry.answer || '').trim(),
+				line_num: lineNum
 			});
+			try { localStorage.setItem(LOCAL_LEARNED_KEY, JSON.stringify(localLearned)); } catch (_) {}
+		} else if (!existing.line_num && lineNum > 0) {
+			existing.line_num = lineNum;
 			try { localStorage.setItem(LOCAL_LEARNED_KEY, JSON.stringify(localLearned)); } catch (_) {}
 		}
 	}
@@ -11802,6 +11824,7 @@
 						npc: entry.npc || '',
 						question: entry.question || '',
 						answer: entry.answer || '',
+						line_num: parseInt(entry.line_num, 10) || 0,
 						nick
 					})
 				});
@@ -11927,10 +11950,14 @@
 	function attachDialogueProposeButtons(answersEl, items) {
 		if (!cfg.useCommunityDb || !answersEl) return;
 		const ctx = getDialogueContext(answersEl);
-		for (const li of items) {
+		for (let i = 0; i < items.length; i++) {
+			const li = items[i];
 			if (!li.classList.contains('line_option') || isBoldDialogueAnswer(li)) continue;
 			if (li.querySelector('.rpqn-propose-btn')) continue;
-			const answerRaw = (li.querySelector('.answer-text')?.textContent || '').replace(/^\s*\d+\.\s*/, '').trim();
+			const rawText = (li.querySelector('.answer-text')?.textContent || '').trim();
+			const numMatch = rawText.match(/^(\d+)\./);
+			const optionNumber = numMatch ? (parseInt(numMatch[1], 10) || (i + 1)) : (i + 1);
+			const answerRaw = rawText.replace(/^\s*\d+\.\s*/, '').trim();
 			if (answerRaw.length < 2) continue;
 
 			const btn = document.createElement('button');
@@ -11948,7 +11975,7 @@
 				btn.dataset.sent = '1';
 				btn.textContent = '✓';
 				btn.style.opacity = '1';
-				saveLocalLearnedEntry({ npc: ctx.npc, question: ctx.question, answer: answerRaw });
+				saveLocalLearnedEntry({ npc: ctx.npc, question: ctx.question, answer: answerRaw, line_num: optionNumber });
 				scanDialogueWindows();
 				try {
 					const nick = String(W.Engine?.hero?.d?.nick || W.Engine?.hero?.nick || 'gracz');
@@ -11961,6 +11988,7 @@
 							npc: ctx.npc,
 							question: ctx.question,
 							answer: answerRaw,
+							line_num: optionNumber,
 							nick
 						})
 					});
@@ -12309,17 +12337,19 @@
 			if (localLearned.length) {
 				parts.push(`<div style="color:#7dd3fc;font-weight:bold;margin-bottom:4px;">Zapamiętane lokalnie (+):</div>`);
 				localLearned.forEach((it, idx) => {
+					const numLabel = it.line_num > 0 ? `<span style="color:#9ca3af;">#${parseInt(it.line_num, 10)}</span> ` : '';
 					const npcLabel = it.npc ? `<span style="color:#ffd26a;">${escHtml(it.npc)}</span> → ` : '';
 					const qTitle = it.question ? ` title="${escHtml(it.question)}"` : '';
-					parts.push(`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.06);"${qTitle}><span>${npcLabel}<b>${escHtml(it.answer)}</b></span><button type="button" data-del-local="${idx}" class="rp-btn secondary" style="padding:0 5px;font-size:10px;line-height:15px;" title="Usuń z lokalnych">✕</button></div>`);
+					parts.push(`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.06);"${qTitle}><span>${numLabel}${npcLabel}<b>${escHtml(it.answer)}</b></span><button type="button" data-del-local="${idx}" class="rp-btn secondary" style="padding:0 5px;font-size:10px;line-height:15px;" title="Usuń z lokalnych">✕</button></div>`);
 				});
 			}
 			if (communityCache.items.length) {
 				parts.push(`<div style="color:#8fd48f;font-weight:bold;margin:${localLearned.length ? '8px' : '0'} 0 4px;">Wspólna baza (${QUEST_REGION.toUpperCase()}):</div>`);
 				communityCache.items.forEach((it) => {
+					const numLabel = it.line_num > 0 ? `<span style="color:#9ca3af;">#${parseInt(it.line_num, 10)}</span> ` : '';
 					const npcLabel = it.npc ? `<span style="color:#ffd26a;">${escHtml(it.npc)}</span> → ` : '';
 					const qTitle = it.question ? ` title="${escHtml(it.question)}"` : '';
-					parts.push(`<div style="padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.06);"${qTitle}>${npcLabel}<b>${escHtml(it.answer)}</b></div>`);
+					parts.push(`<div style="padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.06);"${qTitle}>${numLabel}${npcLabel}<b>${escHtml(it.answer)}</b></div>`);
 				});
 			}
 			dbPreview.innerHTML = parts.length ? parts.join('') : '<div style="color:#888;">Brak wpisów w bazie dla tego regionu.</div>';
