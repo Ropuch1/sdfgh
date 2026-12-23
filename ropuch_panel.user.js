@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.75
+// @version      1.9.76
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanka z desek.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.75';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.75 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.76';
+    W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
+    console.info('[RopuchAddons] Panel Dodatków v1.9.76 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -10077,10 +10078,14 @@
             startY = e.clientY;
             origLeft = rect.left;
             origTop = rect.top;
+            if (W.__ROPUCH_PERF_OPT__) {
+                document.addEventListener('mousemove', onMouseMove);
+                document.addEventListener('mouseup', onMouseUp);
+            }
             e.preventDefault();
         });
 
-        document.addEventListener('mousemove', (e) => {
+        const onMouseMove = (e) => {
             if (!dragging) return;
             const nextLeft = Math.max(4, Math.min(window.innerWidth - wnd.offsetWidth - 4, origLeft + (e.clientX - startX)));
             const nextTop = Math.max(4, Math.min(window.innerHeight - wnd.offsetHeight - 4, origTop + (e.clientY - startY)));
@@ -10092,13 +10097,22 @@
                 cfg.posX = nextLeft;
                 cfg.posY = nextTop;
             }
-        });
+        };
 
-        document.addEventListener('mouseup', () => {
+        const onMouseUp = () => {
             if (!dragging) return;
             dragging = false;
+            if (W.__ROPUCH_PERF_OPT__) {
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+            }
             if (savePos) saveCfg();
-        });
+        };
+
+        if (!W.__ROPUCH_PERF_OPT__) {
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+        }
     }
 
     function ensureWidget() {
@@ -11378,11 +11392,26 @@
 		const target = document.body || document.documentElement;
 		if (!target) return;
 
-		const rootObserver = new MutationObserver(() => {
+		let presenceScheduled = false;
+		const checkPipesPresence = () => {
+			if (W.__ROPUCH_PERF_OPT__ && !cfg.enabled && !currentArrayEl) return;
 			const arrayEl = document.querySelector('#pipes .gameWrapper .array');
 			if (arrayEl !== currentArrayEl) {
 				attachToArray(arrayEl);
 			}
+		};
+
+		const rootObserver = new MutationObserver(() => {
+			if (!W.__ROPUCH_PERF_OPT__) {
+				checkPipesPresence();
+				return;
+			}
+			if (presenceScheduled) return;
+			presenceScheduled = true;
+			requestAnimationFrame(() => {
+				presenceScheduled = false;
+				checkPipesPresence();
+			});
 		});
 		rootObserver.observe(target, { childList: true, subtree: true });
 
@@ -12059,6 +12088,9 @@
 
 		dialogueObserver = new MutationObserver((mutations) => {
 			if (isReorderingDialogue) return;
+			if (W.__ROPUCH_PERF_OPT__ && !cfg.prioritizeQuestAnswers && !cfg.useCommunityDb && !String(cfg.customPhrases || '').trim()) {
+				return;
+			}
 			for (const mut of mutations) {
 				const target = mut.target;
 				if (target && target.nodeType === 1 && target.classList.contains('answers') && target.closest('.dialogue-window')) {
@@ -16270,9 +16302,19 @@
 	function startObservers() {
 		const target = document.body || document.documentElement;
 		if (!target) return;
+		let attachScheduled = false;
 		const rootObserver = new MutationObserver(() => {
 			if (isApplying) return;
-			attachDialogueObserver();
+			if (!W.__ROPUCH_PERF_OPT__) {
+				attachDialogueObserver();
+				return;
+			}
+			if (attachScheduled) return;
+			attachScheduled = true;
+			requestAnimationFrame(() => {
+				attachScheduled = false;
+				attachDialogueObserver();
+			});
 		});
 		rootObserver.observe(target, { childList: true, subtree: true });
 		attachDialogueObserver();
