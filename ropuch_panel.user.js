@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.74
+// @version      1.9.75
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanka z desek.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.74';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.74 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.75';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.75 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -12167,9 +12167,18 @@
 		return 'placeholder';
 	}
 
+	function isBlockingUiOpen(E) {
+		if (!E) return true;
+		if (E.dialogue) return true;
+		if (E.battle?.getShow?.() || E.battle?.show) return true;
+		if (E.crafting?.isOpen?.() || E.crafting?.window?.opened) return true;
+		if (E.shop) return true;
+		return false;
+	}
+
 	function goToTrackedQuestTarget() {
 		const E = W.Engine;
-		if (!E || !E.targets || !E.hero || E.dialogue) return false;
+		if (!E || !E.targets || !E.hero || isBlockingUiOpen(E)) return false;
 
 		const arrows = E.targets.check?.();
 		if (!arrows) return false;
