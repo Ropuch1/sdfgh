@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.69
+// @version      1.9.72
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanka z desek.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,8 +28,8 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.69';
-    console.info('[RopuchAddons] Panel Dodatków v1.9.69 aktywny.');
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.72';
+    console.info('[RopuchAddons] Panel Dodatków v1.9.72 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -12112,15 +12112,30 @@
 		return grp > 0 && (Number(npc.d.groupType) === 2 || npcStats.groupHasElite2.has(grp));
 	}
 
+	function isGateNpc(E, npc) {
+		if (!npc) return false;
+		const icon = String(npc.d?.icon || '').toLowerCase();
+		if (icon === 'mas/exit.gif' || icon === 'mas/exit-h64c.gif') return true;
+		// obj/cos.gif bywa w Margonem także używane przez obiekty questowe (np. Pantry),
+		// więc nie traktujemy go w ciemno jako przejścia.
+		if (icon && icon !== 'obj/cos.gif' && typeof E.npcs?.isGateUrl === 'function' && E.npcs.isGateUrl(icon)) {
+			return true;
+		}
+		if (!icon && typeof npc.isGateNpc === 'function' && npc.isGateNpc()) return true;
+		return false;
+	}
+
 	function classifyQuestTarget(E, npcStats, x, y) {
 		const npcsAt = findNpcsAt(npcStats, x, y);
 		if (cfg.avoidElite2 && npcsAt.some(npc => isNpcElite2(npcStats, npc))) {
 			return 'elite2';
 		}
-		const hasNpc = npcsAt.length > 0 || Boolean(E.npcs?.checkNpcPos?.(x, y));
+		const hasGateNpc = npcsAt.some(npc => isGateNpc(E, npc));
+		const hasRegularNpc = npcsAt.some(npc => !isGateNpc(E, npc));
+		const hasUnknownNpc = npcsAt.length === 0 && Boolean(E.npcs?.checkNpcPos?.(x, y));
 		const hasItem = Boolean(E.map?.groundItems?.getGroundItemOnPosition?.(x, y)?.length);
-		if (hasNpc || hasItem) return 'entity';
-		if (E.map?.gateways?.getGtwAtPosition?.(x, y)) return 'gateway';
+		if (hasRegularNpc || hasUnknownNpc || hasItem) return 'entity';
+		if (hasGateNpc || E.map?.gateways?.getGtwAtPosition?.(x, y)) return 'gateway';
 		return 'placeholder';
 	}
 
@@ -12137,6 +12152,8 @@
 
 		let bestEntityPos = null;
 		let bestEntityDist = Infinity;
+		let bestPlaceholderPos = null;
+		let bestPlaceholderDist = Infinity;
 		let bestGatewayPos = null;
 		let bestGatewayDist = Infinity;
 		let bestAnyPos = null;
@@ -12165,6 +12182,9 @@
 			if (kind === 'entity' && dist < bestEntityDist) {
 				bestEntityDist = dist;
 				bestEntityPos = { x, y };
+			} else if (kind === 'placeholder' && dist < bestPlaceholderDist) {
+				bestPlaceholderDist = dist;
+				bestPlaceholderPos = { x, y };
 			} else if (kind === 'gateway' && dist < bestGatewayDist) {
 				bestGatewayDist = dist;
 				bestGatewayPos = { x, y };
@@ -12172,7 +12192,7 @@
 		}
 
 		const targetPos = cfg.preferLocalTargets
-			? (bestEntityPos || bestGatewayPos || bestAnyPos)
+			? (bestEntityPos || bestPlaceholderPos || bestGatewayPos || bestAnyPos)
 			: bestAnyPos;
 		if (!targetPos) return false;
 		E.hero.autoGoTo(targetPos);
