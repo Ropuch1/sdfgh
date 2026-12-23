@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.76
+// @version      1.9.122
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanka z desek.
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.76';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.122';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.76 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.122 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -132,21 +132,468 @@
         try { localStorage.setItem(MIGRATION_KEY, '1'); } catch (_) {}
     })();
 
+    const PANEL_CATEGORIES = [
+        { id: 'chat', label: 'Czat i Lootlog', ids: ['ll-chat'] },
+        { id: 'eq', label: 'Ekwipunek i walka', ids: ['tp-boss-icons', 'npc-frame', 'salvage-autofiller', 'bonus-guard', 'shop-hotkeys'] },
+        { id: 'map', label: 'Questy i mapy', ids: ['quest-navigation', 'where-quests', 'fog-light', 'map-ll-timer'] },
+        { id: 'cal', label: 'Kalendarz', ids: ['calendar-good-deeds', 'reminder-widget'] },
+        { id: 'ui', label: 'Wygląd', ids: ['custom-css'] },
+        { id: 'minigames', label: 'Minigry', defaultCollapsed: true, ids: ['hydraulik', 'hidden-object', 'memo-solver', 'saper-solver', 'mastermind-solver', 'puzzle-swap-solver'] },
+        { id: 'other', label: 'Inne', ids: [] }
+    ];
+    const PANEL_COLLAPSED_KEY = 'rp_panel_collapsed_cats_v1';
+
+    let panelCollapsed = {};
+    try {
+        const raw = JSON.parse(localStorage.getItem(PANEL_COLLAPSED_KEY) || 'null');
+        if (raw && typeof raw === 'object') panelCollapsed = raw;
+        else PANEL_CATEGORIES.forEach(c => { if (c.defaultCollapsed) panelCollapsed[c.id] = true; });
+    } catch (_) {
+        PANEL_CATEGORIES.forEach(c => { if (c.defaultCollapsed) panelCollapsed[c.id] = true; });
+    }
+
+    function savePanelCollapsed() {
+        try { localStorage.setItem(PANEL_COLLAPSED_KEY, JSON.stringify(panelCollapsed)); } catch (_) {}
+    }
+
+    function getCategoryForAddon(addonId) {
+        for (let i = 0; i < PANEL_CATEGORIES.length; i++) {
+            if (PANEL_CATEGORIES[i].ids.indexOf(addonId) !== -1) return PANEL_CATEGORIES[i];
+        }
+        return PANEL_CATEGORIES[PANEL_CATEGORIES.length - 1];
+    }
+
     const addons = [];
-    const entryById = new Map(); // id -> { addon, menuItem, paneEl, mounted }
+    const entryById = new Map(); // id -> { addon, navBtn, paneEl, mounted, catId, catLabel }
+    const catGroups = new Map(); // catId -> { groupEl, listEl, headEl, countEl }
     let injected = false;
     let activeAddonId = null;
-    let refs = null; // { itemsList, rightScrollPane, heroOpts, customGroup, amtEl }
+    let refs = null; // { rootEl, navEl, addonsTab, addonsConfigEl, sidebarNav, contentEl, titleEl, catEl, searchEl }
 
     function injectUnifiedThemeStyles() {
         if (document.getElementById('rp-unified-settings-css')) return;
         const st = document.createElement('style');
         st.id = 'rp-unified-settings-css';
         st.textContent = `
-            /* Wspólny, natywny styl Margonem NI dla wszystkich zakładek w sekcji Dodatki */
+            /* Zakładka "Dodatki Ropucha" w górnym pasku natywnego okna Ustawień (1:1 styl Margonem NI) */
+            .settings-window .cards-header-wrapper {
+                display: flex !important;
+            }
+            .settings-window .cards-header-wrapper .card {
+                flex: 1 1 0 !important;
+                min-width: 0 !important;
+            }
+            .settings-window .rp-addons-config {
+                position: absolute !important;
+                top: 37px !important;
+                bottom: 0 !important;
+                left: -2px !important;
+                right: -2px !important;
+                z-index: 5;
+                display: none;
+                background: transparent;
+                overflow: visible;
+                color: #bebebe;
+                font-family: Arial, Tahoma, sans-serif;
+                box-sizing: content-box;
+            }
+            .settings-window .rp-addons-config.active {
+                display: block !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-inner {
+                position: static;
+                width: 528px;
+                height: 100%;
+                box-sizing: content-box;
+            }
+            .settings-window .rp-addons-config .rp-pro-sidebar {
+                position: absolute !important;
+                top: 0 !important;
+                bottom: 15px !important;
+                left: -9px !important;
+                right: 327px !important;
+                width: auto !important;
+                display: block !important;
+                border: none !important;
+                background: transparent !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-sidebar > .left-column-background {
+                position: absolute !important;
+                top: 0 !important;
+                right: 0 !important;
+                bottom: 0 !important;
+                left: 0 !important;
+                z-index: 0 !important;
+                pointer-events: none !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-search-wrap {
+                position: absolute !important;
+                top: 0 !important;
+                left: 10px !important;
+                right: 10px !important;
+                z-index: 1 !important;
+                padding: 0 !important;
+                border: none !important;
+                background: transparent !important;
+                box-sizing: content-box !important;
+                display: block !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-search-wrap .search-in-left-column {
+                position: relative !important;
+                top: 0 !important;
+                left: 0 !important;
+                right: 0 !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-list-frame {
+                position: absolute !important;
+                top: 30px !important;
+                bottom: 2px !important;
+                left: 10px !important;
+                right: 10px !important;
+                z-index: 1 !important;
+                border: 1px solid rgb(128, 128, 128) !important;
+                background: #2e2d2c !important;
+                overflow-y: auto !important;
+                overflow-x: hidden !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-cat.native-cat .group-header {
+                position: relative !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-cat.native-cat .group-header .label {
+                position: absolute !important;
+                top: 6px !important;
+                left: 9px !important;
+                right: 44px !important;
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+                white-space: nowrap !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-cat.native-cat .group-header .amount {
+                position: absolute !important;
+                top: 6px !important;
+                right: 27px !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-cat.native-cat .group-header .direction {
+                position: absolute !important;
+                top: 9px !important;
+                right: 6px !important;
+                box-sizing: content-box !important;
+            }
+            /* Checkboxy stanu przy każdym dodatku na lewej liście */
+            .settings-window .rp-pro-nav .rp-nav-item {
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                gap: 6px !important;
+                padding: 0 6px 0 8px !important;
+                box-sizing: border-box !important;
+                cursor: pointer !important;
+            }
+            .settings-window .rp-pro-nav .rp-nav-item .name,
+            .settings-window .rp-pro-nav .rp-nav-item .rp-nav-label {
+                flex: 1 1 auto !important;
+                min-width: 0 !important;
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+                white-space: nowrap !important;
+                position: static !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                text-align: left !important;
+            }
+            .settings-window .rp-pro-nav input.rp-nav-cb {
+                -webkit-appearance: none !important;
+                appearance: none !important;
+                flex: 0 0 13px !important;
+                width: 13px !important;
+                height: 13px !important;
+                min-width: 13px !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                background: #171717 !important;
+                border: 1px solid #6e6e6e !important;
+                border-radius: 2px !important;
+                cursor: pointer !important;
+                position: relative !important;
+            }
+            .settings-window .rp-pro-nav input.rp-nav-cb:hover {
+                border-color: #9e9e9e !important;
+            }
+            .settings-window .rp-pro-nav input.rp-nav-cb:checked {
+                background: #1d2a16 !important;
+                border-color: #4e9a2e !important;
+            }
+            .settings-window .rp-pro-nav input.rp-nav-cb:checked::after {
+                content: '' !important;
+                position: absolute !important;
+                left: 3px !important;
+                top: 0px !important;
+                width: 4px !important;
+                height: 8px !important;
+                border: solid #6ce82c !important;
+                border-width: 0 2px 2px 0 !important;
+                transform: rotate(42deg) !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-bottom-bar {
+                position: absolute !important;
+                height: 42px !important;
+                bottom: -25px !important;
+                left: -9px !important;
+                right: -10px !important;
+                z-index: 2 !important;
+                box-sizing: content-box !important;
+                pointer-events: auto !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-sidebar-ver {
+                position: relative !important;
+                z-index: 2 !important;
+                height: 40px !important;
+                padding: 0 12px !important;
+                border: none !important;
+                background: transparent !important;
+                display: flex !important;
+                align-items: center !important;
+                justify-content: space-between !important;
+                box-sizing: border-box !important;
+                color: #cac094 !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-main {
+                position: absolute !important;
+                top: 0 !important;
+                bottom: 17px !important;
+                left: 200px !important;
+                right: -10px !important;
+                border: none !important;
+                background: transparent !important;
+                display: block !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-main > .right-column-background {
+                position: absolute !important;
+                top: 0 !important;
+                right: 0 !important;
+                bottom: 0 !important;
+                left: 0 !important;
+                z-index: 0 !important;
+                pointer-events: none !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-addons-config .rp-pro-content {
+                position: absolute !important;
+                top: 0 !important;
+                right: 10px !important;
+                bottom: 0 !important;
+                left: 10px !important;
+                z-index: 1 !important;
+                margin: 0 !important;
+                padding: 0 0 12px 0 !important;
+                box-sizing: content-box !important;
+            }
+            .settings-window .rp-pro-list-frame {
+                display: flex;
+                flex-direction: column;
+                flex: 1;
+                min-height: 0;
+                overflow-y: auto;
+            }
+            .settings-window .rp-pro-sidebar {
+                width: 192px;
+                flex-shrink: 0;
+                display: flex;
+                flex-direction: column;
+                min-height: 0;
+            }
+            .settings-window .rp-pro-search-wrap {
+                padding: 4px;
+                flex-shrink: 0;
+                display: flex;
+                align-items: center;
+                gap: 4px;
+            }
+            .settings-window .rp-pro-search {
+                flex: 1;
+                min-width: 0;
+                background: #1f1e1d;
+                border: 1px solid #6b6865;
+                border-radius: 0;
+                color: #f0ece6;
+                font-family: inherit;
+                font-size: 11.5px;
+                padding: 3px 6px;
+                outline: none;
+                height: 22px;
+            }
+            .settings-window .rp-pro-search:focus {
+                border-color: #9e9b97;
+            }
+            .settings-window .rp-pro-nav {
+                flex: 1;
+                min-height: 0;
+                padding: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 0;
+            }
+            .settings-window .rp-pro-list-frame::-webkit-scrollbar,
+            .settings-window .rp-pro-content::-webkit-scrollbar {
+                width: 8px;
+            }
+            .settings-window .rp-pro-list-frame::-webkit-scrollbar-track,
+            .settings-window .rp-pro-content::-webkit-scrollbar-track {
+                background: #2b2522;
+            }
+            .settings-window .rp-pro-list-frame::-webkit-scrollbar-thumb,
+            .settings-window .rp-pro-content::-webkit-scrollbar-thumb {
+                background: #6c6966;
+                border: 1px solid #3a3735;
+            }
+            .settings-window .rp-pro-cat-head {
+                width: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 5px 7px 5px 9px;
+                background: linear-gradient(180deg, #6b6a68 0%, #52514f 100%);
+                border: none;
+                border-top: 1px solid #8a8885;
+                border-bottom: 1px solid #2b2a29;
+                color: #ffffff;
+                font-family: inherit;
+                font-size: 11.5px;
+                font-weight: 400;
+                letter-spacing: 0;
+                text-transform: none;
+                cursor: pointer;
+                border-radius: 0;
+                text-align: left;
+                text-shadow: 0 1px 1px #000;
+            }
+            .settings-window .rp-pro-cat-head:hover {
+                background: linear-gradient(180deg, #787775 0%, #5e5d5b 100%);
+            }
+            .settings-window .rp-pro-cat-right {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                flex-shrink: 0;
+            }
+            .settings-window .rp-pro-cat-arrow {
+                display: inline-block;
+                font-size: 10px;
+                line-height: 1;
+                opacity: 0.95;
+                transition: transform 0.12s ease;
+            }
+            .settings-window .rp-pro-cat.collapsed .rp-pro-cat-arrow {
+                transform: rotate(180deg);
+            }
+            .settings-window .rp-pro-cat-count {
+                font-size: 11.5px;
+                color: #ffffff;
+                font-weight: 400;
+            }
+            .settings-window .rp-addons-config .rp-pro-cat.native-cat .group-list {
+                display: none;
+            }
+            .settings-window .rp-addons-config .rp-pro-cat.native-cat:not(.collapsed) .group-list {
+                display: block;
+            }
+            .settings-window .rp-pro-cat-list {
+                display: flex;
+                flex-direction: column;
+                gap: 0;
+                margin-top: 0;
+            }
+            .settings-window .rp-pro-cat.collapsed .rp-pro-cat-list {
+                display: none;
+            }
+            .settings-window .rp-pro-nav-btn {
+                width: 100%;
+                text-align: left;
+                padding: 5px 10px;
+                border: none;
+                border-bottom: 1px solid #4b4949;
+                border-radius: 0;
+                background: #363534;
+                color: #a8a4a0;
+                font-family: inherit;
+                font-size: 11.5px;
+                font-weight: 400;
+                cursor: pointer;
+                transition: background 0.08s ease, color 0.08s ease;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .settings-window .rp-pro-nav-btn:hover {
+                background: #202020;
+                color: #d4d4d4;
+            }
+            .settings-window .rp-pro-nav-btn.active {
+                background: #000000;
+                color: #ffffff;
+                font-weight: 600;
+            }
+            .settings-window .rp-pro-sidebar-ver {
+                padding: 5px 7px;
+                border-top: 1px solid #5c5956;
+                background: #2b2928;
+                font-size: 10px;
+                color: #b5b0aa;
+                font-weight: 600;
+                flex-shrink: 0;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 6px;
+            }
+            .settings-window .rp-pro-main {
+                flex: 1;
+                min-width: 0;
+                min-height: 0;
+                display: flex;
+                flex-direction: column;
+                border: 1px solid #808080;
+                background: #241612;
+            }
+            .settings-window .rp-pro-main-head {
+                display: none;
+                padding: 7px 12px 6px 12px;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+                background: rgba(0, 0, 0, 0.18);
+                align-items: baseline;
+                justify-content: space-between;
+                gap: 8px;
+                flex-shrink: 0;
+            }
+            .settings-window .rp-pro-main-title {
+                font-size: 12.5px;
+                font-weight: 700;
+                color: #f3eadb;
+            }
+            .settings-window .rp-pro-main-cat {
+                font-size: 10.5px;
+                font-weight: 600;
+                color: #b5a58d;
+            }
+            .settings-window .rp-pro-content {
+                flex: 1;
+                min-height: 0;
+                padding: 2px 4px 12px 4px;
+                overflow-y: auto;
+            }
+
+            /* Wspólny, natywny styl Margonem NI (1:1 z Game settings) */
             .rp-addon-pane {
-                padding: 6px 10px 18px 10px;
-                color: #dcdcdc;
+                padding: 0;
+                color: #bebebe;
                 font-family: Arial, Tahoma, sans-serif;
                 font-size: 12px;
                 line-height: 1.4;
@@ -155,16 +602,36 @@
             .rp-addon-pane * {
                 box-sizing: border-box;
             }
-            .rp-addon-pane .rp-card {
-                background: rgba(0, 0, 0, 0.28);
-                border: 1px solid rgba(255, 255, 255, 0.1);
-                border-radius: 4px;
-                padding: 8px 10px;
-                margin: 6px 0 12px 0;
+            .rp-addon-pane .opt-header,
+            .rp-addon-pane .interface-element-header-3 {
+                font-size: 11px !important;
+                font-weight: 700 !important;
+                text-transform: none !important;
+                letter-spacing: 0 !important;
+                text-align: center !important;
+                color: #ffffff !important;
+                margin: 4px 0 2px 0 !important;
+                padding: 2px 10px !important;
+                border: 1px solid #8c8c8c !important;
+                border-radius: 0 !important;
+                background: #5a5a5a !important;
+                text-shadow: 0 1px 1px #000 !important;
+            }
+            .rp-addon-pane .opt-header:first-child,
+            .rp-addon-pane .interface-element-header-3:first-child {
+                margin-top: 2px !important;
+            }
+            .rp-addon-pane .rp-card,
+            .rp-addon-pane .tpbi-card {
+                background: transparent !important;
+                border: none !important;
+                border-radius: 0 !important;
+                padding: 3px 6px 6px 6px !important;
+                margin: 0 0 4px 0 !important;
             }
             .rp-addon-pane .rp-sep {
                 height: 1px;
-                background: rgba(255, 255, 255, 0.08);
+                background: rgba(255, 255, 255, 0.09);
                 margin: 6px 0;
             }
             .rp-addon-pane .rp-row {
@@ -187,8 +654,8 @@
                 min-width: 15px !important;
                 margin: 0 !important;
                 padding: 0 !important;
-                background: linear-gradient(180deg, #2d2d2d 0%, #1d1d1d 100%) !important;
-                border: 1px solid #666666 !important;
+                background: linear-gradient(180deg, #2d2621 0%, #1c1612 100%) !important;
+                border: 1px solid #66584a !important;
                 border-radius: 2px !important;
                 box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65) !important;
                 cursor: pointer !important;
@@ -200,7 +667,11 @@
                 vertical-align: middle !important;
             }
             .rp-addon-pane input[type="checkbox"]:hover {
-                border-color: #8c8c8c !important;
+                border-color: #8f7e6c !important;
+            }
+            .rp-addon-pane input[type="checkbox"]:checked {
+                border-color: #66584a !important;
+                background: linear-gradient(180deg, #2d2621 0%, #1c1612 100%) !important;
             }
             .rp-addon-pane input[type="checkbox"]:checked::after {
                 content: '' !important;
@@ -225,7 +696,7 @@
                 padding: 3px 0;
                 cursor: pointer;
                 user-select: none;
-                color: #dcdcdc !important;
+                color: #d8ccb8 !important;
             }
             .rp-addon-pane .rp-check-row:hover,
             .rp-addon-pane label.lls-row:hover,
@@ -239,13 +710,13 @@
             .rp-addon-pane select,
             .rp-addon-pane .rp-input,
             .rp-addon-pane .rp-select {
-                background: #141414 !important;
-                border: 1px solid #525252 !important;
-                color: #f0f0f0 !important;
+                background: #14100d !important;
+                border: 1px solid #524437 !important;
+                color: #f0e6d6 !important;
                 border-radius: 3px !important;
                 padding: 4px 7px !important;
                 font-family: Arial, Tahoma, sans-serif !important;
-                font-size: 12px !important;
+                font-size: 11.5px !important;
                 outline: none !important;
             }
             .rp-addon-pane input[type="text"]:focus,
@@ -260,8 +731,8 @@
                 width: 28px !important;
                 height: 24px !important;
                 padding: 1px 2px !important;
-                background: #141414 !important;
-                border: 1px solid #525252 !important;
+                background: #14100d !important;
+                border: 1px solid #524437 !important;
                 border-radius: 3px !important;
                 cursor: pointer !important;
             }
@@ -271,27 +742,33 @@
                 margin: 0 !important;
             }
 
-            /* Wspólne przyciski (identyczne jak w Kamykach TP) */
-            .rp-addon-pane .rp-btn {
+            /* Wspólne przyciski (natywny styl Margonem NI) */
+            .rp-addon-pane .rp-btn,
+            .rp-addon-pane .tpbi-btn {
                 cursor: pointer;
-                background: linear-gradient(180deg, #2f5e27 0%, #1e3f19 100%);
-                border: 1px solid #4e8c42;
-                color: #e9f7e6;
-                border-radius: 3px;
-                padding: 4px 9px;
-                font-size: 11px;
-                font-weight: 600;
+                background: linear-gradient(180deg, #2f5e27 0%, #1e3f19 100%) !important;
+                border: 1px solid #4e8c42 !important;
+                color: #e9f7e6 !important;
+                border-radius: 3px !important;
+                padding: 4px 9px !important;
+                font-size: 11px !important;
+                font-weight: 600 !important;
             }
-            .rp-addon-pane .rp-btn:hover { filter: brightness(1.15); }
-            .rp-addon-pane .rp-btn.secondary {
-                background: linear-gradient(180deg, #3a3a3a 0%, #242424 100%);
-                border-color: #666;
-                color: #ddd;
+            .rp-addon-pane .rp-btn:hover,
+            .rp-addon-pane .tpbi-btn:hover {
+                filter: brightness(1.15) !important;
             }
-            .rp-addon-pane .rp-btn.danger {
-                background: linear-gradient(180deg, #6d2222 0%, #461414 100%);
-                border-color: #a33a3a;
-                color: #ffdada;
+            .rp-addon-pane .rp-btn.secondary,
+            .rp-addon-pane .tpbi-btn.secondary {
+                background: linear-gradient(180deg, #3c342e 0%, #26201c 100%) !important;
+                border-color: #66584a !important;
+                color: #e5d8c5 !important;
+            }
+            .rp-addon-pane .rp-btn.danger,
+            .rp-addon-pane .tpbi-btn.danger {
+                background: linear-gradient(180deg, #6d2222 0%, #461414 100%) !important;
+                border-color: #a33a3a !important;
+                color: #ffdada !important;
             }
 
             /* Układ specyficzny dla zakładki LL na czacie */
@@ -306,7 +783,7 @@
                 justify-content: space-between;
                 gap: 8px;
                 padding: 3px 0;
-                color: #dcdcdc;
+                color: #cbd5e1;
             }
             .rp-pane-ll input[type="text"] { width: 120px; }
             .rp-pane-ll input[type="number"] { width: 58px; }
@@ -325,7 +802,7 @@
                 font-size: 11px;
             }
             .rp-pane-ll .lls-hint {
-                color: #9a9a9a;
+                color: #94a3b8;
                 font-size: 10.5px;
                 margin-top: 6px;
                 line-height: 1.35;
@@ -338,9 +815,9 @@
                 gap: 6px;
             }
             .rp-pane-npc .rp-rule-box {
-                background: rgba(255, 255, 255, 0.04);
-                border: 1px solid rgba(255, 255, 255, 0.1);
-                border-radius: 3px;
+                background: rgba(0, 0, 0, 0.45);
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                border-radius: 5px;
                 padding: 7px 8px;
                 display: flex;
                 flex-direction: column;
@@ -353,7 +830,7 @@
             }
             .rp-pane-npc .rp-rule-name {
                 font-weight: 600;
-                color: #f1f1f1;
+                color: #f1f5f9;
                 flex: 1;
                 word-break: break-word;
             }
@@ -363,13 +840,13 @@
                 gap: 8px;
                 flex-wrap: wrap;
                 font-size: 11px;
-                color: #cccccc;
+                color: #cbd5e1;
             }
             .rp-pane-npc .rp-inline-lbl {
                 display: inline-flex;
                 align-items: center;
                 gap: 4px;
-                color: #c8c8c8;
+                color: #cbd5e1;
             }
             .rp-pane-npc .rp-num {
                 width: 48px !important;
@@ -391,16 +868,66 @@
         } catch (_) {}
     }
 
-    function deactivateAllCustomTabs() {
-        activeAddonId = null;
+    function filterSidebar(query) {
         if (!refs) return;
+        const q = String(query || '').trim().toLowerCase();
+        const catCounts = new Map();
         for (const ent of entryById.values()) {
-            ent.menuItem.classList.remove('active');
-            if (ent.paneEl.isConnected) ent.paneEl.style.display = 'none';
+            const kw = ent.addon.keywords || [];
+            const titleL = (ent.addon.titlePl + ' ' + (ent.addon.titleEn || '')).toLowerCase();
+            const match = !q || titleL.includes(q) || kw.some(k => k.includes(q) || q.includes(k));
+            ent.navBtn.style.display = match ? '' : 'none';
+            if (match) catCounts.set(ent.catId, (catCounts.get(ent.catId) || 0) + 1);
         }
-        refs.rightScrollPane.querySelectorAll(':scope > .subgroup-content:not(.rp-addon-pane)').forEach(el => {
-            el.style.display = '';
+        catGroups.forEach((grp, catId) => {
+            const count = catCounts.get(catId) || 0;
+            grp.groupEl.style.display = count > 0 ? '' : 'none';
+            if (grp.countEl) grp.countEl.textContent = String(count);
+            if (q && count > 0) {
+                grp.groupEl.classList.remove('collapsed');
+                grp.groupEl.classList.add('active');
+            } else {
+                const isCol = Boolean(panelCollapsed[catId]);
+                grp.groupEl.classList.toggle('collapsed', isCol);
+                grp.groupEl.classList.toggle('active', !isCol);
+            }
         });
+    }
+
+    function deactivateAddonsTopTab() {
+        if (!refs) return;
+        refs.addonsTab.classList.remove('active');
+        refs.addonsConfigEl.classList.remove('active');
+        refs.addonsConfigEl.style.display = 'none';
+    }
+
+    function activateAddonsTopTab(targetAddonId) {
+        if (!refs) return;
+        refs.navEl.querySelectorAll('.card').forEach(el => {
+            el.classList.toggle('active', el === refs.addonsTab);
+        });
+        const heroOpts = refs.rootEl.querySelector('.hero-options-config');
+        const hotKeys = refs.rootEl.querySelector('.hot-keys-config');
+        if (heroOpts) { heroOpts.classList.remove('active'); heroOpts.style.display = 'none'; }
+        if (hotKeys) { hotKeys.classList.remove('active'); hotKeys.style.display = 'none'; }
+
+        refs.addonsConfigEl.classList.add('active');
+        refs.addonsConfigEl.style.display = '';
+        syncNavChecks();
+
+        const id = targetAddonId || activeAddonId || (addons[0] && addons[0].id);
+        if (id && entryById.has(id)) activateCustomTab(id);
+    }
+
+    function syncNavChecks() {
+        for (const item of entryById.values()) {
+            if (item.navCb && typeof item.addon.getEnabled === 'function') {
+                try {
+                    const next = Boolean(item.addon.getEnabled());
+                    if (item.navCb.checked !== next) item.navCb.checked = next;
+                } catch (_) {}
+            }
+        }
     }
 
     function activateCustomTab(id) {
@@ -408,18 +935,24 @@
         const ent = entryById.get(id);
         if (!ent) return;
 
-        injectUnifiedThemeStyles();
-        refs.itemsList.querySelectorAll('.one-item-on-divide-list').forEach(el => el.classList.remove('active'));
-        ent.menuItem.classList.add('active');
-        refs.customGroup.classList.add('active');
+        for (const item of entryById.values()) {
+            item.navBtn.classList.toggle('active', item === ent);
+            if (item !== ent && item.paneEl.isConnected) item.paneEl.style.display = 'none';
+        }
+        const grp = catGroups.get(ent.catId);
+        if (grp && grp.groupEl.classList.contains('collapsed')) {
+            grp.groupEl.classList.remove('collapsed');
+            grp.groupEl.classList.add('active');
+            panelCollapsed[ent.catId] = false;
+            savePanelCollapsed();
+        }
 
-        refs.rightScrollPane.querySelectorAll(':scope > .subgroup-content').forEach(el => {
-            if (el !== ent.paneEl) el.style.display = 'none';
-        });
-
-        if (!ent.paneEl.isConnected) refs.rightScrollPane.appendChild(ent.paneEl);
+        if (!ent.paneEl.isConnected) refs.contentEl.appendChild(ent.paneEl);
         ent.paneEl.style.display = 'block';
+        if (refs.titleEl) refs.titleEl.textContent = ent.addon.titlePl;
+        if (refs.catEl) refs.catEl.textContent = ent.catLabel;
         activeAddonId = id;
+        refs.contentEl.scrollTop = 0;
 
         if (!ent.mounted && typeof ent.addon.mount === 'function') {
             ent.mounted = true;
@@ -427,14 +960,83 @@
         } else if (typeof ent.addon.onOpen === 'function') {
             try { ent.addon.onOpen(ent.paneEl); } catch (e) { console.error('[RopuchAddons] onOpen error:', id, e); }
         }
+    }
 
-        try {
-            const rightScroll = refs.heroOpts.querySelector('.right-scroll');
-            if (rightScroll && W.$) {
-                W.$(rightScroll).trigger('update');
-                W.$(rightScroll).trigger('scrollTop');
+    function appendAddonItem(addon) {
+        if (!refs || entryById.has(addon.id)) return;
+        const cat = getCategoryForAddon(addon.id);
+        const grp = catGroups.get(cat.id);
+        if (!grp) return;
+
+        let navBtn;
+        if (refs.sampleItem) {
+            navBtn = refs.sampleItem.cloneNode(true);
+            navBtn.classList.remove('active', 'hide');
+            const nameEl = navBtn.querySelector('.name');
+            if (nameEl) nameEl.textContent = addon.titlePl;
+            else {
+                const span = document.createElement('span');
+                span.className = 'rp-nav-label';
+                span.textContent = addon.titlePl;
+                navBtn.textContent = '';
+                navBtn.appendChild(span);
             }
-        } catch (_) {}
+        } else {
+            navBtn = document.createElement('button');
+            navBtn.type = 'button';
+            navBtn.className = 'rp-pro-nav-btn';
+            const span = document.createElement('span');
+            span.className = 'rp-nav-label';
+            span.textContent = addon.titlePl;
+            navBtn.appendChild(span);
+        }
+        navBtn.classList.add('rp-nav-item');
+        navBtn.dataset.tabId = addon.id;
+        navBtn.title = addon.titlePl;
+
+        let navCb = null;
+        if (typeof addon.getEnabled === 'function') {
+            navCb = document.createElement('input');
+            navCb.type = 'checkbox';
+            navCb.className = 'rp-nav-cb';
+            navCb.title = `Włącz / wyłącz: ${addon.titlePl}`;
+            try { navCb.checked = Boolean(addon.getEnabled()); } catch (_) {}
+            navCb.addEventListener('click', (e) => {
+                e.stopPropagation();
+            });
+            navCb.addEventListener('change', (e) => {
+                e.stopPropagation();
+                if (typeof addon.setEnabled === 'function') {
+                    try { addon.setEnabled(navCb.checked); } catch (err) { console.error('[RopuchAddons] setEnabled error:', addon.id, err); }
+                }
+                const cur = entryById.get(addon.id);
+                if (cur && cur.addon.id === activeAddonId && cur.mounted && typeof cur.addon.onOpen === 'function') {
+                    try { cur.addon.onOpen(cur.paneEl); } catch (_) {}
+                }
+                syncNavChecks();
+            });
+            navBtn.appendChild(navCb);
+        }
+
+        const paneEl = document.createElement('div');
+        paneEl.className = `subgroup-content subgroup-${addon.id} rp-addon-pane ${addon.paneClass || ''}`.trim();
+        paneEl.style.display = 'none';
+        paneEl.addEventListener('change', () => {
+            if (navCb && typeof addon.getEnabled === 'function') {
+                setTimeout(() => {
+                    try { navCb.checked = Boolean(addon.getEnabled()); } catch (_) {}
+                }, 0);
+            }
+        });
+
+        entryById.set(addon.id, { addon, navBtn, navCb, paneEl, mounted: false, catId: cat.id, catLabel: cat.label });
+        grp.listEl.appendChild(navBtn);
+
+        navBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            activateCustomTab(addon.id);
+        });
+        filterSidebar(refs.searchEl ? refs.searchEl.value : '');
     }
 
     function tryInjectIntoSettingsWindow() {
@@ -446,110 +1048,176 @@
         const rootEl = $content && $content[0] ? $content[0] : null;
         if (!rootEl) return false;
 
+        const navEl = rootEl.querySelector('.cards-header-wrapper');
+        const sampleCard = navEl ? navEl.querySelector('.card') : null;
         const heroOpts = rootEl.querySelector('.hero-options-config');
-        if (!heroOpts) return false;
+        if (!navEl || !sampleCard || !heroOpts || !heroOpts.parentElement) return false;
 
-        const itemsList = heroOpts.querySelector('.left-column .items-list');
-        const rightScrollPane = heroOpts.querySelector('.right-column .right-scroll .scroll-pane');
-        const sampleGroup = itemsList ? itemsList.querySelector('.divide-list-group') : null;
-        const sampleItem = itemsList ? itemsList.querySelector('.one-item-on-divide-list') : null;
-
-        if (!itemsList || !rightScrollPane || !sampleGroup || !sampleItem) return false;
+        const sampleGroup = heroOpts.querySelector('.left-column .divide-list-group');
+        const sampleItem = heroOpts.querySelector('.left-column .one-item-on-divide-list');
+        const sampleSearch = heroOpts.querySelector('.left-column .search-in-left-column');
 
         injectUnifiedThemeStyles();
 
-        const groupTitle = 'Dodatki';
+        // 1. Trzecia zakładka w górnym pasku okna Ustawień (Game settings | Controls | Dodatki Ropucha)
+        const addonsTab = sampleCard.cloneNode(true);
+        addonsTab.classList.remove('active', 'general-tab', 'controls-tab', 'GENERAL-tab', 'CONTROLS-tab', 'disabled');
+        addonsTab.classList.add('rp-addons-tab');
+        const tabLabel = addonsTab.querySelector('.label');
+        if (tabLabel) tabLabel.textContent = 'Dodatki Ropucha';
+        else addonsTab.textContent = 'Dodatki Ropucha';
+        navEl.appendChild(addonsTab);
 
-        const customGroup = sampleGroup.cloneNode(false);
-        customGroup.className = 'divide-list-group group-id-ROPUCH_ADDONS active';
-        customGroup.setAttribute('group-id', 'ROPUCH_ADDONS');
+        // 2. Kontener zbudowany 1:1 na natywnych klasach Margonem NI (bez beżowych przerw)
+        const addonsConfigEl = document.createElement('div');
+        addonsConfigEl.className = 'rp-addons-config section tabs-content-option';
+        addonsConfigEl.innerHTML = `
+            <div class="rp-pro-inner left-grouped-list-and-right-description-window hide-right-header hide-left-header">
+                <div class="rp-pro-sidebar left-column">
+                    <div class="left-column-background interface-element-middle-1-background-stretch"></div>
+                    <div class="rp-pro-search-wrap"></div>
+                    <div class="rp-pro-list-frame">
+                        <div class="rp-pro-nav"></div>
+                    </div>
+                </div>
+                <div class="rp-pro-main left-grouped-list-right-column right-column">
+                    <div class="right-column-background interface-element-middle-1-background-stretch"></div>
+                    <div class="rp-pro-main-head">
+                        <span class="rp-pro-main-title">Dodatki Ropucha</span>
+                        <span class="rp-pro-main-cat"></span>
+                    </div>
+                    <div class="rp-pro-content"></div>
+                </div>
+                <div class="rp-pro-bottom-bar left-grouped-list-right-column-bottom-row-panel bottom-row-panel">
+                    <div class="interface-element-bottom-bar-background-stretch"></div>
+                    <div class="rp-pro-sidebar-ver">
+                        <span>Ropuch Panel v${W.__ROPUCH_SETTINGS_HOST_VERSION__ || ''}</span>
+                    </div>
+                </div>
+            </div>
+        `;
+        rootEl.appendChild(addonsConfigEl);
 
-        const customHeader = sampleGroup.querySelector('.group-header').cloneNode(true);
-        const lbl = customHeader.querySelector('.label');
-        if (lbl) lbl.textContent = groupTitle;
-        const amtEl = customHeader.querySelector('.amount');
-        if (amtEl) amtEl.textContent = String(addons.length);
-
-        const customList = document.createElement('div');
-        customList.className = 'group-list';
-
-        refs = { itemsList, rightScrollPane, heroOpts, customGroup, customList, sampleItem, amtEl };
-
-        function appendAddonItem(addon) {
-            if (entryById.has(addon.id)) return;
-            const menuItem = sampleItem.cloneNode(true);
-            menuItem.classList.remove('active', 'hide');
-            menuItem.dataset.tabId = addon.id;
-            menuItem.setAttribute('subgroup-id', addon.id);
-            const itemNameEl = menuItem.querySelector('.name');
-            if (itemNameEl) itemNameEl.textContent = addon.titlePl;
-
-            const paneEl = document.createElement('div');
-            paneEl.className = `subgroup-content subgroup-${addon.id} rp-addon-pane ${addon.paneClass || ''}`.trim();
-            paneEl.style.display = 'none';
-
-            entryById.set(addon.id, { addon, menuItem, paneEl, mounted: false });
-            customList.appendChild(menuItem);
-
-            menuItem.addEventListener('click', (e) => {
-                e.stopPropagation();
-                activateCustomTab(addon.id);
+        // Klonujemy prawdziwy pasek wyszukiwania z gry (z natywną lupką i stylami NI)
+        const searchWrap = addonsConfigEl.querySelector('.rp-pro-search-wrap');
+        let nativeSearchInput = null;
+        if (sampleSearch && searchWrap) {
+            const clonedSearch = sampleSearch.cloneNode(true);
+            nativeSearchInput = clonedSearch.querySelector('input');
+            if (nativeSearchInput) {
+                nativeSearchInput.value = '';
+                nativeSearchInput.placeholder = 'Search';
+                nativeSearchInput.addEventListener('input', (e) => {
+                    filterSidebar(e.currentTarget.value);
+                });
+            }
+            const clearBtn = clonedSearch.querySelector('.clear-btn, .x-btn');
+            if (clearBtn) {
+                clearBtn.addEventListener('click', () => {
+                    setTimeout(() => {
+                        if (nativeSearchInput) nativeSearchInput.value = '';
+                        filterSidebar('');
+                    }, 10);
+                });
+            }
+            searchWrap.appendChild(clonedSearch);
+        } else if (searchWrap) {
+            nativeSearchInput = document.createElement('input');
+            nativeSearchInput.type = 'text';
+            nativeSearchInput.className = 'rp-pro-search';
+            nativeSearchInput.placeholder = 'Search';
+            nativeSearchInput.autocomplete = 'off';
+            nativeSearchInput.addEventListener('input', (e) => {
+                filterSidebar(e.currentTarget.value);
             });
-            if (amtEl) amtEl.textContent = String(entryById.size);
+            searchWrap.appendChild(nativeSearchInput);
         }
 
-        refs.appendAddonItem = appendAddonItem;
-        addons.forEach(appendAddonItem);
+        const sidebarNav = addonsConfigEl.querySelector('.rp-pro-nav');
+        const contentEl = addonsConfigEl.querySelector('.rp-pro-content');
+        const titleEl = addonsConfigEl.querySelector('.rp-pro-main-title');
+        const catEl = addonsConfigEl.querySelector('.rp-pro-main-cat');
+        const searchEl = nativeSearchInput;
 
-        customGroup.appendChild(customHeader);
-        customGroup.appendChild(customList);
-        itemsList.appendChild(customGroup);
-        setTimeout(notifyScroll, 0);
-        setTimeout(notifyScroll, 120);
+        catGroups.clear();
+        PANEL_CATEGORIES.forEach(cat => {
+            let groupEl, headEl, listEl, countEl;
+            if (sampleGroup) {
+                groupEl = sampleGroup.cloneNode(false);
+                groupEl.className = 'divide-list-group rp-pro-cat native-cat' + (panelCollapsed[cat.id] ? ' collapsed' : ' active');
+                headEl = sampleGroup.querySelector('.group-header').cloneNode(true);
+                const lblEl = headEl.querySelector('.label');
+                if (lblEl) lblEl.textContent = cat.label;
+                countEl = headEl.querySelector('.amount');
+                if (countEl) countEl.textContent = '0';
+                listEl = document.createElement('div');
+                listEl.className = 'group-list';
+            } else {
+                groupEl = document.createElement('div');
+                groupEl.className = 'rp-pro-cat' + (panelCollapsed[cat.id] ? ' collapsed' : '');
+                headEl = document.createElement('button');
+                headEl.type = 'button';
+                headEl.className = 'rp-pro-cat-head';
+                headEl.innerHTML = `<span>${cat.label}</span><span class="rp-pro-cat-right"><span class="rp-pro-cat-count">0</span><span class="rp-pro-cat-arrow">&#9650;</span></span>`;
+                countEl = headEl.querySelector('.rp-pro-cat-count');
+                listEl = document.createElement('div');
+                listEl.className = 'rp-pro-cat-list';
+            }
+            groupEl.style.display = 'none';
 
-        customHeader.addEventListener('click', () => {
-            customGroup.classList.toggle('active');
-            notifyScroll();
+            headEl.addEventListener('click', () => {
+                const nowCollapsed = !groupEl.classList.contains('collapsed');
+                groupEl.classList.toggle('collapsed', nowCollapsed);
+                groupEl.classList.toggle('active', !nowCollapsed);
+                panelCollapsed[cat.id] = nowCollapsed;
+                savePanelCollapsed();
+            });
+
+            groupEl.appendChild(headEl);
+            groupEl.appendChild(listEl);
+            sidebarNav.appendChild(groupEl);
+            catGroups.set(cat.id, { groupEl, listEl, headEl, countEl });
         });
 
-        itemsList.addEventListener('click', (e) => {
-            const clickedItem = e.target.closest('.one-item-on-divide-list');
-            if (!clickedItem) return;
-            const isOurs = Array.from(entryById.values()).some(ent => ent.menuItem === clickedItem);
-            if (!isOurs) {
-                deactivateAllCustomTabs();
-                setTimeout(notifyScroll, 0);
-            }
-        }, true);
+        refs = { rootEl, navEl, addonsTab, addonsConfigEl, sidebarNav, contentEl, titleEl, catEl, searchEl, sampleItem };
+        addons.forEach(appendAddonItem);
 
-        const searchInput = heroOpts.querySelector('.search-in-left-column input');
-        if (searchInput) {
-            const filterOurMenu = () => {
-                const q = (searchInput.value || '').trim().toLowerCase();
-                let visibleCount = 0;
-                for (const ent of entryById.values()) {
-                    const kw = ent.addon.keywords || [];
-                    const titleL = (ent.addon.titlePl + ' ' + (ent.addon.titleEn || '')).toLowerCase();
-                    const match = !q || titleL.includes(q) || kw.some(k => k.includes(q) || q.includes(k));
-                    ent.menuItem.classList.toggle('hide', !match);
-                    if (match) visibleCount++;
-                }
-                customGroup.classList.toggle('hide', visibleCount === 0);
-                if (amtEl) amtEl.textContent = String(visibleCount);
-            };
-            searchInput.addEventListener('keyup', filterOurMenu);
-            const clearBtn = heroOpts.querySelector('.search-in-left-column .clear-btn, .search-in-left-column .x-btn');
-            if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(filterOurMenu, 20));
-        }
+        addonsTab.addEventListener('click', (e) => {
+            e.stopPropagation();
+            activateAddonsTopTab();
+        });
+
+        navEl.addEventListener('click', (e) => {
+            const clickedCard = e.target.closest('.card');
+            if (!clickedCard || clickedCard === addonsTab) return;
+            deactivateAddonsTopTab();
+            const cls = (clickedCard.className || '').toLowerCase();
+            const heroEl = rootEl.querySelector('.hero-options-config');
+            const hotEl = rootEl.querySelector('.hot-keys-config');
+            const isGeneral = cls.includes('general-tab');
+            const isControls = cls.includes('controls-tab');
+            navEl.querySelectorAll('.card').forEach(c => {
+                if (c !== addonsTab) c.classList.toggle('active', c === clickedCard);
+            });
+            if (heroEl) {
+                heroEl.style.display = isGeneral ? '' : 'none';
+                heroEl.classList.toggle('active', isGeneral);
+            }
+            if (hotEl) {
+                hotEl.style.display = isControls ? '' : 'none';
+                hotEl.classList.toggle('active', isControls);
+            }
+            setTimeout(notifyScroll, 0);
+        }, true);
 
         if (typeof eng.settings.open === 'function' && !eng.settings.open.__rpWrapped) {
             const origOpen = eng.settings.open.bind(eng.settings);
             const wrappedOpen = function (...args) {
                 const res = origOpen(...args);
                 setTimeout(notifyScroll, 40);
-                if (activeAddonId) {
+                if (addonsTab.classList.contains('active') && activeAddonId) {
                     const ent = entryById.get(activeAddonId);
-                    if (ent && ent.menuItem.classList.contains('active') && typeof ent.addon.onOpen === 'function') {
+                    if (ent && typeof ent.addon.onOpen === 'function') {
                         try { ent.addon.onOpen(ent.paneEl); } catch (_) {}
                     }
                 }
@@ -564,6 +1232,7 @@
     }
 
     function openTab(id) {
+        if (W.__ROPUCH_ACCESS_BLOCKED__) return;
         const eng = W.Engine;
         if (!eng || !eng.settings) return;
         try {
@@ -577,10 +1246,10 @@
             try { eng.settings.open?.(); } catch (__) {}
         }
         if (tryInjectIntoSettingsWindow()) {
-            activateCustomTab(id);
+            activateAddonsTopTab(id);
         } else {
             setTimeout(() => {
-                if (tryInjectIntoSettingsWindow()) activateCustomTab(id);
+                if (tryInjectIntoSettingsWindow()) activateAddonsTopTab(id);
             }, 100);
         }
     }
@@ -589,13 +1258,11 @@
         registerAddon(addon) {
             if (W.__ROPUCH_ACCESS_BLOCKED__) return;
             addons.push(addon);
-            if (injected && refs && typeof refs.appendAddonItem === 'function') {
-                refs.appendAddonItem(addon);
-                notifyScroll();
-            }
+            if (injected) appendAddonItem(addon);
         },
         openTab,
-        notifyScroll
+        notifyScroll,
+        syncNavChecks
     };
 
     const ACCESS_API_URL = 'https://rzabboard.cytr.us/klany/api/ropuch_access.php';
@@ -604,7 +1271,7 @@
     function applyAccessBlock(reason) {
         W.__ROPUCH_ACCESS_BLOCKED__ = true;
         addons.length = 0;
-        document.querySelectorAll('.rp-addons-group, .rp-addon-pane, #rp-reminder-root, .rp-reminder-floating').forEach(el => el.remove());
+        document.querySelectorAll('.rp-addons-group, .rp-addons-tab, .rp-addons-config, .rp-addon-pane, #rp-reminder-root, .rp-reminder-floating').forEach(el => el.remove());
         console.warn('[RopuchAddons] Dostęp zablokowany dla tego konta.', reason || '');
     }
 
@@ -2415,6 +3082,8 @@
             titleEn: 'Lootlog Chat',
             paneClass: 'rp-pane-ll',
             keywords: ['ll', 'lootlog', 'czat', 'chat', 'klan', 'heros', 'podswietl', 'ide', 'dodatki', 'addons'],
+            getEnabled: () => Boolean(settings.enabled),
+            setEnabled: (v) => applySetting('enabled', Boolean(v)),
             mount: (container) => renderIntoSettingsPane(container),
             onOpen: (container) => renderIntoSettingsPane(container)
         });
@@ -2957,6 +3626,11 @@
     }
 
     function tick() {
+        if (document.hidden) return;
+        if (!settings.enabled && !settings.dockWindowInTab) {
+            if (llObserver) { llObserver.disconnect(); llObserver = null; observedEl = null; }
+            return;
+        }
         tickCount++;
         try { checkHeroRelog(); } catch (e) {}
         let chatReady = false;
@@ -3059,7 +3733,15 @@
         iconScale: 31,        // Powiększenie w px wewnątrz slotu 32x32 (24..44)
         cooldownPos: 'br',    // 'br' | 'tr' | 'tl' | 'bl' | 'hide' | 'default'
         cooldownAllTps: false, // Mały cooldown w rogu też na pozostałych kamykach
-        clickEqToEdit: true    // Klik w kamyk w EQ (gdy ta zakładka jest otwarta) = wczytaj do edytora
+        clickEqToEdit: true,   // Klik w kamyk w EQ (gdy ta zakładka jest otwarta) = wczytaj do edytora
+        tooltipBossIcon: false, // Podgląd grafiki bossa/potwora z reguły wewnątrz dymku kamyka TP
+        lootlogTimers: false,    // Timer respawnu z Lootloga (window.lootlogGameClientApi) po grafice
+        lootlogTimerAuthor: false, // Pokaż w dymku nick z Lootloga (ostatnio zbity przez: nick | timer)
+        lootlogTimerModeE2: 'min', // 'min' | 'max' — tryb odliczania wyłącznie dla Elit II (E2)
+        dimCooldownTps: false,     // Lekko wyszarz KCS-y, gdy są na cooldownie (nie da się użyć)
+        readyFrameTps: false,          // Delikatna ramka dla KCS-ów gotowych do użycia
+        readyFrameOnlyCooldown: true,  // Tylko kamyki z cooldownem (timelimit), bez zwykłych zwojów
+        readyFrameColor: '#4ade80'     // Kolor ramki gotowego KCS-a (domyślnie delikatna zieleń)
     };
 
     // Pełna oficjalna baza 151 bossów (11 Tytanów, 10 Kolosów, 108 Elit II z forum Margonem + 22 Herosów)
@@ -3342,10 +4024,20 @@
         if (raw != null && raw !== true && raw !== false) {
             const m = String(raw).trim().match(/^(\d+),(-?\d+),(-?\d+)(?:,(.*))?$/);
             if (m) {
+                let hasCooldown = false;
+                if (statStr) {
+                    hasCooldown = /(?:^|;)timelimit=([1-9]\d*)/.test(statStr);
+                } else {
+                    try {
+                        const tl = item.getTimelimitStat?.() || item._cachedStats?.timelimit;
+                        hasCooldown = Boolean(tl && /^([1-9]\d*)/.test(String(tl)));
+                    } catch (_) {}
+                }
                 info = {
                     kind,
                     mapId: m[1],
-                    mapName: (m[4] || '').trim()
+                    mapName: (m[4] || '').trim(),
+                    hasCooldown
                 };
             }
         }
@@ -3369,11 +4061,11 @@
 
     function computeLabelFontSize(text, isOverlayBoth) {
         const len = String(text || '').trim().length;
-        if (isOverlayBoth) return len <= 5 ? '8px' : '7px';
-        if (len <= 3) return '11px';
-        if (len <= 5) return '9.5px';
-        if (len <= 8) return '8.5px';
-        return '7.5px';
+        if (isOverlayBoth) return len <= 5 ? '7.2px' : '6.5px';
+        if (len <= 3) return '10px';
+        if (len <= 5) return '8px';
+        if (len <= 8) return '7.2px';
+        return '6.8px';
     }
 
     function findMatchingRule(tpInfo) {
@@ -3461,6 +4153,103 @@
                 z-index: 3 !important;
             }
 
+            /* Podgląd grafiki bossa/potwora z reguły wewnątrz dymku kamyka TP */
+            .tip-wrapper.tpbi-has-tip-boss {
+                min-width: 300px !important;
+                max-width: none !important;
+            }
+            .tip-wrapper.tpbi-has-tip-boss > .content {
+                position: relative !important;
+                box-sizing: border-box !important;
+                width: 100% !important;
+            }
+            .tip-wrapper.tpbi-has-tip-boss > .content > .item-tip-section:not(.s-9) {
+                padding-right: 72px !important;
+                box-sizing: border-box !important;
+            }
+            .tip-wrapper.tpbi-has-tip-boss .tpbi-tip-boss {
+                position: absolute !important;
+                right: 10px !important;
+                top: 56% !important;
+                transform: translateY(-50%) !important;
+                max-width: 58px !important;
+                max-height: 60px !important;
+                width: auto !important;
+                height: auto !important;
+                object-fit: contain !important;
+                pointer-events: none !important;
+                user-select: none !important;
+                z-index: 2 !important;
+                filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.85)) !important;
+                image-rendering: auto !important;
+            }
+            /* Nie nakładaj małego timera ani ramki gotowości na miniaturkę w środku dymku */
+            html body .tip-wrapper .item > span.tpbi-ll-badge {
+                display: none !important;
+            }
+            html body .tip-wrapper .item.tpbi-ready-frame::after {
+                content: none !important;
+            }
+
+            /* Timer respawnu z Lootloga u góry slotu KCS-a i w dymku */
+            html body .item.tp-boss-replaced {
+                overflow: hidden !important;
+            }
+            html body .item > span.tpbi-ll-badge {
+                position: absolute !important;
+                top: 0 !important;
+                left: 0 !important;
+                right: 0 !important;
+                z-index: 20 !important;
+                padding: 0 !important;
+                font-family: Arial, Tahoma, sans-serif !important;
+                font-size: 9px !important;
+                font-weight: 800 !important;
+                line-height: 9px !important;
+                letter-spacing: -0.3px !important;
+                text-align: center !important;
+                background: transparent !important;
+                border: none !important;
+                border-radius: 0 !important;
+                text-shadow:
+                    -1px -1px 0 #000,
+                     1px -1px 0 #000,
+                    -1px  1px 0 #000,
+                     1px  1px 0 #000,
+                     0   -1px 0 #000,
+                     0    1px 0 #000,
+                    -1px  0   0 #000,
+                     1px  0   0 #000,
+                     0    1px 3px rgba(0, 0, 0, 0.95) !important;
+                pointer-events: none !important;
+                user-select: none !important;
+                white-space: nowrap !important;
+                overflow: hidden !important;
+            }
+            .tpbi-ll-badge.tpbi-ll-wait,
+            .tpbi-ll-tip-row.tpbi-ll-wait {
+                color: #ffffff !important;
+            }
+            .tpbi-ll-badge.tpbi-ll-window,
+            .tpbi-ll-tip-row.tpbi-ll-window {
+                color: #f5a623 !important;
+            }
+            .tpbi-ll-badge.tpbi-ll-expired,
+            .tpbi-ll-tip-row.tpbi-ll-expired {
+                color: #ff5b5b !important;
+            }
+            .tip-wrapper .tpbi-ll-tip-row {
+                display: block !important;
+                margin: 2px 0 3px 0 !important;
+                padding: 2px 6px 3px 6px !important;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+                font-size: 10px !important;
+                font-weight: 700 !important;
+                line-height: 13px !important;
+                text-align: center !important;
+                text-shadow: 0 1px 2px #000 !important;
+            }
+
             /* Mały cooldown w rogu slotu */
             html body .item.tp-cd-hide > .cooldown {
                 display: none !important;
@@ -3526,6 +4315,29 @@
             .item.tp-boss-replaced.tp-style-silhouette > img.tp-boss-icon {
                 filter: grayscale(0.75) brightness(0.68) contrast(1.18) drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
                 opacity: 0.92;
+            }
+
+            /* Wyszarzenie KCS-a na cooldownie oraz delikatna ramka gotowego KCS-a (czysty CSS — 0% CPU) */
+            html body .item.tpbi-cd-dim:has(> .cooldown:not(:empty)) > canvas.canvas-icon,
+            html body .item.tpbi-cd-dim.tp-boss-replaced:has(> .cooldown:not(:empty)) > img.tp-boss-icon,
+            html body .item.tpbi-cd-dim.tp-boss-replaced.tp-style-vivid:has(> .cooldown:not(:empty)) > img.tp-boss-icon,
+            html body .item.tpbi-cd-dim.tp-boss-replaced.tp-style-pixel:has(> .cooldown:not(:empty)) > img.tp-boss-icon,
+            html body .item.tpbi-cd-dim.tp-boss-replaced.tp-style-normal:has(> .cooldown:not(:empty)) > img.tp-boss-icon,
+            html body .item.tpbi-cd-dim.tp-boss-replaced.tp-style-dimmed:has(> .cooldown:not(:empty)) > img.tp-boss-icon,
+            html body .item.tpbi-cd-dim.tp-boss-replaced.tp-style-silhouette:has(> .cooldown:not(:empty)) > img.tp-boss-icon {
+                filter: grayscale(100%) brightness(0.6) !important;
+                opacity: 0.68 !important;
+            }
+            html body .item.tpbi-ready-frame:not(:has(> .cooldown:not(:empty)))::after {
+                content: '' !important;
+                position: absolute !important;
+                inset: 0 !important;
+                pointer-events: none !important;
+                z-index: 4 !important;
+                border-radius: 1px !important;
+                box-shadow:
+                    inset 0 0 0 1px color-mix(in srgb, var(--tpbi-ready-color, #4ade80) 82%, transparent),
+                    inset 0 0 5px color-mix(in srgb, var(--tpbi-ready-color, #4ade80) 32%, transparent) !important;
             }
 
             /* Panel w Settings */
@@ -3778,6 +4590,15 @@
         const offset = Math.round((32 - size) / 2);
         document.documentElement.style.setProperty('--tp-boss-icon-size', size + 'px');
         document.documentElement.style.setProperty('--tp-boss-icon-offset', (size > 32 ? Math.max(-2, offset) : offset) + 'px');
+        document.documentElement.style.setProperty('--tpbi-ready-color', cfg.readyFrameColor || '#4ade80');
+    }
+
+    function applyStateOverlayClasses(el, isTeleport, hasCooldown) {
+        if (!el) return;
+        const wantDim = Boolean(isTeleport && cfg.dimCooldownTps && hasCooldown);
+        const wantReady = Boolean(isTeleport && cfg.readyFrameTps && (!cfg.readyFrameOnlyCooldown || hasCooldown));
+        if (el.classList.contains('tpbi-cd-dim') !== wantDim) el.classList.toggle('tpbi-cd-dim', wantDim);
+        if (el.classList.contains('tpbi-ready-frame') !== wantReady) el.classList.toggle('tpbi-ready-frame', wantReady);
     }
 
     // =========================================================================
@@ -3869,17 +4690,24 @@
         const tpInfo = extractTeleportInfo(item);
         // Szybkie wyjście dla przedmiotów niebędących teleportami (zero operacji DOM!)
         if (!tpInfo) {
-            if (item.$ && item.$[0] && item.$[0].__tpbiSig) cleanDomItemElement(item.$[0], false);
+            if (item.$ && item.$[0]) {
+                if (item.$[0].__tpbiSig) cleanDomItemElement(item.$[0], false);
+                applyStateOverlayClasses(item.$[0], false, false);
+            }
             return;
         }
 
         const rule = findMatchingRule(tpInfo);
+        const ruleAny = rulesByMapId.get(String(tpInfo.mapId)) || null;
         const fullUrl = rule ? resolveIconUrl(rule.icon) : '';
         const keepCd = Boolean(cfg.cooldownAllTps);
+        const hasCd = Boolean(tpInfo.hasCooldown);
 
         if (item.$ && item.$[0]) {
             if (rule) decorateDomItemElement(item.$[0], fullUrl, rule);
             else cleanDomItemElement(item.$[0], keepCd);
+            applyStateOverlayClasses(item.$[0], true, hasCd);
+            updateLlBadgeOnElement(item.$[0], ruleAny);
         }
 
         try {
@@ -3890,6 +4718,8 @@
                     if (!el) continue;
                     if (rule) decorateDomItemElement(el, fullUrl, rule);
                     else cleanDomItemElement(el, keepCd);
+                    applyStateOverlayClasses(el, true, hasCd);
+                    updateLlBadgeOnElement(el, ruleAny);
                 }
             }
         } catch (_) {}
@@ -4091,6 +4921,47 @@
                 <label class="tpbi-check-row" style="margin-top:4px;">
                     <input type="checkbox" id="tpbi-chk-click-eq" ${cfg.clickEqToEdit ? 'checked' : ''}>
                     <span>Kliknięcie kamyka w EQ otwiera go w edytorze (tylko gdy to okno jest otwarte — kamyk się wtedy nie użyje)</span>
+                </label>
+
+                <label class="tpbi-check-row" style="margin-top:4px;">
+                    <input type="checkbox" id="tpbi-chk-tooltip-boss" ${cfg.tooltipBossIcon ? 'checked' : ''}>
+                    <span>Pokaż grafikę potwora/bossa z reguły wewnątrz dymku kamienia</span>
+                </label>
+
+                <label class="tpbi-check-row" style="margin-top:4px;">
+                    <input type="checkbox" id="tpbi-chk-ll-timers" ${cfg.lootlogTimers ? 'checked' : ''}>
+                    <span>Pokaż timer z Lootloga na kamykach TP i w dymku (dopasowanie po grafice)</span>
+                </label>
+
+                <label class="tpbi-check-row" style="margin-top:4px;">
+                    <input type="checkbox" id="tpbi-chk-ll-author" ${cfg.lootlogTimerAuthor ? 'checked' : ''}>
+                    <span>Pokaż w dymku „ostatnio zbity przez: nick | timer” (z Lootloga)</span>
+                </label>
+
+                <div class="tpbi-row" style="margin-top:4px;">
+                    <span style="font-size:11px;color:#ccc;">Licz do (E2):</span>
+                    <select class="tpbi-select" id="tpbi-sel-ll-e2-mode">
+                        <option value="min" ${cfg.lootlogTimerModeE2 !== 'max' ? 'selected' : ''}>Min</option>
+                        <option value="max" ${cfg.lootlogTimerModeE2 === 'max' ? 'selected' : ''}>Max</option>
+                    </select>
+                </div>
+
+                <label class="tpbi-check-row" style="margin-top:4px;">
+                    <input type="checkbox" id="tpbi-chk-cd-dim" ${cfg.dimCooldownTps ? 'checked' : ''}>
+                    <span>Lekko wyszarz KCS-y na cooldownie (niegotowe do użycia)</span>
+                </label>
+
+                <div class="tpbi-row" style="margin-top:4px;gap:8px;flex-wrap:nowrap;align-items:center;">
+                    <label class="tpbi-check-row" style="margin:0;flex:1;min-width:0;">
+                        <input type="checkbox" id="tpbi-chk-ready-frame" ${cfg.readyFrameTps ? 'checked' : ''}>
+                        <span>Delikatna ramka dla KCS-ów gotowych do użycia</span>
+                    </label>
+                    <input type="color" id="tpbi-inp-ready-color" class="rp-color" value="${cfg.readyFrameColor || '#4ade80'}" title="Kolor ramki gotowego KCS-a" style="flex:0 0 auto;">
+                </div>
+
+                <label class="tpbi-check-row" style="margin:2px 0 0 22px;">
+                    <input type="checkbox" id="tpbi-chk-ready-cd-only" ${cfg.readyFrameOnlyCooldown !== false ? 'checked' : ''}>
+                    <span>Tylko dla kamyków z czasem cooldownu (bez zwykłych zwojów)</span>
                 </label>
 
                 <div class="tpbi-row" style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(255,255,255,0.08);">
@@ -4636,6 +5507,36 @@
         bindCheck('#tpbi-chk-enabled', 'enabled');
         bindCheck('#tpbi-chk-cd-all', 'cooldownAllTps');
         bindCheck('#tpbi-chk-click-eq', 'clickEqToEdit');
+        bindCheck('#tpbi-chk-tooltip-boss', 'tooltipBossIcon');
+        paneEl.querySelector('#tpbi-chk-tooltip-boss')?.addEventListener('change', (ev) => {
+            if (!ev.currentTarget.checked) clearTooltipBossPreview(true);
+        });
+        bindCheck('#tpbi-chk-ll-timers', 'lootlogTimers');
+        bindCheck('#tpbi-chk-ll-author', 'lootlogTimerAuthor');
+        paneEl.querySelector('#tpbi-chk-ll-timers')?.addEventListener('change', (ev) => {
+            if (ev.currentTarget.checked) {
+                initLootlogTimerBridge();
+                refreshAllItems();
+            } else {
+                disableLootlogTimerUi();
+            }
+        });
+        paneEl.querySelector('#tpbi-chk-ll-author')?.addEventListener('change', () => {
+            tickLlTimers();
+        });
+        paneEl.querySelector('#tpbi-sel-ll-e2-mode')?.addEventListener('change', (ev) => {
+            cfg.lootlogTimerModeE2 = ev.currentTarget.value === 'max' ? 'max' : 'min';
+            saveCfg();
+            tickLlTimers();
+        });
+        bindCheck('#tpbi-chk-cd-dim', 'dimCooldownTps');
+        bindCheck('#tpbi-chk-ready-frame', 'readyFrameTps');
+        bindCheck('#tpbi-chk-ready-cd-only', 'readyFrameOnlyCooldown');
+        paneEl.querySelector('#tpbi-inp-ready-color')?.addEventListener('input', (ev) => {
+            cfg.readyFrameColor = ev.currentTarget.value || '#4ade80';
+            saveCfg();
+            updateDynamicCssVars();
+        });
 
         // Szybkie masowe ustawienie trybu na wszystkich zapisanych kamykach
         paneEl.querySelectorAll('.tpbi-bulk-mode').forEach(btn => {
@@ -5027,6 +5928,521 @@
         });
     }
 
+    // Podgląd grafiki bossa/potwora z reguły + timer z Lootloga wewnątrz natywnego dymku kamyka TP
+    let activeTipBossUrl = '';
+    let activeTipRule = null;
+    let tipBossTimer = null;
+
+    // =========================================================================
+    // LOOTLOG GAME CLIENT API v2 (ZERO HTTP, ZERO WS, ZERO POLLINGU W TLE)
+    // =========================================================================
+    const llTimersByGuild = new Map();
+    const llBySubpath = new Map();
+    const llByBase = new Map();
+    const llBadgeEls = new Set();
+    const llTipRowEls = new Set();
+    let llSubscribed = false;
+    let llUnsubscribe = null;
+    let llWaitTimer = null;
+    let llTickTimer = null;
+    let llWorldCached = '';
+
+    function getLlWorld() {
+        if (llWorldCached) return llWorldCached;
+        try {
+            const w = uw.Engine?.worldConfig?.getWorldName?.();
+            if (w) {
+                llWorldCached = String(w).trim().toLowerCase();
+                return llWorldCached;
+            }
+        } catch (_) {}
+        try {
+            const host = String(location.hostname || '').split('.')[0];
+            if (host && host !== 'www') return host.toLowerCase();
+        } catch (_) {}
+        return '';
+    }
+
+    function llIconKeys(rawIcon) {
+        const s = String(rawIcon || '').trim().split(/[?#]/)[0].toLowerCase().replace(/\\/g, '/');
+        if (!s) return { subpath: '', base: '' };
+        let subpath = '';
+        const npcIdx = s.indexOf('/obrazki/npc/');
+        if (npcIdx !== -1) {
+            subpath = s.slice(npcIdx + '/obrazki/npc/'.length).replace(/^\/+/, '');
+        } else {
+            subpath = s.replace(/^\/+/, '');
+        }
+        const parts = subpath.split('/');
+        const base = parts[parts.length - 1] || '';
+        return { subpath, base };
+    }
+
+    function rebuildLlTimerIndex() {
+        llBySubpath.clear();
+        llByBase.clear();
+        llTimersByGuild.forEach(list => {
+            if (!Array.isArray(list)) return;
+            for (let i = 0; i < list.length; i++) {
+                const t = list[i];
+                if (!t || !t.npc || !t.npc.icon) continue;
+                const minMs = Date.parse(t.minSpawnTime);
+                const maxMs = Date.parse(t.maxSpawnTime);
+                if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) continue;
+                const { subpath, base } = llIconKeys(t.npc.icon);
+                const memberName = (t.member && t.member.name)
+                    || (Array.isArray(t.members) && t.members[0] && t.members[0].name)
+                    || '';
+                const entry = { minMs, maxMs, name: t.npc.name || '', type: String(t.npc.type || '').toUpperCase(), guildId: t.guildId || '', memberName: String(memberName || '').trim() };
+                if (subpath) {
+                    if (!llBySubpath.has(subpath)) llBySubpath.set(subpath, []);
+                    llBySubpath.get(subpath).push(entry);
+                }
+                if (base) {
+                    if (!llByBase.has(base)) llByBase.set(base, []);
+                    llByBase.get(base).push(entry);
+                }
+            }
+        });
+    }
+
+    function findBestLlTimer(rule, now) {
+        if (!rule || !rule.icon) return null;
+        const { subpath, base } = llIconKeys(rule.icon);
+        const list = (subpath && llBySubpath.get(subpath)) || (base && llByBase.get(base)) || null;
+        if (!list || !list.length) return null;
+
+        let bestWindow = null;
+        let bestUpcoming = null;
+        let bestExpired = null;
+
+        for (let i = 0; i < list.length; i++) {
+            const t = list[i];
+            if (now >= t.minMs && now <= t.maxMs) {
+                if (!bestWindow || t.maxMs < bestWindow.maxMs) bestWindow = t;
+            } else if (now < t.minMs) {
+                if (!bestUpcoming || t.minMs < bestUpcoming.minMs) bestUpcoming = t;
+            } else {
+                if (!bestExpired || t.maxMs > bestExpired.maxMs) bestExpired = t;
+            }
+        }
+        return bestWindow || bestUpcoming || bestExpired || null;
+    }
+
+    function formatLlShort(diffSec) {
+        const abs = Math.max(0, Math.floor(Math.abs(diffSec)));
+        const h = Math.floor(abs / 3600);
+        const m = Math.floor((abs % 3600) / 60);
+        const s = abs % 60;
+        if (h > 0) return `${h}h${String(m).padStart(2, '0')}`;
+        return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    function formatLlLong(diffSec) {
+        const abs = Math.max(0, Math.floor(Math.abs(diffSec)));
+        const h = Math.floor(abs / 3600);
+        const m = Math.floor((abs % 3600) / 60);
+        const s = abs % 60;
+        if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+        return `${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+    }
+
+    function describeLlTimer(timer, now) {
+        if (!timer) return null;
+        let state, short, timeLong;
+        if (now < timer.minMs) {
+            const isE2 = timer.type === 'ELITE2' || timer.type === 'E2';
+            const targetMs = (isE2 && cfg.lootlogTimerModeE2 === 'max') ? timer.maxMs : timer.minMs;
+            const sec = (targetMs - now) / 1000;
+            state = 'wait';
+            short = formatLlShort(sec);
+            timeLong = formatLlLong(sec);
+        } else if (now <= timer.maxMs) {
+            const sec = (timer.maxMs - now) / 1000;
+            state = 'window';
+            short = formatLlShort(sec);
+            timeLong = formatLlLong(sec);
+        } else {
+            const sec = (now - timer.maxMs) / 1000;
+            state = 'expired';
+            short = `-${formatLlShort(sec)}`;
+            timeLong = `-${formatLlLong(sec)}`;
+        }
+        const tip = (cfg.lootlogTimerAuthor && timer.memberName)
+            ? `ostatnio zbity przez: ${timer.memberName} | ${timeLong}`
+            : timeLong;
+        return { state, short, tip };
+    }
+
+    function applyLlStateClass(el, state) {
+        el.classList.remove('tpbi-ll-wait', 'tpbi-ll-window', 'tpbi-ll-expired');
+        if (state) el.classList.add('tpbi-ll-' + state);
+    }
+
+    function updateLlBadgeOnElement(el, rule) {
+        if (!el) return;
+        const existing = el.querySelector(':scope > span.tpbi-ll-badge');
+        if (!cfg.lootlogTimers || !rule || !rule.icon) {
+            if (existing) {
+                llBadgeEls.delete(existing);
+                existing.remove();
+            }
+            return;
+        }
+        const info = describeLlTimer(findBestLlTimer(rule, Date.now()), Date.now());
+        if (!info) {
+            if (existing) {
+                llBadgeEls.delete(existing);
+                existing.remove();
+            }
+            return;
+        }
+        let badge = existing;
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'tpbi-ll-badge';
+            el.appendChild(badge);
+        }
+        badge.__tpbiRule = rule;
+        if (badge.textContent !== info.short) badge.textContent = info.short;
+        applyLlStateClass(badge, info.state);
+        llBadgeEls.add(badge);
+        ensureLlTickRunning();
+    }
+
+    function updateLlTipRowInWrap(wrap, rule) {
+        if (!wrap) return;
+        const contentEl = wrap.querySelector(':scope > .content');
+        if (!contentEl) return;
+        const existing = contentEl.querySelector('.tpbi-ll-tip-row');
+        if (!cfg.lootlogTimers || !rule || !rule.icon) {
+            if (existing) {
+                llTipRowEls.delete(existing);
+                existing.remove();
+            }
+            return;
+        }
+        const info = describeLlTimer(findBestLlTimer(rule, Date.now()), Date.now());
+        if (!info) {
+            if (existing) {
+                llTipRowEls.delete(existing);
+                existing.remove();
+            }
+            return;
+        }
+        let row = existing;
+        if (!row) {
+            row = document.createElement('div');
+            row.className = 'tpbi-ll-tip-row';
+            const itemHead = contentEl.querySelector('.item-head');
+            if (itemHead && itemHead.nextSibling) contentEl.insertBefore(row, itemHead.nextSibling);
+            else if (itemHead) itemHead.after(row);
+            else contentEl.prepend(row);
+        }
+        row.__tpbiRule = rule;
+        if (row.textContent !== info.tip) row.textContent = info.tip;
+        applyLlStateClass(row, info.state);
+        llTipRowEls.add(row);
+        ensureLlTickRunning();
+    }
+
+    function tickLlTimers() {
+        if (!cfg.lootlogTimers) {
+            disableLootlogTimerUi();
+            return;
+        }
+        const now = Date.now();
+        let activeCount = 0;
+
+        llBadgeEls.forEach(badge => {
+            if (!badge.isConnected || !badge.__tpbiRule) {
+                llBadgeEls.delete(badge);
+                return;
+            }
+            const info = describeLlTimer(findBestLlTimer(badge.__tpbiRule, now), now);
+            if (!info) {
+                llBadgeEls.delete(badge);
+                badge.remove();
+                return;
+            }
+            activeCount++;
+            if (badge.textContent !== info.short) badge.textContent = info.short;
+            applyLlStateClass(badge, info.state);
+        });
+
+        llTipRowEls.forEach(row => {
+            if (!row.isConnected || !row.__tpbiRule) {
+                llTipRowEls.delete(row);
+                return;
+            }
+            const info = describeLlTimer(findBestLlTimer(row.__tpbiRule, now), now);
+            if (!info) {
+                llTipRowEls.delete(row);
+                row.remove();
+                return;
+            }
+            activeCount++;
+            if (row.textContent !== info.tip) row.textContent = info.tip;
+            applyLlStateClass(row, info.state);
+        });
+
+        if (activeCount === 0) stopLlTick();
+    }
+
+    function ensureLlTickRunning() {
+        if (llTickTimer || !cfg.lootlogTimers) return;
+        llTickTimer = setInterval(tickLlTimers, 1000);
+    }
+
+    function stopLlTick() {
+        if (llTickTimer) {
+            clearInterval(llTickTimer);
+            llTickTimer = null;
+        }
+    }
+
+    function disableLootlogTimerUi() {
+        stopLlTick();
+        llBadgeEls.forEach(badge => {
+            if (badge.isConnected) badge.remove();
+        });
+        llBadgeEls.clear();
+        llTipRowEls.forEach(row => {
+            if (row.isConnected) row.remove();
+        });
+        llTipRowEls.clear();
+    }
+
+    function attachLootlogApi(api) {
+        if (llSubscribed || !api || api.apiVersion !== 2) return;
+        llSubscribed = true;
+
+        const world = getLlWorld();
+        if (world && typeof api.getTimers === 'function') {
+            try {
+                const initial = api.getTimers({ world });
+                llTimersByGuild.clear();
+                if (Array.isArray(initial)) {
+                    for (let i = 0; i < initial.length; i++) {
+                        const t = initial[i];
+                        const gid = t && t.guildId ? String(t.guildId) : '_default';
+                        if (!llTimersByGuild.has(gid)) llTimersByGuild.set(gid, []);
+                        llTimersByGuild.get(gid).push(t);
+                    }
+                    rebuildLlTimerIndex();
+                }
+            } catch (_) {}
+        }
+
+        if (typeof api.subscribe === 'function') {
+            try {
+                llUnsubscribe = api.subscribe('timers:changed', (event) => {
+                    if (!event || (world && event.world && String(event.world).toLowerCase() !== world)) return;
+                    const gid = event.guildId ? String(event.guildId) : '_default';
+                    if (Array.isArray(event.timers) && event.timers.length) {
+                        llTimersByGuild.set(gid, event.timers);
+                    } else {
+                        llTimersByGuild.delete(gid);
+                    }
+                    rebuildLlTimerIndex();
+                    if (cfg.lootlogTimers) {
+                        refreshAllItems();
+                        tickLlTimers();
+                    }
+                });
+            } catch (_) {}
+        }
+
+        window.addEventListener('pagehide', () => {
+            stopLlTick();
+            if (llWaitTimer) { clearInterval(llWaitTimer); llWaitTimer = null; }
+            if (typeof llUnsubscribe === 'function') {
+                try { llUnsubscribe(); } catch (_) {}
+                llUnsubscribe = null;
+            }
+        }, { once: true });
+
+        if (cfg.lootlogTimers) refreshAllItems();
+    }
+
+    function initLootlogTimerBridge() {
+        if (!cfg.lootlogTimers || llSubscribed) return;
+        if (uw.lootlogGameClientApi && uw.lootlogGameClientApi.apiVersion === 2) {
+            attachLootlogApi(uw.lootlogGameClientApi);
+            return;
+        }
+        if (llWaitTimer) return;
+        const deadline = Date.now() + 30000;
+        llWaitTimer = setInterval(() => {
+            if (!cfg.lootlogTimers) {
+                clearInterval(llWaitTimer);
+                llWaitTimer = null;
+                return;
+            }
+            const api = uw.lootlogGameClientApi;
+            if (api && api.apiVersion === 2) {
+                clearInterval(llWaitTimer);
+                llWaitTimer = null;
+                attachLootlogApi(api);
+            } else if (Date.now() >= deadline) {
+                clearInterval(llWaitTimer);
+                llWaitTimer = null;
+            }
+        }, 250);
+    }
+
+    function clearTooltipBossPreview(includeSticky) {
+        activeTipBossUrl = '';
+        activeTipRule = null;
+        if (tipBossTimer) {
+            clearTimeout(tipBossTimer);
+            tipBossTimer = null;
+        }
+        const sel = includeSticky
+            ? '.tip-wrapper.tpbi-has-tip-boss'
+            : '.tip-wrapper.tpbi-has-tip-boss:not(.sticky-tip)';
+        document.querySelectorAll(sel).forEach(wrap => {
+            wrap.classList.remove('tpbi-has-tip-boss');
+            wrap.querySelectorAll('.tpbi-tip-boss').forEach(el => el.remove());
+        });
+        const tipRowSel = includeSticky
+            ? '.tip-wrapper .tpbi-ll-tip-row'
+            : '.tip-wrapper:not(.sticky-tip) .tpbi-ll-tip-row';
+        document.querySelectorAll(tipRowSel).forEach(el => el.remove());
+    }
+
+    function injectBossIntoTipWrap(wrap, iconUrl, rule) {
+        if (!wrap) return;
+        const contentEl = wrap.querySelector(':scope > .content');
+        if (!contentEl) return;
+        if (cfg.tooltipBossIcon && iconUrl) {
+            wrap.classList.add('tpbi-has-tip-boss');
+            let img = contentEl.querySelector('img.tpbi-tip-boss');
+            if (!img) {
+                img = document.createElement('img');
+                img.className = 'tpbi-tip-boss';
+                img.alt = '';
+                contentEl.appendChild(img);
+            }
+            if (img.src !== iconUrl) img.src = iconUrl;
+        }
+        if (cfg.lootlogTimers && rule) {
+            updateLlTipRowInWrap(wrap, rule);
+        }
+    }
+
+    function applyTooltipBossPreview() {
+        if ((!cfg.tooltipBossIcon && !cfg.lootlogTimers) || !activeTipRule) {
+            clearTooltipBossPreview(false);
+            return;
+        }
+        const tipFromEngine = uw.TIPS && uw.TIPS.$tip && uw.TIPS.$tip[0] ? [uw.TIPS.$tip[0]] : null;
+        const wraps = tipFromEngine || document.querySelectorAll('.tip-wrapper.normal-tip, .tip-wrapper[data-type="t_item"]:not(.sticky-tip)');
+        for (let i = 0; i < wraps.length; i++) {
+            const wrap = wraps[i];
+            const style = wrap.style;
+            if (!wrap.isConnected || style.display === 'none' || style.visibility === 'hidden') continue;
+            if (wrap.dataset.type && wrap.dataset.type !== 't_item') continue;
+            const contentEl = wrap.querySelector(':scope > .content');
+            if (!contentEl) continue;
+            if (!wrap.dataset.type && !contentEl.querySelector('.item-head, .item-tip-section')) continue;
+
+            injectBossIntoTipWrap(wrap, activeTipBossUrl, activeTipRule);
+            break;
+        }
+    }
+
+    function scheduleTooltipBossPreview() {
+        if (tipBossTimer) clearTimeout(tipBossTimer);
+        requestAnimationFrame(applyTooltipBossPreview);
+        tipBossTimer = setTimeout(applyTooltipBossPreview, 65);
+    }
+
+    function onTooltipBossHover(e) {
+        if (!cfg.tooltipBossIcon && !cfg.lootlogTimers) return;
+        const t = e.target;
+        if (!t || typeof t.closest !== 'function') return;
+        const itemEl = t.closest('.item[class*="item-id-"]');
+        if (!itemEl) {
+            if (activeTipRule) clearTooltipBossPreview(false);
+            return;
+        }
+        const m = itemEl.className.match(/\bitem-id-(\d+)\b/);
+        if (!m) {
+            if (activeTipRule) clearTooltipBossPreview(false);
+            return;
+        }
+        const item = uw.Engine?.items?.getItemById?.(m[1]);
+        const tpInfo = item ? extractTeleportInfo(item) : null;
+        if (!tpInfo || !tpInfo.mapId) {
+            if (activeTipRule) clearTooltipBossPreview(false);
+            return;
+        }
+        const rule = rulesByMapId.get(String(tpInfo.mapId)) || null;
+        const iconUrl = rule && rule.icon ? resolveIconUrl(rule.icon) : '';
+        if (!rule || !iconUrl) {
+            if (activeTipRule) clearTooltipBossPreview(false);
+            return;
+        }
+        activeTipRule = rule;
+        activeTipBossUrl = iconUrl;
+        scheduleTooltipBossPreview();
+    }
+
+    function onTooltipBossOut(e) {
+        if ((!cfg.tooltipBossIcon && !cfg.lootlogTimers) || !activeTipRule) return;
+        const fromItem = e.target && typeof e.target.closest === 'function'
+            ? e.target.closest('.item[class*="item-id-"]')
+            : null;
+        if (!fromItem) return;
+        const toEl = e.relatedTarget;
+        if (toEl && typeof toEl.closest === 'function' && toEl.closest('.item[class*="item-id-"]') === fromItem) {
+            return;
+        }
+        clearTooltipBossPreview(false);
+    }
+
+    function installTooltipBossPreview() {
+        if (uw.__tpbiTooltipBossInstalled) return;
+        uw.__tpbiTooltipBossInstalled = true;
+        window.addEventListener('pointerover', onTooltipBossHover, true);
+        window.addEventListener('pointerout', onTooltipBossOut, true);
+        if (uw.TIPS && typeof uw.TIPS.contentUpdate === 'function' && !uw.TIPS.contentUpdate.__tpbiWrapped) {
+            const origContentUpdate = uw.TIPS.contentUpdate.bind(uw.TIPS);
+            const wrappedContentUpdate = function (...args) {
+                const res = origContentUpdate(...args);
+                try {
+                    if ((cfg.tooltipBossIcon || cfg.lootlogTimers) && activeTipRule) applyTooltipBossPreview();
+                } catch (_) {}
+                return res;
+            };
+            wrappedContentUpdate.__tpbiWrapped = true;
+            uw.TIPS.contentUpdate = wrappedContentUpdate;
+        }
+        const sticky = uw.Engine?.stickyTips;
+        if (sticky && typeof sticky.add === 'function' && !sticky.add.__tpbiWrapped) {
+            const origStickyAdd = sticky.add.bind(sticky);
+            const wrappedStickyAdd = function (data, ...rest) {
+                const res = origStickyAdd(data, ...rest);
+                try {
+                    if ((cfg.tooltipBossIcon || cfg.lootlogTimers) && data && data.id != null) {
+                        const tpInfo = extractTeleportInfo(data);
+                        const rule = tpInfo && tpInfo.mapId ? (rulesByMapId.get(String(tpInfo.mapId)) || null) : null;
+                        const iconUrl = rule && rule.icon ? resolveIconUrl(rule.icon) : '';
+                        if (rule && iconUrl) {
+                            const wrap = document.querySelector(`.sticky-tip-id-${data.id}`);
+                            if (wrap) injectBossIntoTipWrap(wrap, iconUrl, rule);
+                        }
+                    }
+                } catch (_) {}
+                return res;
+            };
+            wrappedStickyAdd.__tpbiWrapped = true;
+            sticky.add = wrappedStickyAdd;
+        }
+        initLootlogTimerBridge();
+    }
+
     function installEngineHooks() {
         const eng = uw.Engine;
         if (!eng || !eng.items || !eng.allInit) return false;
@@ -5035,6 +6451,7 @@
 
         injectStyles();
         installEqPickInterceptor();
+        installTooltipBossPreview();
 
         // 1. Nowy widok klonu przedmiotu (torba, depozyt, wyszukiwarka TP, dymek, pasek skrótów)
         if (typeof eng.items.createViewIcon === 'function' && !eng.items.createViewIcon.__tpbiWrapped) {
@@ -5127,6 +6544,8 @@
             titleEn: 'Teleport Icons',
             paneClass: 'tpbi-pane',
             keywords: ['teleport', 'tp', 'kcs', 'kamyki', 'ikony', 'icons', 'boss', 'tytan', 'kolos', 'e2', 'heros', 'mapa', 'id', 'dodatki', 'addons'],
+            getEnabled: () => Boolean(cfg.enabled),
+            setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); refreshAllItems(); },
             mount: (container) => {
                 injectStyles();
                 paneEl = container;
@@ -5595,8 +7014,14 @@
             titleEn: 'NPC Frame',
             paneClass: 'rp-pane-npc',
             keywords: ['ramka', 'frame', 'npc', 'obrys', 'kolor', 'poswiata', 'puls', 'dodatki', 'addons'],
+            getEnabled: () => Boolean(cfg.enabled),
+            setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); },
             mount: (container) => mountNpcSettingsPane(container),
-            onOpen: (container) => mountNpcSettingsPane(container)
+            onOpen: (container) => {
+                mountNpcSettingsPane(container);
+                const g = container.querySelector('#mnf-global-toggle');
+                if (g) g.checked = Boolean(cfg.enabled);
+            }
         });
     }
 
@@ -5867,6 +7292,7 @@
             });
         };
         bindChk('#rps-chk-enabled', 'enabled', () => {
+            syncSalvageObserver();
             if (cfg.enabled) injectAutofiller();
             else removeAutofiller();
         });
@@ -5901,43 +7327,101 @@
             titleEn: 'Salvage Autofiller',
             paneClass: 'rp-pane-salvage',
             keywords: ['niszczarka', 'salvage', 'autofiller', 'rozklad', 'item', 'torba', 'crafting', 'dodatki', 'addons'],
+            getEnabled: () => Boolean(cfg.enabled),
+            setEnabled: (v) => {
+                cfg.enabled = Boolean(v);
+                saveCfg();
+                syncSalvageObserver();
+                if (cfg.enabled) injectAutofiller();
+                else removeAutofiller();
+            },
             mount: (container) => mountSalvageSettingsPane(container),
             onOpen: (container) => mountSalvageSettingsPane(container)
         });
     }
 
-    function startObserver() {
-        if (!document.body) return;
-        let timer = 0;
-        const observer = new MutationObserver((mutations) => {
-            if (!cfg.enabled || timer) return;
-            let maybeSalvage = false;
-            for (let i = 0; i < mutations.length && !maybeSalvage; i++) {
-                const t = mutations[i].target;
-                if (t?.closest?.('.crafting-window, .salvage__content')) {
-                    maybeSalvage = true;
-                    break;
+    let salvageObserver = null;
+    let salvageHooked = false;
+    function installSalvageCraftingHook() {
+        const ic = W.Engine?.crafting?.itemCraft;
+        if (!ic || typeof ic.open !== 'function') return false;
+        if (!ic.open.__rpSalvageWrapped) {
+            const origOpen = ic.open;
+            const wrappedOpen = function (type) {
+                const res = origOpen.apply(this, arguments);
+                if (cfg.enabled && type === 'salvage') {
+                    setTimeout(() => { if (cfg.enabled) injectAutofiller(); }, 0);
+                    setTimeout(() => { if (cfg.enabled) injectAutofiller(); }, 80);
                 }
-                const added = mutations[i].addedNodes;
-                for (let j = 0; j < added.length; j++) {
-                    const node = added[j];
-                    if (node.nodeType !== 1) continue;
-                    if (node.classList?.contains('salvage__content') ||
-                        node.classList?.contains('crafting-window') ||
-                        node.querySelector?.('.salvage__content')) {
+                return res;
+            };
+            wrappedOpen.__rpSalvageWrapped = true;
+            ic.open = wrappedOpen;
+        }
+        salvageHooked = true;
+        if (salvageObserver) {
+            salvageObserver.disconnect();
+            salvageObserver = null;
+        }
+        return true;
+    }
+
+    function syncSalvageObserver() {
+        if (salvageHooked) {
+            if (salvageObserver) { salvageObserver.disconnect(); salvageObserver = null; }
+            return;
+        }
+        if (!salvageObserver || !document.body) return;
+        if (cfg.enabled) {
+            salvageObserver.observe(document.body, { childList: true, subtree: true });
+        } else {
+            salvageObserver.disconnect();
+        }
+    }
+
+    function startObserver() {
+        if (installSalvageCraftingHook()) {
+            if (cfg.enabled) injectAutofiller();
+            return;
+        }
+        if (document.body) {
+            let timer = 0;
+            salvageObserver = new MutationObserver((mutations) => {
+                if (!cfg.enabled || timer || salvageHooked) return;
+                let maybeSalvage = false;
+                for (let i = 0; i < mutations.length && !maybeSalvage; i++) {
+                    const t = mutations[i].target;
+                    if (t?.closest?.('.crafting-window, .salvage__content')) {
                         maybeSalvage = true;
                         break;
                     }
+                    const added = mutations[i].addedNodes;
+                    for (let j = 0; j < added.length; j++) {
+                        const node = added[j];
+                        if (node.nodeType !== 1) continue;
+                        if (node.classList?.contains('salvage__content') ||
+                            node.classList?.contains('crafting-window') ||
+                            node.querySelector?.('.salvage__content')) {
+                            maybeSalvage = true;
+                            break;
+                        }
+                    }
                 }
+                if (!maybeSalvage) return;
+                timer = setTimeout(() => {
+                    timer = 0;
+                    injectAutofiller();
+                }, 120);
+            });
+            syncSalvageObserver();
+        }
+        const salvageHookTimer = setInterval(() => {
+            if (installSalvageCraftingHook()) {
+                clearInterval(salvageHookTimer);
+                if (cfg.enabled) injectAutofiller();
             }
-            if (!maybeSalvage) return;
-            timer = setTimeout(() => {
-                timer = 0;
-                injectAutofiller();
-            }, 120);
-        });
-        observer.observe(document.body, { childList: true, subtree: true });
-        injectAutofiller();
+        }, 400);
+        if (cfg.enabled) injectAutofiller();
     }
 
     if (document.body) startObserver();
@@ -7050,7 +8534,7 @@
     function scheduleActivityStateRefresh() {
         if (activityStateRefreshTimer) return;
         activityStateRefreshTimer = setInterval(() => {
-            if (activeScan || backgroundRefreshId) return;
+            if (document.hidden || activeScan || backgroundRefreshId) return;
             const currentRecord = getCurrentHeroRecord();
             const level = getCurrentHeroLevel(currentRecord);
             if (hasAnyMissingRead(currentRecord, level)) {
@@ -8192,12 +9676,12 @@
             .join('');
 
         container.innerHTML = `
+            <div class="opt-header interface-element-header-3">Aktywności postaci</div>
             <div class="rp-card">
-                <div class="rp-row">
-                    <strong>Aktywności postaci</strong>
+                <div class="rp-row" style="justify-content:space-between;">
+                    <span style="color:#aaa;font-size:11px;">Przy każdym logowaniu lub relogowaniu skanowane są wszystkie postacie dostępne na aktualnym świecie.</span>
                     <button type="button" class="rp-btn" data-rp-scan ${activeScan ? 'disabled' : ''}>${activeScan ? 'Zczytywanie...' : 'Zczytaj ten świat'}</button>
                 </div>
-                <div style="color:#aaa;font-size:11px;">Przy każdym logowaniu lub relogowaniu skanowane są wszystkie postacie dostępne na aktualnym świecie. Przycisk pozwala ponowić skan ręcznie.</div>
                 <div style="color:#888;font-size:10px;">Paski na relogu / belce / stronie głównej odpowiadają kolejności wybranych aktywności (zielony = zrobione, pomarańczowy = w trakcie, czerwony = do zrobienia, szary = brak danych).</div>
                 <label class="rp-check-row" style="margin-top:6px;">
                     <input type="checkbox" id="rp-calendar-topbar-relog" ${topbarEnabled ? 'checked' : ''}>
@@ -8451,7 +9935,7 @@
             clearInterval(hookTimer);
             monitorLoggedInCharacter();
             scheduleActivityStateRefresh();
-            setInterval(installActivityHook, 2000);
+            setInterval(() => { if (!document.hidden) installActivityHook(); }, 2000);
         }
     }, 350);
 })();
@@ -8505,20 +9989,23 @@
 
     function mountFogLightPane(container) {
         container.innerHTML = `
-            <div style="display:grid;gap:10px;">
-                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
+            <div class="opt-header interface-element-header-3">Fog Light</div>
+            <div class="rp-card">
+                <label class="rp-check-row">
                     <input type="checkbox" id="rp-foglight-enabled" ${cfg.enabled ? 'checked' : ''}>
-                    <span>Włącz Fog Light (wybrane typy nie znikają poza mgłą wojny)</span>
+                    <span><b>Włącz Fog Light</b> (wybrane typy nie znikają poza mgłą wojny)</span>
                 </label>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px 12px;padding:8px 10px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;">
-                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="heroes" ${cfg.heroes ? 'checked' : ''}><span>Herosi (wt 80–89)</span></label>
-                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="titans" ${cfg.titans ? 'checked' : ''}><span>Tytani (wt 100+)</span></label>
-                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="colossus" ${cfg.colossus ? 'checked' : ''}><span>Kolosy (wt 90–99)</span></label>
-                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="elite23" ${cfg.elite23 ? 'checked' : ''}><span>Elity II / III</span></label>
-                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="elite1" ${cfg.elite1 ? 'checked' : ''}><span>Elity</span></label>
-                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" data-fl-key="normal" ${cfg.normal ? 'checked' : ''}><span>Zwykłe moby</span></label>
+                <div class="rp-sep"></div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px 10px;">
+                    <label class="rp-check-row"><input type="checkbox" data-fl-key="heroes" ${cfg.heroes ? 'checked' : ''}><span>Herosi (wt 80–89)</span></label>
+                    <label class="rp-check-row"><input type="checkbox" data-fl-key="titans" ${cfg.titans ? 'checked' : ''}><span>Tytani (wt 100+)</span></label>
+                    <label class="rp-check-row"><input type="checkbox" data-fl-key="colossus" ${cfg.colossus ? 'checked' : ''}><span>Kolosy (wt 90–99)</span></label>
+                    <label class="rp-check-row"><input type="checkbox" data-fl-key="elite23" ${cfg.elite23 ? 'checked' : ''}><span>Elity II / III</span></label>
+                    <label class="rp-check-row"><input type="checkbox" data-fl-key="elite1" ${cfg.elite1 ? 'checked' : ''}><span>Elity</span></label>
+                    <label class="rp-check-row"><input type="checkbox" data-fl-key="normal" ${cfg.normal ? 'checked' : ''}><span>Zwykłe moby</span></label>
                 </div>
-                <div style="font-size:12px;opacity:.8;line-height:1.45;">
+                <div class="rp-sep"></div>
+                <div style="font-size:11px;color:#aaa;line-height:1.45;">
                     Zostawia na mapie zaznaczone typy po odejściu poza mgłę wojny. Moby zabite w walce, z timerem respu (<code>respBaseSeconds</code>) lub przy zmianie mapy znikają normalnie.
                 </div>
             </div>
@@ -8546,6 +10033,8 @@
             titleEn: 'Fog Light',
             paneClass: 'rp-pane-fog-light',
             keywords: ['fog', 'light', 'mgla', 'wojny', 'moby', 'herosy', 'npcs_del', 'dodatki', 'addons'],
+            getEnabled: () => Boolean(cfg.enabled),
+            setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); },
             mount: mountFogLightPane,
             onOpen: mountFogLightPane
         });
@@ -9485,6 +10974,7 @@
         chkEnabled?.addEventListener('change', () => {
             cfg.enabled = chkEnabled.checked;
             saveCfg();
+            syncBonusBodyObserver();
             evaluateBonusReselect();
         });
         chkStep1?.addEventListener('change', () => {
@@ -9503,6 +10993,13 @@
             titleEn: 'Block & Roll',
             paneClass: 'rp-pane-bonus-guard',
             keywords: ['block', 'roll', 'block & roll', 'bonus', 'wzmocnienie', 'rolowanie', 'zmiana wzmocnienia', 'blokada', 'reselect'],
+            getEnabled: () => Boolean(cfg.enabled),
+            setEnabled: (v) => {
+                cfg.enabled = Boolean(v);
+                saveCfg();
+                syncBonusBodyObserver();
+                evaluateBonusReselect();
+            },
             mount: mountBonusGuardPane,
             onOpen: mountBonusGuardPane
         });
@@ -9549,16 +11046,78 @@
         });
     }
 
+    let bonusBodyObserver = null;
+    let bonusHooked = false;
+    function detachContentObserver() {
+        if (contentObserver) {
+            contentObserver.disconnect();
+            contentObserver = null;
+            observedContentEl = null;
+        }
+    }
+
+    function installBonusCraftingHook() {
+        const ic = W.Engine?.crafting?.itemCraft;
+        if (!ic || typeof ic.open !== 'function') return false;
+        if (!ic.open.__rpBonusGuardWrapped) {
+            const origOpen = ic.open;
+            const wrappedOpen = function (type) {
+                const res = origOpen.apply(this, arguments);
+                if (cfg.enabled && type === 'bonus_reselect') {
+                    scheduleEvaluate();
+                    setTimeout(() => { if (cfg.enabled) scheduleEvaluate(); }, 60);
+                } else {
+                    detachContentObserver();
+                }
+                return res;
+            };
+            wrappedOpen.__rpBonusGuardWrapped = true;
+            ic.open = wrappedOpen;
+        }
+        if (typeof ic.close === 'function' && !ic.close.__rpBonusGuardWrapped) {
+            const origClose = ic.close;
+            const wrappedClose = function () {
+                detachContentObserver();
+                return origClose.apply(this, arguments);
+            };
+            wrappedClose.__rpBonusGuardWrapped = true;
+            ic.close = wrappedClose;
+        }
+        bonusHooked = true;
+        if (bonusBodyObserver) {
+            bonusBodyObserver.disconnect();
+            bonusBodyObserver = null;
+        }
+        return true;
+    }
+
+    function syncBonusBodyObserver() {
+        if (bonusHooked) {
+            if (bonusBodyObserver) { bonusBodyObserver.disconnect(); bonusBodyObserver = null; }
+            if (!cfg.enabled) detachContentObserver();
+            return;
+        }
+        if (!bonusBodyObserver || !document.body) return;
+        if (cfg.enabled) {
+            bonusBodyObserver.observe(document.body, { childList: true, subtree: true });
+        } else {
+            bonusBodyObserver.disconnect();
+            detachContentObserver();
+        }
+    }
+
     function initObservers() {
         if (document.body.__rpBonusGuardObserved) return;
         document.body.__rpBonusGuardObserved = true;
 
         document.addEventListener('click', () => {
+            if (!cfg.enabled) return;
             document.querySelectorAll('.rp-bg-checklist.is-open').forEach(el => el.classList.remove('is-open'));
         });
 
         // Twarda blokada w fazie capture przed kliknięciem i klawiszem Enter (zero opóźnienia)
         document.addEventListener('click', (e) => {
+            if (!cfg.enabled) return;
             const target = e.target;
             if (!target || !target.closest) return;
             if (!target.closest('.bonus_reselect__submit')) return;
@@ -9570,7 +11129,7 @@
         }, true);
 
         document.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter') return;
+            if (!cfg.enabled || e.key !== 'Enter') return;
             const t = e.target;
             if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
             if (document.querySelector('.mAlert')) return;
@@ -9586,31 +11145,38 @@
         }, true);
 
         document.addEventListener('change', (e) => {
+            if (!cfg.enabled) return;
             const target = e.target;
             if (target && target.matches && target.matches('.bonus_reselect__bonuses input[type="radio"][name="enhance-bonus"]')) {
                 evaluateBonusReselect();
             }
         }, true);
 
-        const bodyObserver = new MutationObserver((mutations) => {
-            if (observedContentEl && observedContentEl.isConnected) return;
-            for (const mut of mutations) {
-                for (let i = 0; i < mut.addedNodes.length; i++) {
-                    const node = mut.addedNodes[i];
-                    if (node.nodeType !== 1) continue;
-                    if (node.classList.contains('bonus_reselect') || node.querySelector?.('.bonus_reselect__content')) {
-                        scheduleEvaluate();
-                        return;
+        if (!installBonusCraftingHook()) {
+            bonusBodyObserver = new MutationObserver((mutations) => {
+                if (!cfg.enabled || bonusHooked) return;
+                if (observedContentEl && observedContentEl.isConnected) return;
+                for (const mut of mutations) {
+                    for (let i = 0; i < mut.addedNodes.length; i++) {
+                        const node = mut.addedNodes[i];
+                        if (node.nodeType !== 1) continue;
+                        if (node.classList.contains('bonus_reselect') || node.querySelector?.('.bonus_reselect__content')) {
+                            scheduleEvaluate();
+                            return;
+                        }
                     }
                 }
-            }
-        });
-        bodyObserver.observe(document.body, {
-            childList: true,
-            subtree: true
-        });
+            });
+            syncBonusBodyObserver();
+            const bonusHookTimer = setInterval(() => {
+                if (installBonusCraftingHook()) {
+                    clearInterval(bonusHookTimer);
+                    if (cfg.enabled) scheduleEvaluate();
+                }
+            }, 400);
+        }
 
-        scheduleEvaluate();
+        if (cfg.enabled) scheduleEvaluate();
     }
 
     if (document.body) {
@@ -10233,6 +11799,7 @@
     }
 
     function updateReminderWindow() {
+        if (document.hidden) return;
         const E = W.Engine;
         if (!cfg.enabled || dismissedForSession || !E?.allInit || !document.body) {
             if (widgetEl) widgetEl.style.display = 'none';
@@ -10612,6 +12179,8 @@
             titleEn: 'Reminder',
             paneClass: 'rp-pane-reminder',
             keywords: ['przypominajka', 'reminder', 'wygasle', 'nieaktywne', 'aktualnosci', 'kalendarz', 'darmowe'],
+            getEnabled: () => Boolean(cfg.enabled),
+            setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); updateReminderWindow(); },
             mount: mountReminderPane,
             onOpen: mountReminderPane
         });
@@ -10689,11 +12258,14 @@
 	}
 
 	const cfg = loadCfg();
+	let syncRootObserver = () => {};
 	let currentArrayEl = null;
 	let arrayObserver = null;
 	let renderScheduled = false;
 	let lastRenderState = null;
 	let heldPipeType = null;
+	let dropRenderTimer = null;
+	let dragRafId = null;
 	let dragListenersAttached = false;
 
 	function normalizePipe(code) {
@@ -10722,6 +12294,7 @@
 		const rawClassByType = Object.create(null);
 
 		cells.forEach((el) => {
+			if (el.classList.contains('ui-draggable-dragging')) return;
 			const match = el.id.match(/^pipecell_(\d+)_(\d+)$/);
 			if (!match) return;
 			const r = parseInt(match[1], 10);
@@ -11315,40 +12888,67 @@
 			if (!cfg.enabled || !cfg.showFitOnDrag) return;
 			const tile = e.target && e.target.closest ? e.target.closest('#pipes .gameWrapper .array .tile:not(.bl)') : null;
 			if (!tile) return;
+			// Anuluj zaległe odświeżenie po poprzednim upuszczeniu, żeby nie przerwało podnoszenia kolejnej rurki
+			if (dropRenderTimer) {
+				clearTimeout(dropRenderTimer);
+				dropRenderTimer = null;
+			}
 			const arr = tile.closest('.array');
 			if (arr && arr !== currentArrayEl) attachToArray(arr);
 			if (!currentArrayEl || !currentArrayEl.contains(tile)) return;
 			const res = extractPipeFromElement(tile);
 			if (res && res.norm !== 'bl') {
 				heldPipeType = res.norm;
-				if (!lastRenderState) {
-					renderHints();
-				} else {
-					renderHeldFitHighlights();
-				}
+				if (dragRafId) cancelAnimationFrame(dragRafId);
+				// Odkładamy zmianę DOM na następną klatkę, żeby nie kolidować z handlerem drag Margonem
+				dragRafId = requestAnimationFrame(() => {
+					dragRafId = null;
+					if (!heldPipeType) return;
+					if (!lastRenderState) {
+						renderHints();
+					} else {
+						renderHeldFitHighlights();
+					}
+				});
 			}
 		};
 
 		const onDrop = () => {
+			if (dragRafId) {
+				cancelAnimationFrame(dragRafId);
+				dragRafId = null;
+			}
 			if (!heldPipeType) return;
 			heldPipeType = null;
 			renderHeldFitHighlights();
-			// Po upuszczeniu rurki odśwież stan planszy nawet jeśli gra podmieniła tylko klasę CSS
-			setTimeout(scheduleRender, 60);
+			if (dropRenderTimer) clearTimeout(dropRenderTimer);
+			// Po upuszczeniu rurki odśwież stan planszy z lekkim zapasem (nie w trakcie podnoszenia kolejnej)
+			dropRenderTimer = setTimeout(() => {
+				dropRenderTimer = null;
+				if (!heldPipeType) scheduleRender();
+			}, 75);
 		};
 
 		document.addEventListener('pointerdown', onPick, true);
 		window.addEventListener('pointerup', onDrop, true);
+		window.addEventListener('mouseup', onDrop, true);
 		window.addEventListener('pointercancel', onDrop, true);
+		window.addEventListener('dragend', onDrop, true);
 		window.addEventListener('blur', onDrop);
 	}
 
 	installDragListeners();
 
 	function scheduleRender() {
-		if (renderScheduled) return;
+		if (heldPipeType || renderScheduled) return;
 		renderScheduled = true;
-		requestAnimationFrame(renderHints);
+		requestAnimationFrame(() => {
+			if (heldPipeType) {
+				renderScheduled = false;
+				return;
+			}
+			renderHints();
+		});
 	}
 
 	function attachToArray(arrayEl) {
@@ -11413,12 +13013,18 @@
 				checkPipesPresence();
 			});
 		});
-		rootObserver.observe(target, { childList: true, subtree: true });
-
-		const initialArray = document.querySelector('#pipes .gameWrapper .array');
-		if (initialArray) {
-			attachToArray(initialArray);
-		}
+		syncRootObserver = () => {
+			if (!cfg.enabled) {
+				rootObserver.disconnect();
+				if (arrayObserver) { arrayObserver.disconnect(); arrayObserver = null; }
+				currentArrayEl = null;
+				return;
+			}
+			rootObserver.observe(target, { childList: true, subtree: true });
+			const initialArray = document.querySelector('#pipes .gameWrapper .array');
+			if (initialArray) attachToArray(initialArray);
+		};
+		syncRootObserver();
 	}
 
 	if (document.body) {
@@ -11430,15 +13036,13 @@
 	function renderSettingsPane(container) {
 		container.innerHTML = '';
 
+		const hdr = document.createElement('div');
+		hdr.className = 'opt-header interface-element-header-3';
+		hdr.textContent = 'Hydraulik — Podpowiedzi do minigry Rury';
+		container.appendChild(hdr);
+
 		const card = document.createElement('div');
 		card.className = 'rp-card';
-
-		const title = document.createElement('div');
-		title.style.fontWeight = 'bold';
-		title.style.marginBottom = '6px';
-		title.style.color = '#ffd26a';
-		title.textContent = 'Hydraulik — Podpowiedzi do minigry Rury';
-		card.appendChild(title);
 
 		const desc = document.createElement('div');
 		desc.style.color = '#bdbdbd';
@@ -11458,6 +13062,7 @@
 			cb.addEventListener('change', () => {
 				cfg[key] = cb.checked;
 				saveCfg();
+				if (key === 'enabled') syncRootObserver();
 				scheduleRender();
 			});
 
@@ -11500,6 +13105,8 @@
 			titleEn: 'Pipes Helper',
 			paneClass: 'rp-pane-hydraulik',
 			keywords: ['hydraulik', 'rury', 'pipes', 'minigra', 'kulka', 'solver', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); syncRootObserver(); scheduleRender(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -11683,6 +13290,8 @@
 			titleEn: 'Quick Szop',
 			paneClass: 'rp-pane-shop-hotkeys',
 			keywords: ['quick', 'szop', 'sklep', 'shop', 'sprzedaj', 'uzupelnij', 'accept', 'merchamp', 'kupiec', 'skrot', 'hotkey', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -12481,6 +14090,8 @@
 			titleEn: 'Pałowanie+',
 			paneClass: 'rp-pane-quest-navigation',
 			keywords: ['palowanie', 'quest', 'questy', 'nawigacja', 'podejdz', 'strzalka', 'sledzenie', 'tracking', 'skrot', 'hotkey', 'dialog', 'odpowiedzi', 'pogrubione', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -12647,6 +14258,8 @@
 			titleEn: 'Custom CSS',
 			paneClass: 'rp-pane-custom-css',
 			keywords: ['css', 'styl', 'style', 'wyglad', 'wlasny', 'custom', 'ui', 'motyw', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); applyCustomCss(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -12907,6 +14520,8 @@
 			titleEn: 'Where Are The Quests',
 			paneClass: 'rp-pane-where-quests',
 			keywords: ['quest', 'questy', 'gdzie', 'minimapa', 'minimap', 'znak', 'pytajnik', 'wykrzyknik', 'npc', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -13153,6 +14768,7 @@
 	const cfg = loadCfg();
 	const db = loadDb();
 
+	let syncRootObserver = () => {};
 	let currentBoardEl = null;
 	let renderScheduled = false;
 	let pollTimer = null;
@@ -13789,15 +15405,15 @@
 		const target = document.body || document.documentElement;
 		if (!target) return;
 
-		const observer = new MutationObserver(() => {
+		let hoScheduled = false;
+		const checkHiddenPresence = () => {
+			if (!cfg.enabled) return;
 			if (currentBoardEl && currentBoardEl.isConnected) return;
 			const hiddenEl = document.getElementById('hiddenobject');
 			const boardEl = hiddenEl ? hiddenEl.querySelector('.board') : null;
 			if (boardEl) {
 				const game = getHiddenGame();
-				if (!game || !game.__rpHhHooked) {
-					ensurePolling(true);
-				}
+				if (!game || !game.__rpHhHooked) ensurePolling(true);
 				scheduleRender();
 			} else if (currentBoardEl) {
 				currentBoardEl = null;
@@ -13805,15 +15421,25 @@
 				lastElements = [];
 				ensurePolling(false);
 			}
+		};
+		const observer = new MutationObserver(() => {
+			if (!cfg.enabled || hoScheduled) return;
+			hoScheduled = true;
+			requestAnimationFrame(() => {
+				hoScheduled = false;
+				checkHiddenPresence();
+			});
 		});
-
-		observer.observe(target, { childList: true, subtree: true });
-
-		const initHidden = document.getElementById('hiddenobject');
-		if (initHidden && initHidden.querySelector('.board')) {
-			ensurePolling(true);
-			scheduleRender();
-		}
+		syncRootObserver = () => {
+			if (!cfg.enabled) {
+				observer.disconnect();
+				ensurePolling(false);
+				return;
+			}
+			observer.observe(target, { childList: true, subtree: true });
+			checkHiddenPresence();
+		};
+		syncRootObserver();
 	}
 
 	if (document.body) {
@@ -14136,15 +15762,13 @@
 	function renderSettingsPane(container) {
 		container.innerHTML = '';
 
+		const hdr = document.createElement('div');
+		hdr.className = 'opt-header interface-element-header-3';
+		hdr.textContent = 'Minigra - Hidden Object (.com)';
+		container.appendChild(hdr);
+
 		const card = document.createElement('div');
 		card.className = 'rp-card';
-
-		const title = document.createElement('div');
-		title.style.fontWeight = 'bold';
-		title.style.marginBottom = '6px';
-		title.style.color = '#ffd26a';
-		title.textContent = 'Minigra - Hidden Object (.com)';
-		card.appendChild(title);
 
 		const desc = document.createElement('div');
 		desc.style.color = '#bdbdbd';
@@ -14165,6 +15789,7 @@
 				cfg[key] = cb.checked;
 				saveCfg();
 				lastSignature = '';
+				if (key === 'enabled') syncRootObserver();
 				scheduleRender();
 			});
 
@@ -14234,6 +15859,8 @@
 			titleEn: 'Minigra - Hidden Object',
 			paneClass: 'rp-pane-hidden-object',
 			keywords: ['minigra', 'hidden', 'object', 'ukryte', 'obiekty', 'szukanie', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); lastSignature = ''; syncRootObserver(); scheduleRender(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -14481,11 +16108,18 @@
 		};
 
 		const rootObserver = new MutationObserver(() => {
-			if (isApplying) return;
+			if (isApplying || !cfg.enabled) return;
 			schedulePresence();
 		});
-		rootObserver.observe(target, { childList: true, subtree: true });
-		checkMemoPresence();
+		W.__rpMemoSyncRoot = () => {
+			if (!cfg.enabled) {
+				rootObserver.disconnect();
+				return;
+			}
+			rootObserver.observe(target, { childList: true, subtree: true });
+			checkMemoPresence();
+		};
+		W.__rpMemoSyncRoot();
 	}
 
 	if (document.body) {
@@ -14497,15 +16131,13 @@
 	function renderSettingsPane(container) {
 		container.innerHTML = '';
 
+		const hdr = document.createElement('div');
+		hdr.className = 'opt-header interface-element-header-3';
+		hdr.textContent = 'Minigra - Memo (Memory Solver)';
+		container.appendChild(hdr);
+
 		const card = document.createElement('div');
 		card.className = 'rp-card';
-
-		const title = document.createElement('div');
-		title.style.fontWeight = 'bold';
-		title.style.marginBottom = '6px';
-		title.style.color = '#ffd26a';
-		title.textContent = 'Minigra - Memo (Memory Solver)';
-		card.appendChild(title);
 
 		const desc = document.createElement('div');
 		desc.style.color = '#bdbdbd';
@@ -14524,6 +16156,7 @@
 			cb.addEventListener('change', () => {
 				cfg[key] = cb.checked;
 				saveCfg();
+				if (key === 'enabled' && W.__rpMemoSyncRoot) W.__rpMemoSyncRoot();
 				scheduleSync();
 			});
 
@@ -14581,6 +16214,8 @@
 			titleEn: 'Minigra - Memo',
 			paneClass: 'rp-pane-memo-solver',
 			keywords: ['minigra', 'memo', 'memory', 'karty', 'pary', 'solver', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); if (W.__rpMemoSyncRoot) W.__rpMemoSyncRoot(); scheduleSync(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -15037,11 +16672,18 @@
 		};
 
 		const rootObserver = new MutationObserver(() => {
-			if (isApplying) return;
+			if (isApplying || !cfg.enabled) return;
 			schedulePresence();
 		});
-		rootObserver.observe(target, { childList: true, subtree: true });
-		checkSaperPresence();
+		W.__rpSaperSyncRoot = () => {
+			if (!cfg.enabled) {
+				rootObserver.disconnect();
+				return;
+			}
+			rootObserver.observe(target, { childList: true, subtree: true });
+			checkSaperPresence();
+		};
+		W.__rpSaperSyncRoot();
 	}
 
 	if (document.body) {
@@ -15053,15 +16695,13 @@
 	function renderSettingsPane(container) {
 		container.innerHTML = '';
 
+		const hdr = document.createElement('div');
+		hdr.className = 'opt-header interface-element-header-3';
+		hdr.textContent = 'Minigra - Saper (Solver)';
+		container.appendChild(hdr);
+
 		const card = document.createElement('div');
 		card.className = 'rp-card';
-
-		const title = document.createElement('div');
-		title.style.fontWeight = 'bold';
-		title.style.marginBottom = '6px';
-		title.style.color = '#ffd26a';
-		title.textContent = 'Minigra - Saper (Solver)';
-		card.appendChild(title);
 
 		const desc = document.createElement('div');
 		desc.style.color = '#bdbdbd';
@@ -15080,6 +16720,7 @@
 			cb.addEventListener('change', () => {
 				cfg[key] = cb.checked;
 				saveCfg();
+				if (key === 'enabled' && W.__rpSaperSyncRoot) W.__rpSaperSyncRoot();
 				scheduleSync();
 			});
 
@@ -15107,6 +16748,8 @@
 			titleEn: 'Minigra - Saper',
 			paneClass: 'rp-pane-saper-solver',
 			keywords: ['minigra', 'saper', 'minesweeper', 'krysztaly', 'diamenty', 'solver', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); if (W.__rpSaperSyncRoot) W.__rpSaperSyncRoot(); scheduleSync(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -15720,11 +17363,18 @@
 		};
 
 		const rootObserver = new MutationObserver(() => {
-			if (isApplying) return;
+			if (isApplying || !cfg.enabled) return;
 			schedulePresence();
 		});
-		rootObserver.observe(target, { childList: true, subtree: true });
-		checkPresence();
+		W.__rpMmSyncRoot = () => {
+			if (!cfg.enabled) {
+				rootObserver.disconnect();
+				return;
+			}
+			rootObserver.observe(target, { childList: true, subtree: true });
+			checkPresence();
+		};
+		W.__rpMmSyncRoot();
 	}
 
 	if (document.body) {
@@ -15736,15 +17386,13 @@
 	function renderSettingsPane(container) {
 		container.innerHTML = '';
 
+		const hdr = document.createElement('div');
+		hdr.className = 'opt-header interface-element-header-3';
+		hdr.textContent = 'Minigra - Mastermind (Solver)';
+		container.appendChild(hdr);
+
 		const card = document.createElement('div');
 		card.className = 'rp-card';
-
-		const title = document.createElement('div');
-		title.style.fontWeight = 'bold';
-		title.style.marginBottom = '6px';
-		title.style.color = '#ffd26a';
-		title.textContent = 'Minigra - Mastermind (Solver)';
-		card.appendChild(title);
 
 		const desc = document.createElement('div');
 		desc.style.color = '#bdbdbd';
@@ -15768,6 +17416,7 @@
 				saveCfg();
 				lastAutoStep = -1;
 				cancelAutoOpen();
+				if (key === 'enabled' && W.__rpMmSyncRoot) W.__rpMmSyncRoot();
 				scheduleSync();
 				if (key === 'autoOpen' && cb.checked) {
 					renderSettingsPane(container);
@@ -15799,6 +17448,8 @@
 			titleEn: 'Minigra - Mastermind',
 			paneClass: 'rp-pane-mastermind-solver',
 			keywords: ['minigra', 'mastermind', 'kod', 'kolory', 'solver', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); lastAutoStep = -1; cancelAutoOpen(); if (W.__rpMmSyncRoot) W.__rpMmSyncRoot(); scheduleSync(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -15966,10 +17617,10 @@
 
 	function parseTileIndex(src) {
 		if (!src || typeof src !== 'string') return EMPTY;
-		const m = src.match(/(?:^|[-_/])(lewo|srodek|prawo)[-_](gora|srodek|dol)(?=\.[a-z0-9]+(?:[?#]|$))/i);
+		const m = src.match(/(?:^|[-_/])(lewo|srodek|prawo|left|center|centre|middle|right)[-_](gora|srodek|dol|top|upper|center|centre|middle|bottom|lower)(?=\.[a-z0-9]+(?:[?#]|$))/i);
 		if (!m) return EMPTY;
-		const colMap = { lewo: 0, srodek: 1, prawo: 2 };
-		const rowMap = { gora: 0, srodek: 1, dol: 2 };
+		const colMap = { lewo: 0, left: 0, srodek: 1, center: 1, centre: 1, middle: 1, prawo: 2, right: 2 };
+		const rowMap = { gora: 0, top: 0, upper: 0, srodek: 1, center: 1, centre: 1, middle: 1, dol: 2, bottom: 2, lower: 2 };
 		const col = colMap[m[1].toLowerCase()];
 		const row = rowMap[m[2].toLowerCase()];
 		if (col === undefined || row === undefined) return EMPTY;
@@ -16027,21 +17678,23 @@
 				} else if (r === 1 && imgs.length === 4 && rightSpacers === 1) {
 					gridImgs.push(imgs[0], imgs[1], imgs[2]);
 					loneImg = rowRightImg;
+				} else if (imgs.length === 3) {
+					gridImgs.push(imgs[0], imgs[1], imgs[2]);
 				} else {
 					valid = false;
 					break;
 				}
 			}
 
-			if (!valid || gridImgs.length !== 9 || !loneImg) continue;
+			if (!valid || gridImgs.length !== 9) continue;
 
 			const grid = gridImgs.map(img => parseTileIndex(img.getAttribute('src') || img.src || ''));
-			const lone = parseTileIndex(loneImg.getAttribute('src') || loneImg.src || '');
+			const lone = loneImg ? parseTileIndex(loneImg.getAttribute('src') || loneImg.src || '') : EMPTY;
 
 			const seen = new Set();
 			let namedCount = 0;
 			let dup = false;
-			for (const val of [...grid, lone]) {
+			for (const val of (loneImg ? [...grid, lone] : grid)) {
 				if (val !== EMPTY) {
 					namedCount++;
 					if (seen.has(val)) {
@@ -16192,7 +17845,7 @@
 			if (cfg.highlightGrid) {
 				if (nextSlot >= 0 && board.gridImgs[nextSlot]) {
 					board.gridImgs[nextSlot].classList.add('rp-ps-img-target');
-					board.loneImg.classList.add('rp-ps-img-lone');
+					if (board.loneImg) board.loneImg.classList.add('rp-ps-img-lone');
 				}
 			}
 
@@ -16316,8 +17969,17 @@
 				attachDialogueObserver();
 			});
 		});
-		rootObserver.observe(target, { childList: true, subtree: true });
-		attachDialogueObserver();
+		W.__rpPsSyncRoot = () => {
+			if (!cfg.enabled) {
+				rootObserver.disconnect();
+				if (dialogueObserver) { dialogueObserver.disconnect(); dialogueObserver = null; }
+				observedDialogueEl = null;
+				return;
+			}
+			rootObserver.observe(target, { childList: true, subtree: true });
+			attachDialogueObserver();
+		};
+		W.__rpPsSyncRoot();
 	}
 
 	if (document.body) {
@@ -16329,15 +17991,13 @@
 	function renderSettingsPane(container) {
 		container.innerHTML = '';
 
+		const hdr = document.createElement('div');
+		hdr.className = 'opt-header interface-element-header-3';
+		hdr.textContent = 'Minigra - Układanka z desek (Solver)';
+		container.appendChild(hdr);
+
 		const card = document.createElement('div');
 		card.className = 'rp-card';
-
-		const title = document.createElement('div');
-		title.style.fontWeight = 'bold';
-		title.style.marginBottom = '6px';
-		title.style.color = '#ffd26a';
-		title.textContent = 'Minigra - Układanka z desek (Solver)';
-		card.appendChild(title);
 
 		const desc = document.createElement('div');
 		desc.style.color = '#bdbdbd';
@@ -16356,6 +18016,7 @@
 			cb.addEventListener('change', () => {
 				cfg[key] = cb.checked;
 				saveCfg();
+				if (key === 'enabled' && W.__rpPsSyncRoot) W.__rpPsSyncRoot();
 				scheduleSync();
 			});
 
@@ -16385,6 +18046,871 @@
 			titleEn: 'Minigra - Układanka z desek',
 			paneClass: 'rp-pane-puzzle-swap-solver',
 			keywords: ['minigra', 'ukladanka', 'układanka', 'choinka', 'puzzle', 'deski', 'kwadrat', 'solver', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); if (W.__rpPsSyncRoot) W.__rpPsSyncRoot(); scheduleSync(); },
+			mount: (container) => renderSettingsPane(container),
+			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+})();
+
+// =============================================================================
+// MODUŁ: Timer przy mapie (Lootlog) — pasek pod belką mapy + dymek
+// =============================================================================
+(function () {
+	'use strict';
+
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
+	if (W.__RP_MAP_LL_TIMER_LOADED__) return;
+	W.__RP_MAP_LL_TIMER_LOADED__ = true;
+
+	const STORAGE_KEY = 'rp_map_ll_timer_cfg_v1';
+	const DEFAULT_CFG = {
+		enabled: false,
+		showHudBar: true,
+		showMapTip: true,
+		showElite2: true,
+		showTitan: true,
+		showColossus: true,
+		showHero: true,
+		e2CountdownMode: 'min',
+		customMapsText: ''
+	};
+
+	let customHeroMaps = new Map();
+
+	function rebuildCustomHeroMaps() {
+		customHeroMaps.clear();
+		const lines = String(cfg.customMapsText || '').split(/\r?\n/);
+		for (let i = 0; i < lines.length; i++) {
+			const line = lines[i].trim();
+			if (!line || line.startsWith('//')) continue;
+			const colon = line.indexOf(':');
+			if (colon === -1) continue;
+			const heroName = normMapKey(line.slice(0, colon));
+			const mapsPart = line.slice(colon + 1);
+			if (!heroName || !mapsPart) continue;
+			const mapNames = mapsPart.split(',');
+			for (let j = 0; j < mapNames.length; j++) {
+				const mk = normMapKey(mapNames[j]);
+				if (!mk) continue;
+				if (!customHeroMaps.has(mk)) customHeroMaps.set(mk, []);
+				const arr = customHeroMaps.get(mk);
+				if (!arr.includes(heroName)) arr.push(heroName);
+			}
+		}
+	}
+
+	let cfg = Object.assign({}, DEFAULT_CFG);
+	try {
+		const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+		if (raw && typeof raw === 'object') cfg = Object.assign(cfg, raw);
+	} catch (_) {}
+	rebuildCustomHeroMaps();
+
+	function saveCfg() {
+		try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (_) {}
+	}
+
+	function normMapKey(str) {
+		return String(str || '')
+			.replace(/[\u2018\u2019\u201B\u02BC`´]/g, "'")
+			.replace(/\s*\(\s*-?\d+\s*,\s*-?\d+\s*\)\s*$/, '')
+			.replace(/\s+/g, ' ')
+			.trim()
+			.toLowerCase();
+	}
+
+	function getWorld() {
+		try {
+			const w = W.Engine?.worldConfig?.getWorldName?.();
+			if (w) return String(w).trim().toLowerCase();
+		} catch (_) {}
+		try {
+			const host = String(location.hostname || '').split('.')[0];
+			if (host && host !== 'www') return host.toLowerCase();
+		} catch (_) {}
+		return '';
+	}
+
+	function getCurrentMapName() {
+		try {
+			const name = W.Engine?.map?.d?.name;
+			if (name) return String(name);
+		} catch (_) {}
+		try {
+			const locEl = document.querySelector('.hud-container .map-data .location');
+			if (locEl && locEl.textContent) return locEl.textContent;
+		} catch (_) {}
+		return '';
+	}
+
+	function isTypeAllowed(rawType) {
+		const t = String(rawType || '').toUpperCase();
+		if (t === 'ELITE2' || t === 'E2') return Boolean(cfg.showElite2);
+		if (t === 'TITAN' || t === 'T') return Boolean(cfg.showTitan);
+		if (t === 'COLOSSUS' || t === 'C') return Boolean(cfg.showColossus);
+		if (t === 'HERO' || t === 'H' || t === 'EVENT_HERO' || t === 'HERO_EVENT' || t === 'EVENT' || t.includes('HERO')) return Boolean(cfg.showHero);
+		return false;
+	}
+
+	function injectStyles() {
+		if (document.getElementById('rp-map-ll-timer-css')) return;
+		const st = document.createElement('style');
+		st.id = 'rp-map-ll-timer-css';
+		st.textContent = `
+			.hud-container .rp-map-ll-bar {
+				position: absolute;
+				top: 63px;
+				left: 50%;
+				transform: translateX(-50%);
+				z-index: 5;
+				display: none;
+				flex-direction: column;
+				align-items: center;
+				gap: 1px;
+				max-width: 326px;
+				padding: 2px 9px 3px 9px;
+				background: rgba(20, 14, 11, 0.92);
+				border: 1px solid #6b635b;
+				border-top: none;
+				border-radius: 0 0 4px 4px;
+				box-shadow: 0 2px 6px rgba(0, 0, 0, 0.75);
+				font-family: Arial, Tahoma, sans-serif;
+				font-size: 11px;
+				font-weight: 700;
+				line-height: 13px;
+				white-space: nowrap;
+				pointer-events: auto;
+				cursor: default;
+				text-shadow: 0 1px 2px #000;
+			}
+			.hud-container .rp-map-ll-bar.visible {
+				display: inline-flex;
+			}
+			.hud-container .rp-map-ll-bar-line {
+				max-width: 308px;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+			.rp-map-ll-wait { color: #ffffff !important; }
+			.rp-map-ll-window { color: #f5a623 !important; }
+			.rp-map-ll-expired { color: #ff5b5b !important; }
+			.rp-map-ll-found { color: #34d399 !important; }
+			.tip-wrapper .rp-map-ll-tip-box {
+				margin-top: 4px;
+				padding-top: 3px;
+				border-top: 1px solid rgba(255, 255, 255, 0.16);
+				font-size: 11px;
+				line-height: 14px;
+				text-align: left;
+			}
+			.tip-wrapper .rp-map-ll-tip-line {
+				font-weight: 700;
+				white-space: nowrap;
+			}
+			.tip-wrapper .rp-map-ll-tip-minmax {
+				font-size: 10px;
+				font-weight: 400;
+				color: #b8b8b8;
+				white-space: nowrap;
+				margin-bottom: 2px;
+			}
+		`;
+		(document.head || document.documentElement).appendChild(st);
+	}
+
+	// Baza map respawnu herosów i tytanów (PL + COM z Rzabboard base_com/base_pl) — zero zapytań sieciowych
+	const BASE_HERO_MAPS = {"shaiharrud desert - east":["young dragon"],"hebrehoth's temple - vestibule":["young dragon"],"nomadic yurt":["young dragon"],"grotto of sacrifice":["young dragon"],"cave of trial":["young dragon"],"shaiharrud desert - west":["young dragon"],"desert storm cave - 1st chamber":["young dragon"],"desert storm cave - 2nd chamber":["young dragon"],"jaws cave":["young dragon"],"vultury":["young dragon"],"dragon rockfoil":["young dragon"],"vulture's cave - 1st chamber":["young dragon"],"vulture's cave - 2nd chamber":["young dragon"],"rocks of dead":["young dragon"],"vapor's cliff":["young dragon","vapor veneno"],"bremus an archipelago":["pious friar"],"rem island":["pious friar"],"caneum isle":["pious friar"],"magradit island":["pious friar"],"shipwreck island":["pious friar"],"agia triada":["pious friar","święty braciszek"],"rosarians' monastery - outbuilding":["pious friar"],"rosarians' monastery - bell tower":["pious friar"],"rosarians' monastery - frater house":["pious friar"],"rosarians' monastery - abbot's cell":["pious friar"],"rosarians' monastery - attic - 2nd floor":["pious friar"],"rosarians' monastery - attic - 1st floor":["pious friar"],"rosarians' monastery - temple":["pious friar"],"rosarians' monastery - garth":["pious friar"],"rosarians' monastery - chapter house":["pious friar"],"rosarians' monastery - refectory":["pious friar"],"rosarians' monastery - ne tower - 1st floor":["pious friar"],"rosarians' monastery - dormitory":["pious friar"],"rosarians' monastery - brewery":["pious friar"],"arpan plateau":["prince kasim"],"rocky graveyard - 1st level":["prince kasim"],"rocky graveyard - 2nd level":["prince kasim"],"rocky graveyard - 3rd level":["prince kasim"],"golden sands":["prince kasim"],"pyramid of the desert lord - 1st level":["prince kasim"],"pyramid of the desert lord - 2nd level":["prince kasim"],"ruins of desert storms":["prince kasim"],"valley of dry tears":["prince kasim"],"silent ruins":["prince kasim"],"oasis of seven winds":["prince kasim"],"old village":["prince kasim"],"arid valley":["prince kasim"],"fishermen's village":["prince kasim"],"desert catacombs - 1st chamber":["negthotep the abyss priest"],"desert catacombs - 2nd chamber":["negthotep the abyss priest"],"desert catacombs - 3rd chamber":["negthotep the abyss priest"],"desert catacombs - 4th chamber":["negthotep the abyss priest"],"desert catacombs - 5th chamber":["negthotep the abyss priest"],"desert catacombs - catacombs of violent death":["negthotep the abyss priest"],"desert catacombs - crypt of revealed assassins":["negthotep the abyss priest"],"desert catacombs - catacombs of cursed souls":["negthotep the abyss priest"],"desert catacombs - hall of broken hopes":["negthotep the abyss priest"],"desert catacombs - hall of broken dreams":["negthotep the abyss priest"],"desert catacombs - western tunnel of memory":["negthotep the abyss priest"],"desert catacombs - eastern tunnel of memory":["negthotep the abyss priest"],"desert catacombs - catacombs of bloody travels":["negthotep the abyss priest"],"desert catacombs - catacombs of fallen guardsmen":["negthotep the abyss priest"],"desert catacombs - tomb of seth":["negthotep the abyss priest"],"altepetl mahoptekan":["tepeyollotl"],"western mictlan - 2nd level":["tepeyollotl"],"western mictlan - 3rd level":["tepeyollotl"],"western mictlan - 4th level":["tepeyollotl"],"western mictlan - 5th level":["tepeyollotl"],"western mictlan - 6th level":["tepeyollotl"],"western mictlan - 7th level":["tepeyollotl"],"western mictlan - 8th level":["tepeyollotl"],"eastern mictlan - 2nd level":["tepeyollotl"],"eastern mictlan - 3rd level":["tepeyollotl"],"eastern mictlan - 4th level":["tepeyollotl"],"eastern mictlan - 5th level":["tepeyollotl"],"eastern mictlan - 6th level":["tepeyollotl"],"eastern mictlan - 7th level":["tepeyollotl"],"eastern mictlan - 8th level":["tepeyollotl"],"topan - 2nd level":["tepeyollotl"],"topan - 3rd level":["tepeyollotl"],"topan - 4th level":["tepeyollotl"],"topan - 5th level":["tepeyollotl"],"topan - 6th level":["tepeyollotl"],"topan - 7th level":["tepeyollotl"],"topan - 8th level":["tepeyollotl"],"topan - 9th level":["tepeyollotl"],"xiuh atl rift":["tepeyollotl"],"oztotl tzacua - 1st level - 2nd chamber":["tepeyollotl"],"oztotl tzacua - 2nd level - 1st chamber":["tepeyollotl"],"oztotl tzacua - 2nd level - 2nd chamber":["tepeyollotl"],"oztotl tzacua - 3rd level - 1st chamber":["tepeyollotl"],"oztotl tzacua - 3rd level - 2nd chamber":["tepeyollotl"],"oztotl tzacua - 4th level - 1st chamber":["tepeyollotl"],"oztotl tzacua - 4th level - 2nd chamber":["tepeyollotl"],"oztotl tzacua - 5th level":["tepeyollotl"],"damned castle":["triad specter"],"damned castle - entry hallway":["triad specter"],"damned castle - west dungeons":["triad specter"],"damned castle - east dungeons":["triad specter"],"damned castle - west dungeons - 2nd level":["triad specter"],"damned castle - east dungeons - 2nd level":["triad specter"],"damned castle - deep dungeons":["triad specter"],"damned castle - east chamber":["triad specter"],"damned castle - west chamber":["triad specter"],"damned castle - east hallway":["triad specter"],"damned castle - west hallway":["triad specter"],"damned castle - sacrificial hall":["triad specter"],"damned castle - east connector":["triad specter"],"damned castle - west connector":["triad specter"],"damned castle - north chamber":["triad specter"],"west slope":["triad specter"],"filthy wasteland":["triad specter"],"moaning gorge":["triad specter"],"hanged man's borderland":["triad specter"],"rocky junction":["triad specter"],"cold winds retreat":["triad specter"],"roots gorge":["oakhornus"],"bushy grotto - 1st level - 1st chamber":["oakhornus"],"bushy grotto - 1st level - 2nd chamber":["oakhornus"],"bushy grotto - 1st level - 3rd chamber":["oakhornus"],"bushy grotto - 2nd level - 1st chamber":["oakhornus"],"bushy grotto - 2nd level - 2nd chamber":["oakhornus"],"bushy grotto - 2nd level - 3rd chamber":["oakhornus"],"source of the roots":["oakhornus"],"cave of root spell - 1st level - 1st chamber":["oakhornus"],"cave of root spell - 1st level - 2nd chamber":["oakhornus"],"cave of root spell - 1st level - 3rd chamber":["oakhornus"],"cave of root spell - 1st level - 4th chamber":["oakhornus"],"cave of root spell - 2nd level - 1st chamber":["oakhornus"],"cave of root spell - 2nd level - 2nd chamber":["oakhornus"],"ligneous cliff":["oakhornus"],"erring montane":["oakhornus"],"sand thicket":["oakhornus"],"wailing cascades":["vapor veneno"],"thick woods":["vapor veneno"],"streams of whispering waters":["vapor veneno"],"hidden haven":["vapor veneno"],"golden grove":["vapor veneno"],"vale of the deathstream":["vapor veneno"],"marsh of the dead":["vapor veneno"],"rotting mire":["vapor veneno"],"valley of the creeping scream":["vapor veneno"],"poisoned fens":["vapor veneno"],"sodden grounds":["vapor veneno"],"misty forest":["vapor veneno"],"theologians guild":["mulher ma"],"forgotten galleries":["mulher ma"],"ancient arteries l.2 - cave 1":["mulher ma"],"ancient arteries l.2 - cave 2":["mulher ma"],"ancient arteries l.3":["mulher ma"],"old passage":["mulher ma"],"suicide pass":["mulher ma"],"forbidden grotto":["mulher ma"],"abandoned noiridum l.2":["mulher ma"],"abandoned noiridum l.3 - cave 1":["mulher ma"],"abandoned noiridum l.3 - cave 2":["mulher ma"],"abandoned noiridum l.3 - cave 3":["mulher ma"],"cult antechamber":["demonis lord of the void"],"dark chambers":["demonis lord of the void"],"dreadful dorms":["demonis lord of the void"],"corridor of last hopes":["demonis lord of the void"],"halls of sundering":["demonis lord of the void"],"cult dungeon":["demonis lord of the void"],"mysterious abode":["demonis lord of the void"],"confession hall of the dying":["demonis lord of the void"],"hall of a thousand candles":["demonis lord of the void"],"illusive road":["frightener"],"forest of the lost":["frightener"],"dead grove":["frightener"],"starless thicket":["frightener"],"slope of the old gods":["frightener"],"land of whispering thorns":["frightener"],"cave of petrified bark - 1st level - 1st chamber":["frightener"],"cave of petrified bark - 1st level - 2nd chamber":["frightener"],"cave of petrified bark - 2nd level":["frightener"],"rookfeather ridge":["viviana nandin"],"sham al mires":["viviana nandin"],"whispering wilderness":["viviana nandin"],"wind gust forest":["viviana nandin"],"flowery borderlands":["viviana nandin"],"ruins of tass zhil":["viviana nandin"],"crystal cave - 1st level":["usurer grauhaz"],"crystal cave - 2nd level - 1st chamber":["usurer grauhaz"],"crystal hall of sorrow":["usurer grauhaz"],"crystal cave - 2nd level - 2nd chamber":["usurer grauhaz"],"crystal cave - 3rd level - 1st chamber":["usurer grauhaz"],"crystal cave - 3rd level - 2nd chamber":["usurer grauhaz"],"crystal cave - 4th level":["usurer grauhaz"],"crystal cave - 5th level":["usurer grauhaz"],"crystal cave - 6th level":["usurer grauhaz"],"orcish highland":["insane orc hunter"],"orc shaman grotto - 1st level - 1st chamber":["insane orc hunter"],"orc shaman grotto - 1st level - 2nd chamber":["insane orc hunter"],"orc shaman grotto - 2nd level - 1st chamber":["insane orc hunter"],"orc shaman grotto - 2nd level - 2nd chamber":["insane orc hunter"],"red orc village":["insane orc hunter"],"cave of orcish horde - 1st level - 1st chamber":["insane orc hunter"],"cave of orcish horde - 1st level - 2nd chamber":["insane orc hunter"],"cave of orcish horde - 2nd level - 1st chamber":["insane orc hunter"],"cave of orcish horde - 2nd level - 2nd chamber":["insane orc hunter"],"kruzo family estates":["insane orc hunter"],"vanquisher's burial mounds":["insane orc hunter"],"tristam":["spellcaster atalia","czarująca atalia"],"plundered chapel":["spellcaster atalia"],"deserted prison":["spellcaster atalia"],"tristam dungeon":["spellcaster atalia"],"atalia's house":["spellcaster atalia"],"house of black magic":["spellcaster atalia"],"amra's house":["spellcaster atalia"],"insane witch's house":["spellcaster atalia"],"old witch's house":["spellcaster atalia"],"defiled chapel":["spellcaster atalia"],"robbed temple":["spellcaster atalia"],"adariel's house":["spellcaster atalia"],"broom storage":["spellcaster atalia"],"sabbath mountains":["spellcaster atalia"],"witch's cauldron":["spellcaster atalia"],"eerie road":["spellcaster atalia"],"howling ravine":["sheepless shepherd"],"howling cave":["sheepless shepherd"],"vixen knoll":["sheepless shepherd"],"highlanders cavern - 1st level":["sheepless shepherd"],"highlanders cavern - 2nd level":["sheepless shepherd"],"highlanders cavern - 3rd level":["sheepless shepherd"],"highlanders pass":["sheepless shepherd"],"valley of desert circles":["golden roger"],"sands of the enslaved":["golden roger"],"sandy grotto - 1st level - 1st hall":["golden roger"],"quicksands":["golden roger"],"lighthouse coast":["golden roger"],"corsair den - 1st chamber":["golden roger"],"corsair den - 2nd chamber":["golden roger"],"corsair den - 3rd chamber":["golden roger"],"corsair den - 4th chamber":["golden roger"],"corsair den - 5th chamber":["golden roger"],"corsair den - 6th chamber":["golden roger"],"hidden grotto of sea devils - corridor":["golden roger"],"hidden sea devil grotto - arsenal":["golden roger"],"hidden sea devil grotto":["golden roger"],"delusive trail":["night's mistress"],"evergreen pathways":["night's mistress"],"selva oscura":["night's mistress","kochanka nocy","cynga"],"reptile dale":["night's mistress"],"tangled woods":["night's mistress"],"centaur valley":["night's mistress"],"sinister marshes":["night's mistress"],"vesa's misty meadow":["night's mistress","grove sentinel"],"moldy paths - 1st level - 1st chamber":["night's mistress"],"moldy paths - 1st level - 2nd chamber":["night's mistress"],"moldy paths - 1st level - 3rd chamber":["night's mistress"],"moldy paths - 2nd level":["night's mistress"],"mystic clearing":["spiteful guide"],"lazurite grotto - 1st level":["spiteful guide"],"lazurite grotto - 2nd level":["spiteful guide"],"lazurite grotto - 3rd level - 1st chamber":["spiteful guide"],"lazurite grotto - 3rd level - 2nd chamber":["spiteful guide"],"forsaken trail":["spiteful guide"],"silent steps grotto - 1st chamber":["spiteful guide"],"silent steps grotto - 2nd chamber":["spiteful guide"],"silent steps grotto - 3rd chamber":["spiteful guide"],"wet grotto - 1st level":["spiteful guide"],"wet grotto - 1st level - side corridor":["spiteful guide"],"wet grotto - 2nd level - corridor":["spiteful guide"],"gloomy passage":["spiteful guide"],"devastated abbey":["spiteful guide"],"andarum ilami":["possessed paladin","opętany paladyn","kurza ślepota"],"andarum temple":["possessed paladin"],"andarum temple - left descent":["possessed paladin"],"andarum temple - underground":["possessed paladin"],"andarum temple - right descent":["possessed paladin"],"andarum temple - library":["possessed paladin"],"andarum temple - monk's quarters":["possessed paladin"],"sherpas burial grounds":["possessed paladin"],"snow souls crypts - 3rd level":["possessed paladin"],"snow souls crypts - 2nd level":["possessed paladin"],"snow souls crypts - 1st level":["possessed paladin"],"frostsong rocks":["possessed paladin"],"blind excavation":["hellish skeletor"],"margoria's mine":["hellish skeletor"],"margoria":["hellish skeletor","piekielny kościej"],"margoria's labyrinth":["hellish skeletor"],"traitors' shaft":["hellish skeletor"],"treacherous passage - 2nd level":["hellish skeletor"],"treacherous passage - 1st level":["hellish skeletor"],"choukker hatchery - 1st level":["hellish skeletor"],"choukker hatchery - 2nd level":["hellish skeletor"],"choukker hatchery - 3rd level":["hellish skeletor"],"pinetree wilds":["grove sentinel"],"verdant crossroads":["grove sentinel"],"crescent rise":["grove sentinel"],"sacred grove - 1st floor - chamber 1":["grove sentinel"],"forsaken sacred grove - 2nd floor":["grove sentinel"],"death's notch":["grove sentinel"],"hill of weepers":["grove sentinel"],"weeping grotto - 1st level - 1st chamber":["grove sentinel"],"weeping grotto - 1st level - 2nd chamber":["grove sentinel"],"weeping grotto - 2nd level":["grove sentinel"],"weeping grotto - 3rd level":["grove sentinel"],"ice throne room":["tanroth"],"hall of ruined temple":["dragon guardian barbatos"],"teotihuacan - main chamber":["tezcatlipoca"],"den of lizard nightmares - spring":["maddok magua"],"chamber of bloody rites":["daemons summoner"],"source of memories":["huntress of memories"],"goblin dwelling - forge":["versus zoons"],"politraka volcano - infernal abyss":["infernal archmage"],"bandits' hideout - vault":["renegade baulus"],"caerbannog's grotto - 2nd chamber":["killer rabbit"],"shimmering cavern":["virgin eagless"],"pustynia shaiharrud - zachód":["młody smok"],"jaskinia piaskowej burzy s.1":["młody smok"],"jaskinia piaskowej burzy s.2":["młody smok"],"sępiarnia":["młody smok"],"jaskinia szczęk":["młody smok"],"pustynia shaiharrud - wschód":["młody smok"],"jaskinia odwagi":["młody smok"],"jurta nomadzka":["młody smok"],"grota poświęcenia":["młody smok"],"świątynia hebrehotha - przedsionek":["młody smok"],"smocze skalisko":["młody smok"],"jaskinia sępa s.2":["młody smok"],"jaskinia sępa s.1":["młody smok"],"urwisko vapora":["młody smok","vapor veneno"],"skały umarłych":["młody smok"],"pustynne katakumby - sala 1":["negthotep czarny kapłan"],"pustynne katakumby - komnata krwawych wypraw":["negthotep czarny kapłan"],"pustynne katakumby - sala 2":["negthotep czarny kapłan"],"pustynne katakumby - sala 4":["negthotep czarny kapłan"],"pustynne katakumby - sala 3":["negthotep czarny kapłan"],"pustynne katakumby - komnata opętanych dusz":["negthotep czarny kapłan"],"pustynne katakumby - sala 5":["negthotep czarny kapłan"],"pustynne katakumby - komnata odnalezionych skrytobójców":["negthotep czarny kapłan"],"pustynne katakumby - komnata gwałtownej śmierci":["negthotep czarny kapłan"],"pustynne katakumby - komnata poległych legionistów":["negthotep czarny kapłan"],"pustynne katakumby - korytarz porzuconych nadziei":["negthotep czarny kapłan"],"pustynne katakumby - korytarz porzuconych marzeń":["negthotep czarny kapłan"],"pustynne katakumby - wschodni tunel jaźni":["negthotep czarny kapłan"],"pustynne katakumby - zachodni tunel jaźni":["negthotep czarny kapłan"],"pustynne katakumby - grobowiec seta":["negthotep czarny kapłan"],"potępione zamczysko":["widmo triady"],"potępione zamczysko - korytarz wejściowy":["widmo triady"],"potępione zamczysko - lochy zachodnie p.1":["widmo triady"],"potępione zamczysko - lochy wschodnie p.1":["widmo triady"],"potępione zamczysko - sala ofiarna":["widmo triady"],"potępione zamczysko - korytarz zachodni":["widmo triady"],"potępione zamczysko - korytarz wschodni":["widmo triady"],"potępione zamczysko - zachodnia komnata":["widmo triady"],"potępione zamczysko - wschodnia komnata":["widmo triady"],"potępione zamczysko - lochy zachodnie p.2":["widmo triady"],"potępione zamczysko - lochy wschodnie p.2":["widmo triady"],"potępione zamczysko - głębokie lochy":["widmo triady"],"potępione zamczysko - północna komnata":["widmo triady"],"potępione zamczysko - łącznik wschodni":["widmo triady"],"potępione zamczysko - łącznik zachodni":["widmo triady"],"zachodnie zbocze":["widmo triady"],"plugawe pustkowie":["widmo triady"],"jęczywąwóz":["widmo triady"],"pogranicze wisielców":["widmo triady"],"skalisty styk":["widmo triady"],"zacisze zimnych wiatrów":["widmo triady"],"zachodni mictlan p.2":["tepeyollotl"],"zachodni mictlan p.3":["tepeyollotl"],"zachodni mictlan p.4":["tepeyollotl"],"zachodni mictlan p.5":["tepeyollotl"],"zachodni mictlan p.6":["tepeyollotl"],"zachodni mictlan p.7":["tepeyollotl"],"zachodni mictlan p.8":["tepeyollotl"],"wschodni mictlan p.2":["tepeyollotl"],"wschodni mictlan p.3":["tepeyollotl"],"wschodni mictlan p.4":["tepeyollotl"],"wschodni mictlan p.5":["tepeyollotl"],"wschodni mictlan p.6":["tepeyollotl"],"wschodni mictlan p.7":["tepeyollotl"],"wschodni mictlan p.8":["tepeyollotl"],"topan p.2":["tepeyollotl"],"topan p.3":["tepeyollotl"],"topan p.4":["tepeyollotl"],"topan p.5":["tepeyollotl"],"topan p.6":["tepeyollotl"],"topan p.7":["tepeyollotl"],"topan p.8":["tepeyollotl"],"topan p.9":["tepeyollotl"],"niecka xiuh atl":["tepeyollotl"],"oztotl tzacua p.1 - sala 2":["tepeyollotl"],"oztotl tzacua p.2 - sala 1":["tepeyollotl"],"oztotl tzacua p.2 - sala 2":["tepeyollotl"],"oztotl tzacua p.3 - sala 1":["tepeyollotl"],"oztotl tzacua p.3 - sala 2":["tepeyollotl"],"oztotl tzacua p.4 - sala 1":["tepeyollotl"],"oztotl tzacua p.4 - sala 2":["tepeyollotl"],"oztotl tzacua p.5":["tepeyollotl"],"wąwóz zakorzenionych dusz":["dęborożec"],"krzaczasta grota p.1 - sala 1":["dęborożec"],"krzaczasta grota p.1 - sala 2":["dęborożec"],"krzaczasta grota p.1 - sala 3":["dęborożec"],"krzaczasta grota p.2 - sala 1":["dęborożec"],"krzaczasta grota p.2 - sala 2":["dęborożec"],"krzaczasta grota p.2 - sala 3":["dęborożec"],"źródło zakorzenionego ludu":["dęborożec"],"jaskinia korzennego czaru p.1 - sala 1":["dęborożec"],"jaskinia korzennego czaru p.1 - sala 2":["dęborożec"],"jaskinia korzennego czaru p.1 - sala 3":["dęborożec"],"jaskinia korzennego czaru p.1 - sala 4":["dęborożec"],"jaskinia korzennego czaru p.2 - sala 1":["dęborożec"],"jaskinia korzennego czaru p.2 - sala 2":["dęborożec"],"urwisko zdrewniałych":["dęborożec"],"regiel zabłąkanych":["dęborożec"],"piaskowa gęstwina":["dęborożec"],"zawodzące kaskady":["vapor veneno"],"głuchy las":["vapor veneno"],"strumienie szemrzących wód":["vapor veneno"],"skryty azyl":["vapor veneno"],"złota dąbrowa":["vapor veneno"],"dolina potoku śmierci":["vapor veneno"],"bagna umarłych":["vapor veneno"],"gnijące topielisko":["vapor veneno"],"dolina pełznącego krzyku":["vapor veneno"],"zatrute torfowiska":["vapor veneno"],"grząska ziemia":["vapor veneno"],"mglisty las":["vapor veneno"],"gildia teologów":["mulher ma"],"zapomniane sztolnie":["mulher ma"],"zamierzchłe arterie p.2 - sala 1":["mulher ma"],"zamierzchłe arterie p.2 - sala 2":["mulher ma"],"zamierzchłe arterie p.3":["mulher ma"],"dawny przełaz":["mulher ma"],"szczerba samobójców":["mulher ma"],"zakazana grota":["mulher ma","hipotermia"],"porzucone noiridum p.2":["mulher ma","hipotermia"],"porzucone noiridum p.3 - sala 1":["mulher ma","hipotermia"],"porzucone noiridum p.3 - sala 2":["mulher ma","hipotermia"],"porzucone noiridum p.3 - sala 3":["mulher ma","hipotermia"],"przedsionek kultu":["demonis pan nicości"],"mroczne komnaty":["demonis pan nicości"],"przerażające sypialnie":["demonis pan nicości"],"tajemnicza siedziba":["demonis pan nicości"],"sala spowiedzi konających":["demonis pan nicości"],"sala tysiąca świec":["demonis pan nicości"],"lochy kultu":["demonis pan nicości"],"sale rozdzierania":["demonis pan nicości"],"korytarz ostatnich nadziei":["demonis pan nicości"],"złudny trakt":["przeraza"],"bór zagubionych":["przeraza"],"martwy las":["przeraza"],"ziemia szepczących cierni":["przeraza"],"grota skamieniałej kory p.1 - sala 1":["przeraza"],"grota skamieniałej kory p.1 - sala 2":["przeraza"],"zbocze starych bogów":["przeraza"],"bezgwiezdna gęstwina":["przeraza"],"grota skamieniałej kory p.2":["przeraza"],"grań gawronich piór":["viviana nandin"],"ruiny tass zhil":["viviana nandin"],"błota sham al":["viviana nandin"],"głusza świstu":["viviana nandin"],"las porywów wiatru":["viviana nandin"],"kwieciste kresy":["viviana nandin"],"kryształowa grota p.1":["lichwiarz grauhaz"],"kryształowa grota p.2 - sala 1":["lichwiarz grauhaz"],"kryształowa grota p.2 - sala 2":["lichwiarz grauhaz"],"kryształowa grota - sala smutku":["lichwiarz grauhaz"],"kryształowa grota p.3 - sala 1":["lichwiarz grauhaz"],"kryształowa grota p.3 - sala 2":["lichwiarz grauhaz"],"kryształowa grota p.4":["lichwiarz grauhaz"],"kryształowa grota p.5":["lichwiarz grauhaz"],"kryształowa grota p.6":["lichwiarz grauhaz"],"orcza wyżyna":["obłąkany łowca orków"],"grota orczych szamanów p.1 s.1":["obłąkany łowca orków"],"grota orczych szamanów p.1 s.2":["obłąkany łowca orków"],"grota orczych szamanów p.2 s.1":["obłąkany łowca orków"],"grota orczych szamanów p.2 s.2":["obłąkany łowca orków"],"osada czerwonych orków":["obłąkany łowca orków"],"grota orczej hordy p.1 s.1":["obłąkany łowca orków"],"grota orczej hordy p.1 s.2":["obłąkany łowca orków"],"grota orczej hordy p.2 s.1":["obłąkany łowca orków"],"grota orczej hordy p.2 s.2":["obłąkany łowca orków"],"kurhany zwyciężonych":["obłąkany łowca orków"],"włości rodu kruzo":["obłąkany łowca orków"],"splądrowana kaplica":["czarująca atalia"],"ograbiona świątynia":["czarująca atalia"],"splugawiona kaplica":["czarująca atalia"],"dom atalii":["czarująca atalia"],"opuszczone więzienie":["czarująca atalia"],"dom amry":["czarująca atalia"],"dom nawiedzonej wiedźmy":["czarująca atalia"],"dom adariel":["czarująca atalia"],"dom starej czarownicy":["czarująca atalia"],"dom czarnej magii":["czarująca atalia"],"magazyn mioteł":["czarująca atalia"],"lochy tristam":["czarująca atalia"],"wiedźmie kotłowisko":["czarująca atalia"],"upiorna droga":["czarująca atalia"],"sabatowe góry":["czarująca atalia"],"wyjący wąwóz":["baca bez łowiec","arktyczny głód"],"wyjąca jaskinia":["baca bez łowiec","arktyczny głód"],"babi wzgórek":["baca bez łowiec","arktyczny głód"],"góralska pieczara p.1":["baca bez łowiec","arktyczny głód"],"góralska pieczara p.2":["baca bez łowiec","arktyczny głód"],"góralska pieczara p.3":["baca bez łowiec","arktyczny głód"],"góralskie przejście":["baca bez łowiec","arktyczny głód"],"latarniane wybrzeże":["złoty roger"],"korsarska nora - sala 1":["złoty roger"],"korsarska nora - sala 2":["złoty roger"],"korsarska nora - sala 3":["złoty roger"],"korsarska nora - sala 4":["złoty roger"],"korsarska nora - sala 5":["złoty roger"],"korsarska nora - sala 6":["złoty roger"],"ukryta grota morskich diabłów - korytarz":["złoty roger"],"ukryta grota morskich diabłów - arsenał":["złoty roger"],"ukryta grota morskich diabłów":["złoty roger"],"piachy zniewolonych":["złoty roger"],"piaszczysta grota p.1 - sala 1":["złoty roger"],"dolina pustynnych kręgów":["złoty roger"],"ruchome piaski":["złoty roger"],"klasztor różanitów - świątynia":["święty braciszek"],"klasztor różanitów - wirydarz":["święty braciszek"],"klasztor różanitów - cela opata":["święty braciszek"],"klasztor różanitów - wieża płn.-wsch. p.1":["święty braciszek"],"klasztor różanitów - strych p.1":["święty braciszek"],"klasztor różanitów - strych p.2":["święty braciszek"],"klasztor różanitów - kapitularz":["święty braciszek"],"klasztor różanitów - fraternia":["święty braciszek"],"klasztor różanitów - refektarz":["święty braciszek"],"klasztor różanitów - dormitoria":["święty braciszek"],"klasztor różanitów - pomieszczenia gospodarcze":["święty braciszek"],"klasztor różanitów - klasztorny browar":["święty braciszek"],"klasztor różanitów - dzwonnica":["święty braciszek"],"archipelag bremus an":["święty braciszek"],"wyspa rem":["święty braciszek"],"wyspa caneum":["święty braciszek"],"wyspa magradit":["święty braciszek"],"wyspa wraków":["święty braciszek"],"płaskowyż arpan":["książę kasim"],"skalne cmentarzysko p.1":["książę kasim"],"skalne cmentarzysko p.2":["książę kasim"],"skalne cmentarzysko p.3":["książę kasim"],"złote piaski":["książę kasim"],"piramida pustynnego władcy p.1":["książę kasim"],"piramida pustynnego władcy p.2":["książę kasim"],"stare sioło":["książę kasim"],"sucha dolina":["książę kasim"],"wioska rybacka":["książę kasim"],"oaza siedmiu wichrów":["książę kasim"],"ruiny pustynnych burz":["książę kasim"],"ciche rumowiska":["książę kasim"],"dolina suchych łez":["książę kasim"],"złowrogie bagna":["kochanka nocy","cynga"],"zagrzybiałe ścieżki p.1 - sala 1":["kochanka nocy","cynga"],"zagrzybiałe ścieżki p.1 - sala 2":["kochanka nocy","cynga"],"zagrzybiałe ścieżki p.1 - sala 3":["kochanka nocy","cynga"],"zagrzybiałe ścieżki p.2":["kochanka nocy","cynga"],"błędny szlak":["kochanka nocy","cynga"],"zawiły bór":["kochanka nocy","cynga"],"iglaste ścieżki":["kochanka nocy","cynga"],"gadzia kotlina":["kochanka nocy","cynga"],"mglista polana vesy":["kochanka nocy","koziec mąciciel ścieżek","cynga"],"dolina centaurów":["kochanka nocy","cynga"],"księżycowe wzniesienie":["koziec mąciciel ścieżek","cynga"],"zapomniany święty gaj p.1 - sala 1":["koziec mąciciel ścieżek"],"wzgórze płaczek":["koziec mąciciel ścieżek","cynga"],"płacząca grota p.1 - sala 1":["koziec mąciciel ścieżek","cynga"],"płacząca grota p.1 - sala 2":["koziec mąciciel ścieżek","cynga"],"płacząca grota p.2":["koziec mąciciel ścieżek","cynga"],"płacząca grota p.3":["koziec mąciciel ścieżek"],"liściaste rozstaje":["koziec mąciciel ścieżek"],"sosnowe odludzie":["koziec mąciciel ścieżek","cynga"],"trupia przełęcz":["koziec mąciciel ścieżek","cynga"],"zapomniany święty gaj p.2":["koziec mąciciel ścieżek"],"zdradzieckie przejście p.1":["piekielny kościej"],"zdradzieckie przejście p.2":["piekielny kościej"],"wylęgarnia choukkerów p.1":["piekielny kościej"],"wylęgarnia choukkerów p.2":["piekielny kościej"],"wylęgarnia choukkerów p.3":["piekielny kościej"],"labirynt margorii":["piekielny kościej"],"kopalnia margorii":["piekielny kościej"],"szyb zdrajców":["piekielny kościej"],"ślepe wyrobisko":["piekielny kościej"],"świątynia andarum":["opętany paladyn"],"świątynia andarum - zejście lewe":["opętany paladyn"],"świątynia andarum - zejście prawe":["opętany paladyn"],"świątynia andarum - podziemia":["opętany paladyn"],"świątynia andarum - biblioteka":["opętany paladyn"],"świątynia andarum - lokum mnichów":["opętany paladyn"],"krypty dusz śniegu p.1":["opętany paladyn"],"krypty dusz śniegu p.2":["opętany paladyn"],"krypty dusz śniegu p.3":["opętany paladyn"],"skały mroźnych śpiewów":["opętany paladyn","kurza ślepota"],"cmentarzysko szerpów":["opętany paladyn","kurza ślepota"],"uroczysko":["zły przewodnik"],"lazurytowa grota p.1":["zły przewodnik"],"lazurytowa grota p.2":["zły przewodnik"],"lazurytowa grota p.3 - sala 2":["zły przewodnik"],"lazurytowa grota p.3 - sala 1":["zły przewodnik"],"zapomniany szlak":["zły przewodnik"],"mokra grota p.1":["zły przewodnik"],"mokra grota p.1 - boczny korytarz":["zły przewodnik"],"mokra grota p.2 - korytarz":["zły przewodnik"],"grota bezszelestnych kroków - sala 1":["zły przewodnik"],"grota bezszelestnych kroków - sala 2":["zły przewodnik"],"grota bezszelestnych kroków - sala 3":["zły przewodnik"],"zniszczone opactwo":["zły przewodnik"],"mroczny przesmyk":["zły przewodnik"],"sala tronowa":["tanroth"],"sala zrujnowanej świątyni":["barbatos smoczy strażnik"],"teotihuacan":["tezcatlipoca"],"nora jaszczurzych koszmarów - źródło":["maddok magua"],"komnata krwawych obrzędów":["przyzywacz demonów"],"źródło wspomnień":["łowczyni wspomnień"],"goblińskie lokum - siedziba":["versus zoons"],"wulkan politraki - piekielne czeluście":["piekielny arcymag"],"bandyckie chowisko - skarbiec":["renegat baulus"],"grota caerbannoga - leże bestii":["zabójczy królik"],"migotliwa pieczara":["dziewicza orlica"],"fort eder":["głębokie odmrożenie"],"ciemnica szubrawców p.1 - sala 1":["głębokie odmrożenie"],"ciemnica szubrawców p.1 - sala 2":["głębokie odmrożenie"],"ciemnica szubrawców p.1 - sala 3":["głębokie odmrożenie"],"stary kupiecki trakt":["głębokie odmrożenie"],"stukot widmowych kół":["głębokie odmrożenie"],"wertepy rzezimieszków":["głębokie odmrożenie"],"warczące osuwiska":["głębokie odmrożenie"],"legowisko wilczej hordy":["głębokie odmrożenie"],"krasowa pieczara p.2":["głębokie odmrożenie"],"krasowa pieczara p.3":["głębokie odmrożenie"],"wilcza skarpa":["głębokie odmrożenie"],"porzucone pasieki":["głębokie odmrożenie"],"kopalnia kapiącego miodu p.1 - sala 1":["głębokie odmrożenie"],"kopalnia kapiącego miodu p.2 - sala 1":["głębokie odmrożenie"],"kopalnia kapiącego miodu p.3":["głębokie odmrożenie"],"kopalnia kapiącego miodu p.2 - sala 2":["głębokie odmrożenie"],"kopalnia kapiącego miodu p.1 - sala 2":["głębokie odmrożenie"],"kamienna jaskinia - sala 2":["kurza ślepota"],"kamienna jaskinia - sala 1":["kurza ślepota"],"śnieżna granica":["kurza ślepota"],"leśny bród":["kurza ślepota"],"mrówcza kolonia p.1 - lewy tunel":["kurza ślepota"],"mrówcza kolonia p.2 - lewe korytarze":["kurza ślepota"],"mrówcza kolonia p.3 - lewa komora jaj":["kurza ślepota"],"mrówcza kolonia p.4 - królewskie gniazdo":["kurza ślepota"],"mrówcza kolonia p.3 - prawa komora jaj":["kurza ślepota"],"mrówcza kolonia p.2 - prawe korytarze":["kurza ślepota"],"mrówcza kolonia p.1 - prawy tunel":["kurza ślepota"],"wioska gnolli":["kurza ślepota"],"jaskinia gnollich szamanów p.2":["kurza ślepota"],"jaskinia gnollich szamanów p.1":["kurza ślepota"],"jaskinia gnollich szamanów p.3":["kurza ślepota"],"radosna polana":["kurza ślepota"],"czeluść ognistej pożogi":["kurza ślepota"],"jezioro ważek":["arktyczny głód"],"opuszczona twierdza":["arktyczny głód"],"czarcie oparzeliska":["arktyczny głód"],"grobowiec przodków":["arktyczny głód"],"zaginiona dolina":["arktyczny głód"],"korytarze milczących intryg p.1":["arktyczny głód"],"korytarze milczących intryg p.2 - sala 1":["arktyczny głód"],"korytarze milczących intryg p.2 - sala 2":["arktyczny głód"],"korytarze milczących intryg p.3":["arktyczny głód"],"sala ukrytych paktów":["arktyczny głód"],"zapomniany las":["hipotermia"],"rozległa równina":["hipotermia"],"wzgórza obłędu":["hipotermia"],"dolina gniewu":["hipotermia"],"terytorium furii":["hipotermia"],"zapadlisko zniewolonych":["hipotermia"],"pajęczy las":["hipotermia"],"otchłań pajęczych sieci":["hipotermia"],"dolina pajęczych korytarzy":["hipotermia"],"arachnitopia p.1":["hipotermia"],"arachnitopia p.2":["hipotermia"],"arachnitopia p.3":["hipotermia"],"arachnitopia p.4":["hipotermia"],"arachnitopia p.5":["hipotermia"]};
+
+	const timersByGuild = new Map();
+	const timersByMap = new Map();
+	const timersByName = new Map();
+	const timersByIconSub = new Map();
+	const timersByIconBase = new Map();
+	let llSubscribed = false;
+	let llUnsub = null;
+	let llWaitTimer = null;
+	let tickTimer = null;
+	let hudBarEl = null;
+	let tipHovered = false;
+	let tipTimer = null;
+
+	function normIconKeys(rawIcon) {
+		const s = String(rawIcon || '').trim().split(/[?#]/)[0].toLowerCase().replace(/\\/g, '/');
+		if (!s) return { subpath: '', base: '' };
+		const npcIdx = s.indexOf('/obrazki/npc/');
+		const subpath = (npcIdx !== -1 ? s.slice(npcIdx + '/obrazki/npc/'.length) : s).replace(/^\/+/, '');
+		const parts = subpath.split('/');
+		const base = parts[parts.length - 1] || '';
+		return { subpath, base };
+	}
+
+	function getMiniMapRespEntries() {
+		const out = [];
+		const seen = new Set();
+		const pushObj = (obj) => {
+			if (!obj) return;
+			let nick = '';
+			let icon = '';
+			try {
+				nick = typeof obj.getNick === 'function' ? obj.getNick() : (obj.getData?.()?.d?.nick || '');
+				icon = typeof obj.getIcon === 'function' ? obj.getIcon() : (obj.getData?.()?.d?.icon || '');
+			} catch (_) {
+				return;
+			}
+			const nKey = normMapKey(nick);
+			const iconKeys = icon ? normIconKeys(icon) : { subpath: '', base: '' };
+			if (!nKey && !iconKeys.subpath && !iconKeys.base) return;
+			const dedupKey = `${nKey}|${iconKeys.subpath}`;
+			if (seen.has(dedupKey)) return;
+			seen.add(dedupKey);
+			out.push({ nKey, iconSub: iconKeys.subpath, iconBase: iconKeys.base });
+		};
+		try {
+			const list = W.Engine?.heroesRespManager?.test?.();
+			if (list && typeof list === 'object') {
+				const keys = Object.keys(list);
+				for (let i = 0; i < keys.length; i++) pushObj(list[keys[i]]);
+			}
+		} catch (_) {}
+		if (!out.length) {
+			try {
+				const respCtrl = W.Engine?.miniMapController?.handHeldMiniMapController?.getObjectController?.('resp');
+				const allObj = respCtrl ? (respCtrl.getObjects ? respCtrl.getObjects() : (respCtrl.objects || null)) : null;
+				if (allObj && typeof allObj === 'object') {
+					const keys = Object.keys(allObj);
+					for (let i = 0; i < keys.length; i++) {
+						const p = allObj[keys[i]];
+						pushObj(p && (p.getRef ? p.getRef() : (p.ref || p)));
+					}
+				}
+			} catch (_) {}
+		}
+		return out;
+	}
+
+	function shortProf(raw) {
+		const s = String(raw || '').trim().toLowerCase();
+		if (!s) return '';
+		if (s.length === 1) return s;
+		if (s.startsWith('blade') || s.startsWith('tanc')) return 'b';
+		if (s.startsWith('hunt') || s.startsWith('low') || s.startsWith('łow')) return 'h';
+		if (s.startsWith('mage') || s.startsWith('mag')) return 'm';
+		if (s.startsWith('pal')) return 'p';
+		if (s.startsWith('track') || s.startsWith('trop')) return 't';
+		if (s.startsWith('war') || s.startsWith('woj')) return 'w';
+		return s[0];
+	}
+
+	function rebuildIndex() {
+		timersByMap.clear();
+		timersByName.clear();
+		timersByIconSub.clear();
+		timersByIconBase.clear();
+		timersByGuild.forEach(list => {
+			if (!Array.isArray(list)) return;
+			for (let i = 0; i < list.length; i++) {
+				const t = list[i];
+				if (!t || !t.npc) continue;
+				const minMs = Date.parse(t.minSpawnTime);
+				const maxMs = Date.parse(t.maxSpawnTime);
+				if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) continue;
+				const nameStr = String(t.npc.name || '');
+				const rawTypeStr = t.npc.type
+					? String(t.npc.type).toUpperCase()
+					: (t.npc.isHeroFromEvent ? 'EVENT_HERO' : (String(t.npc.icon || '').toLowerCase().includes('/hev/') ? 'EVENT_HERO' : ''));
+				const entry = {
+					name: nameStr,
+					lvl: t.npc.lvl != null ? String(t.npc.lvl) : '',
+					prof: shortProf(t.npc.prof),
+					type: rawTypeStr,
+					location: t.npc.location ? String(t.npc.location).trim() : '',
+					isPending: Boolean(t.isPending),
+					entranceClosesMs: t.entranceClosesAt ? Date.parse(t.entranceClosesAt) : 0,
+					minMs,
+					maxMs
+				};
+				if (t.npc.location) {
+					const mKey = normMapKey(t.npc.location);
+					if (mKey) {
+						if (!timersByMap.has(mKey)) timersByMap.set(mKey, []);
+						timersByMap.get(mKey).push(entry);
+					}
+				}
+				const nKey = normMapKey(nameStr);
+				if (nKey) {
+					if (!timersByName.has(nKey)) timersByName.set(nKey, []);
+					timersByName.get(nKey).push(entry);
+				}
+				if (t.npc.icon) {
+					const { subpath, base } = normIconKeys(t.npc.icon);
+					if (subpath) {
+						if (!timersByIconSub.has(subpath)) timersByIconSub.set(subpath, []);
+						timersByIconSub.get(subpath).push(entry);
+					}
+					if (base) {
+						if (!timersByIconBase.has(base)) timersByIconBase.set(base, []);
+						timersByIconBase.get(base).push(entry);
+					}
+				}
+			}
+		});
+	}
+
+	function timerScore(t, now) {
+		if (now >= t.minMs && now <= t.maxMs) return { group: 0, val: t.maxMs };
+		if (now < t.minMs) return { group: 1, val: t.minMs };
+		return { group: 2, val: -t.maxMs };
+	}
+
+	function getMatchingTimersForCurrentMap(now) {
+		const mapKey = normMapKey(getCurrentMapName());
+		if (!mapKey) return [];
+
+		const combined = [];
+		const byLoc = timersByMap.get(mapKey);
+		if (byLoc && byLoc.length) {
+			for (let i = 0; i < byLoc.length; i++) combined.push(byLoc[i]);
+		}
+		const pushByNameList = (namesList) => {
+			if (!Array.isArray(namesList)) return;
+			for (let i = 0; i < namesList.length; i++) {
+				const byName = timersByName.get(normMapKey(namesList[i]));
+				if (byName && byName.length) {
+					for (let j = 0; j < byName.length; j++) combined.push(byName[j]);
+				}
+			}
+		};
+		pushByNameList(BASE_HERO_MAPS[mapKey]);
+		pushByNameList(customHeroMaps.get(mapKey));
+		// Automatyczny odczyt z minimapy gry (herosi, herosi eventowi, tytani, kolosy)
+		const mmEntries = getMiniMapRespEntries();
+		for (let i = 0; i < mmEntries.length; i++) {
+			const m = mmEntries[i];
+			const byName = m.nKey ? timersByName.get(m.nKey) : null;
+			if (byName && byName.length) {
+				for (let j = 0; j < byName.length; j++) combined.push(byName[j]);
+				continue;
+			}
+			const byIcon = (m.iconSub && timersByIconSub.get(m.iconSub))
+				|| (m.iconBase && timersByIconBase.get(m.iconBase))
+				|| null;
+			if (byIcon && byIcon.length) {
+				for (let j = 0; j < byIcon.length; j++) combined.push(byIcon[j]);
+			}
+		}
+		if (!combined.length) return [];
+
+		const bestByName = new Map();
+		const MAX_STALE_MS = 24 * 3600 * 1000;
+		for (let i = 0; i < combined.length; i++) {
+			const t = combined[i];
+			if (!isTypeAllowed(t.type)) continue;
+			if (now - t.maxMs > MAX_STALE_MS) continue;
+			const nameKey = normMapKey(t.name);
+			if (!nameKey) continue;
+			const prev = bestByName.get(nameKey);
+			if (!prev) {
+				bestByName.set(nameKey, t);
+			} else {
+				const sa = timerScore(t, now);
+				const sb = timerScore(prev, now);
+				if (sa.group < sb.group || (sa.group === sb.group && sa.val < sb.val)) {
+					bestByName.set(nameKey, t);
+				}
+			}
+		}
+		const filtered = Array.from(bestByName.values());
+		filtered.sort((a, b) => {
+			const sa = timerScore(a, now);
+			const sb = timerScore(b, now);
+			if (sa.group !== sb.group) return sa.group - sb.group;
+			return sa.val - sb.val;
+		});
+		return filtered;
+	}
+
+	function formatDateTime(ms) {
+		const d = new Date(ms);
+		const p = (n) => String(n).padStart(2, '0');
+		return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+	}
+
+	function formatTime(diffSec) {
+		const abs = Math.max(0, Math.floor(Math.abs(diffSec)));
+		const h = Math.floor(abs / 3600);
+		const m = Math.floor((abs % 3600) / 60);
+		const s = abs % 60;
+		if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+		return `${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+	}
+
+	function describeTimer(t, now) {
+		const lvlTag = t.lvl ? ` (${t.lvl}${t.prof})` : '';
+		const hasOpenEntrance = Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now;
+		if (t.isPending || hasOpenEntrance) {
+			const hereKey = normMapKey(getCurrentMapName());
+			const locKey = normMapKey(t.location);
+			if (t.location && locKey && locKey !== hereKey) {
+				return { cls: 'rp-map-ll-found', label: `${t.name}${lvlTag}: stoi na ${t.location}` };
+			}
+			const left = hasOpenEntrance ? ` (${formatTime((t.entranceClosesMs - now) / 1000)})` : '';
+			return { cls: 'rp-map-ll-found', label: `${t.name}${lvlTag}: STOI${left}` };
+		}
+		if (now < t.minMs) {
+			const isE2 = t.type === 'ELITE2' || t.type === 'E2';
+			const targetMs = (isE2 && cfg.e2CountdownMode === 'max') ? t.maxMs : t.minMs;
+			return { cls: 'rp-map-ll-wait', label: `${t.name}${lvlTag}: ${formatTime((targetMs - now) / 1000)}` };
+		}
+		if (now <= t.maxMs) {
+			const pct = t.maxMs > t.minMs
+				? Math.max(0, Math.min(100, Math.round(((now - t.minMs) / (t.maxMs - t.minMs)) * 100)))
+				: 0;
+			return { cls: 'rp-map-ll-window', label: `${t.name}${lvlTag}: ${formatTime((t.maxMs - now) / 1000)} (${pct}%)` };
+		}
+		return { cls: 'rp-map-ll-expired', label: `${t.name}${lvlTag}: -${formatTime((now - t.maxMs) / 1000)}` };
+	}
+
+	function ensureHudBar() {
+		if (hudBarEl && hudBarEl.isConnected) return hudBarEl;
+		const hud = document.querySelector('.hud-container');
+		if (!hud) return null;
+		hudBarEl = document.createElement('div');
+		hudBarEl.className = 'rp-map-ll-bar';
+		hud.appendChild(hudBarEl);
+		return hudBarEl;
+	}
+
+	function escapeTipHtml(s) {
+		return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+	}
+
+	function setLineTip(el, t, now) {
+		const lvlTag = t.lvl ? ` (${t.lvl}${t.prof})` : '';
+		const hasOpenEntrance = Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now;
+		const statusStr = (t.isPending || hasOpenEntrance)
+			? (t.location ? `stoi na ${t.location}` : 'STOI')
+			: '';
+		const tipSig = `${t.name}|${lvlTag}|${t.minMs}|${t.maxMs}|${statusStr}`;
+		if (el.__rpTipSig === tipSig) return;
+		el.__rpTipSig = tipSig;
+		const minStr = formatDateTime(t.minMs);
+		const maxStr = formatDateTime(t.maxMs);
+		const html = `<b>${escapeTipHtml(t.name)}</b>${escapeTipHtml(lvlTag)}`
+			+ (statusStr ? `<br><span style="color:#34d399;font-weight:700;">${escapeTipHtml(statusStr)}</span>` : '')
+			+ `<br><span style="color:#b8b8b8;">Min:</span> ${escapeTipHtml(minStr)}`
+			+ `<br><span style="color:#b8b8b8;">Max:</span> ${escapeTipHtml(maxStr)}`;
+		if (W.$ && typeof W.$(el).tip === 'function') {
+			try {
+				W.$(el).tip(html);
+				el.removeAttribute('title');
+				return;
+			} catch (_) {}
+		}
+		el.title = `${t.name}${lvlTag}${statusStr ? ` — ${statusStr}` : ''}\nMin: ${minStr}\nMax: ${maxStr}`;
+	}
+
+	function updateHudBar(matches, now) {
+		if (!cfg.enabled || !cfg.showHudBar || !matches.length) {
+			if (hudBarEl) hudBarEl.classList.remove('visible');
+			return false;
+		}
+		const bar = ensureHudBar();
+		if (!bar) return false;
+		bar.className = 'rp-map-ll-bar visible';
+		bar.removeAttribute('title');
+		const slice = matches.slice(0, 4);
+		if (!Array.isArray(bar.__rpLines)) bar.__rpLines = [];
+		const lines = bar.__rpLines;
+		while (lines.length < slice.length) {
+			const line = document.createElement('div');
+			bar.appendChild(line);
+			lines.push(line);
+		}
+		for (let i = 0; i < lines.length; i++) {
+			const line = lines[i];
+			if (i < slice.length) {
+				const t = slice[i];
+				const info = describeTimer(t, now);
+				const cls = `rp-map-ll-bar-line ${info.cls}`;
+				if (line.className !== cls) line.className = cls;
+				if (line.textContent !== info.label) line.textContent = info.label;
+				if (line.style.display !== '') line.style.display = '';
+				setLineTip(line, t, now);
+			} else if (line.style.display !== 'none') {
+				line.style.display = 'none';
+			}
+		}
+		if (matches.length > slice.length) {
+			if (!bar.__rpMore) {
+				const more = document.createElement('div');
+				more.className = 'rp-map-ll-bar-line rp-map-ll-wait';
+				bar.appendChild(more);
+				bar.__rpMore = more;
+			}
+			const moreTxt = `+${matches.length - slice.length} więcej`;
+			if (bar.__rpMore.textContent !== moreTxt) bar.__rpMore.textContent = moreTxt;
+			if (bar.__rpMore.style.display !== '') bar.__rpMore.style.display = '';
+			if (bar.__rpMore.parentNode !== bar || bar.lastChild !== bar.__rpMore) bar.appendChild(bar.__rpMore);
+		} else if (bar.__rpMore && bar.__rpMore.style.display !== 'none') {
+			bar.__rpMore.style.display = 'none';
+		}
+		return true;
+	}
+
+	function clearTipBox() {
+		document.querySelectorAll('.tip-wrapper .rp-map-ll-tip-box').forEach(el => el.remove());
+	}
+
+	function updateMapTip(matches, now) {
+		if (!cfg.enabled || !cfg.showMapTip || !tipHovered || !matches.length) {
+			clearTipBox();
+			return false;
+		}
+		const wrap = W.TIPS && W.TIPS.$tip && W.TIPS.$tip[0] ? W.TIPS.$tip[0] : document.querySelector('.tip-wrapper.normal-tip');
+		if (!wrap || !wrap.isConnected || wrap.style.display === 'none' || wrap.style.visibility === 'hidden') return false;
+		const contentEl = wrap.querySelector(':scope > .content');
+		if (!contentEl) return false;
+		let box = contentEl.querySelector('.rp-map-ll-tip-box');
+		if (!box) {
+			box = document.createElement('div');
+			box.className = 'rp-map-ll-tip-box';
+			contentEl.appendChild(box);
+		}
+		const slice = matches.slice(0, 4);
+		const sig = slice.map(m => {
+			const inf = describeTimer(m, now);
+			return `${inf.cls}:${inf.label}`;
+		}).join('|');
+		if (box.__rpSig === sig) return true;
+		box.__rpSig = sig;
+		box.innerHTML = '';
+		for (let i = 0; i < slice.length; i++) {
+			const t = slice[i];
+			const info = describeTimer(t, now);
+			const line = document.createElement('div');
+			line.className = `rp-map-ll-tip-line ${info.cls}`;
+			line.textContent = info.label;
+			box.appendChild(line);
+			const mm = document.createElement('div');
+			mm.className = 'rp-map-ll-tip-minmax';
+			mm.textContent = `Min: ${formatDateTime(t.minMs)} · Max: ${formatDateTime(t.maxMs)}`;
+			box.appendChild(mm);
+		}
+		return true;
+	}
+
+	function tick() {
+		if (!cfg.enabled) {
+			stopTick();
+			if (hudBarEl) hudBarEl.classList.remove('visible');
+			clearTipBox();
+			return;
+		}
+		if (document.hidden) return;
+		const now = Date.now();
+		const matches = getMatchingTimersForCurrentMap(now);
+		const barActive = updateHudBar(matches, now);
+		const tipActive = updateMapTip(matches, now);
+		if (!barActive && !tipActive) stopTick();
+	}
+
+	function ensureTick() {
+		if (tickTimer || !cfg.enabled) return;
+		tickTimer = setInterval(tick, 1000);
+	}
+
+	function stopTick() {
+		if (tickTimer) {
+			clearInterval(tickTimer);
+			tickTimer = null;
+		}
+	}
+
+	function refreshNow() {
+		if (!cfg.enabled) {
+			stopTick();
+			if (hudBarEl) hudBarEl.classList.remove('visible');
+			clearTipBox();
+			return;
+		}
+		injectStyles();
+		initBridge();
+		tick();
+		if (getMatchingTimersForCurrentMap(Date.now()).length > 0) ensureTick();
+	}
+
+	function attachApi(api) {
+		if (llSubscribed || !api || api.apiVersion !== 2) return;
+		llSubscribed = true;
+		const world = getWorld();
+
+		if (world && typeof api.getTimers === 'function') {
+			try {
+				const initial = api.getTimers({ world });
+				timersByGuild.clear();
+				if (Array.isArray(initial)) {
+					for (let i = 0; i < initial.length; i++) {
+						const t = initial[i];
+						const gid = t && t.guildId ? String(t.guildId) : '_default';
+						if (!timersByGuild.has(gid)) timersByGuild.set(gid, []);
+						timersByGuild.get(gid).push(t);
+					}
+					rebuildIndex();
+				}
+			} catch (_) {}
+		}
+
+		if (typeof api.subscribe === 'function') {
+			try {
+				llUnsub = api.subscribe('timers:changed', (ev) => {
+					if (!ev || (world && ev.world && String(ev.world).toLowerCase() !== world)) return;
+					const gid = ev.guildId ? String(ev.guildId) : '_default';
+					if (Array.isArray(ev.timers) && ev.timers.length) timersByGuild.set(gid, ev.timers);
+					else timersByGuild.delete(gid);
+					rebuildIndex();
+					refreshNow();
+				});
+			} catch (_) {}
+		}
+
+		window.addEventListener('pagehide', () => {
+			stopTick();
+			if (llWaitTimer) { clearInterval(llWaitTimer); llWaitTimer = null; }
+			if (typeof llUnsub === 'function') {
+				try { llUnsub(); } catch (_) {}
+				llUnsub = null;
+			}
+		}, { once: true });
+
+		refreshNow();
+	}
+
+	function initBridge() {
+		if (!cfg.enabled || llSubscribed) return;
+		if (W.lootlogGameClientApi && W.lootlogGameClientApi.apiVersion === 2) {
+			attachApi(W.lootlogGameClientApi);
+			return;
+		}
+		if (llWaitTimer) return;
+		const deadline = Date.now() + 30000;
+		llWaitTimer = setInterval(() => {
+			if (!cfg.enabled) {
+				clearInterval(llWaitTimer);
+				llWaitTimer = null;
+				return;
+			}
+			const api = W.lootlogGameClientApi;
+			if (api && api.apiVersion === 2) {
+				clearInterval(llWaitTimer);
+				llWaitTimer = null;
+				attachApi(api);
+			} else if (Date.now() >= deadline) {
+				clearInterval(llWaitTimer);
+				llWaitTimer = null;
+			}
+		}, 250);
+	}
+
+	function installHooks() {
+		if (W.__rpMapLlTimerHooks) return;
+		W.__rpMapLlTimerHooks = true;
+
+		window.addEventListener('pointerover', (e) => {
+			if (!cfg.enabled || !cfg.showMapTip) return;
+			const target = e.target;
+			if (!target || typeof target.closest !== 'function') return;
+			if (target.closest('.hud-container .map-data .location, .hud-container .map-data')) {
+				tipHovered = true;
+				if (tipTimer) clearTimeout(tipTimer);
+				requestAnimationFrame(tick);
+				tipTimer = setTimeout(() => {
+					tick();
+					if (getMatchingTimersForCurrentMap(Date.now()).length > 0) ensureTick();
+				}, 65);
+			}
+		}, true);
+
+		window.addEventListener('pointerout', (e) => {
+			if (!tipHovered) return;
+			const target = e.target;
+			if (!target || typeof target.closest !== 'function') return;
+			if (!target.closest('.hud-container .map-data')) return;
+			const toEl = e.relatedTarget;
+			if (toEl && typeof toEl.closest === 'function' && toEl.closest('.hud-container .map-data')) return;
+			tipHovered = false;
+			if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+			clearTipBox();
+		}, true);
+
+		try {
+			const evName = W.Engine?.apiData?.CLEAR_MAP_NPCS || 'clear_map_npcs';
+			W.API?.addCallbackToEvent?.(evName, () => {
+				if (cfg.enabled) setTimeout(refreshNow, 400);
+			});
+		} catch (_) {}
+
+		try {
+			const hrm = W.Engine?.heroesRespManager;
+			if (hrm && typeof hrm.updateFullData === 'function' && !hrm.updateFullData.__rpMapLlWrapped) {
+				const orig = hrm.updateFullData;
+				const wrapped = function () {
+					const res = orig.apply(this, arguments);
+					if (cfg.enabled) {
+						try { refreshNow(); } catch (_) {}
+					}
+					return res;
+				};
+				wrapped.__rpMapLlWrapped = true;
+				hrm.updateFullData = wrapped;
+			}
+		} catch (_) {}
+	}
+
+	function renderSettingsPane(container) {
+		container.innerHTML = '';
+
+		const hdrMain = document.createElement('div');
+		hdrMain.className = 'opt-header interface-element-header-3';
+		hdrMain.textContent = 'Timer bossa przy mapie (Lootlog)';
+		container.appendChild(hdrMain);
+
+		const card = document.createElement('div');
+		card.className = 'rp-card';
+
+		const addCheck = (key, labelText) => {
+			const row = document.createElement('label');
+			row.className = 'rp-check-row';
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = Boolean(cfg[key]);
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				saveCfg();
+				refreshNow();
+			});
+			const span = document.createElement('span');
+			span.textContent = labelText;
+			row.appendChild(cb);
+			row.appendChild(span);
+			card.appendChild(row);
+		};
+
+		addCheck('enabled', 'Włącz timer przy mapie (z window.lootlogGameClientApi)');
+		addCheck('showHudBar', 'Pokazuj pasek z najbliższym timerem pod górną belką mapy');
+		addCheck('showMapTip', 'Pokazuj listę timerów w dymku po najechaniu na nazwę mapy');
+		container.appendChild(card);
+
+		const hdrTypes = document.createElement('div');
+		hdrTypes.className = 'opt-header interface-element-header-3';
+		hdrTypes.textContent = 'Jakie typy uwzględniać';
+		container.appendChild(hdrTypes);
+
+		const cardTypes = document.createElement('div');
+		cardTypes.className = 'rp-card';
+		const addTypeCheck = (key, labelText) => {
+			const row = document.createElement('label');
+			row.className = 'rp-check-row';
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = Boolean(cfg[key]);
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				saveCfg();
+				refreshNow();
+			});
+			const span = document.createElement('span');
+			span.textContent = labelText;
+			row.appendChild(cb);
+			row.appendChild(span);
+			cardTypes.appendChild(row);
+		};
+		addTypeCheck('showElite2', 'Elity II (E2)');
+		addTypeCheck('showTitan', 'Tytani');
+		addTypeCheck('showColossus', 'Kolosy');
+		addTypeCheck('showHero', 'Herosi');
+		const modeRow = document.createElement('div');
+		modeRow.className = 'rp-row';
+		modeRow.style.marginTop = '6px';
+		modeRow.style.paddingTop = '6px';
+		modeRow.style.borderTop = '1px solid rgba(255,255,255,0.08)';
+		const modeLbl = document.createElement('span');
+		modeLbl.style.fontSize = '11px';
+		modeLbl.style.color = '#ccc';
+		modeLbl.textContent = 'Licz do (E2):';
+		const modeSel = document.createElement('select');
+		modeSel.className = 'rp-select';
+		modeSel.innerHTML = `<option value="min">Min</option><option value="max">Max</option>`;
+		modeSel.value = cfg.e2CountdownMode === 'max' ? 'max' : 'min';
+		modeSel.addEventListener('change', () => {
+			cfg.e2CountdownMode = modeSel.value === 'max' ? 'max' : 'min';
+			saveCfg();
+			refreshNow();
+		});
+		modeRow.appendChild(modeLbl);
+		modeRow.appendChild(modeSel);
+		cardTypes.appendChild(modeRow);
+		container.appendChild(cardTypes);
+
+		const hdrCustom = document.createElement('div');
+		hdrCustom.className = 'opt-header interface-element-header-3';
+		hdrCustom.textContent = 'Własne / eventowe mapy (opcjonalnie)';
+		container.appendChild(hdrCustom);
+
+		const cardCustom = document.createElement('div');
+		cardCustom.className = 'rp-card';
+		const hint = document.createElement('div');
+		hint.style.fontSize = '11px';
+		hint.style.color = '#9e9b97';
+		hint.style.marginBottom = '5px';
+		hint.textContent = 'Herosi (w tym eventowi) i tytani są odczytywani automatycznie z minimapy gry oraz z wbudowanej bazy. Własne mapy możesz dopisać w formacie: Nazwa: Mapa 1, Mapa 2';
+		cardCustom.appendChild(hint);
+
+		const ta = document.createElement('textarea');
+		ta.rows = 3;
+		ta.placeholder = 'Night Blindness: Frostsong Rocks, Druga Mapa';
+		ta.value = String(cfg.customMapsText || '');
+		ta.style.width = '100%';
+		ta.style.background = '#14100d';
+		ta.style.color = '#f0e6d6';
+		ta.style.border = '1px solid #524437';
+		ta.style.borderRadius = '3px';
+		ta.style.padding = '5px 7px';
+		ta.style.fontSize = '11px';
+		ta.style.resize = 'vertical';
+		ta.addEventListener('change', () => {
+			cfg.customMapsText = ta.value;
+			saveCfg();
+			rebuildCustomHeroMaps();
+			refreshNow();
+		});
+		cardCustom.appendChild(ta);
+		container.appendChild(cardCustom);
+
+		if (W.__ROPUCH_SETTINGS_HOST__) W.__ROPUCH_SETTINGS_HOST__.notifyScroll();
+	}
+
+	const bootTimer = setInterval(() => {
+		const eng = W.Engine;
+		if (!eng || !eng.allInit) return;
+		clearInterval(bootTimer);
+		injectStyles();
+		installHooks();
+		if (cfg.enabled) refreshNow();
+	}, 400);
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'map-ll-timer',
+			titlePl: 'Timer przy mapie',
+			titleEn: 'Map Respawn Timer',
+			paneClass: 'rp-pane-map-ll-timer',
+			keywords: ['timer', 'mapa', 'map', 'lootlog', 'll', 'e2', 'elita', 'tytan', 'heros', 'kolos', 'resp', 'dodatki', 'addons'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); refreshNow(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
