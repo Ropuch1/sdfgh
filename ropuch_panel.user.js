@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.159
+// @version      1.9.160
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.159';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.160';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.159 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.160 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -136,7 +136,7 @@
         { id: 'chat', label: 'Czat i Lootlog', ids: ['ll-chat'] },
         { id: 'eq', label: 'Ekwipunek i walka', ids: ['relog-e2-timers', 'tp-boss-icons', 'nugget-value', 'npc-frame', 'salvage-autofiller', 'bonus-guard', 'shop-hotkeys'] },
         { id: 'map', label: 'Questy i mapy', ids: ['quest-navigation', 'where-quests', 'fog-light', 'map-ll-timer'] },
-        { id: 'cal', label: 'Kalendarz', ids: ['calendar-good-deeds', 'reminder-widget'] },
+        { id: 'cal', label: 'Checklista', ids: ['calendar-good-deeds', 'reminder-widget'] },
         { id: 'ui', label: 'Wygląd', ids: ['custom-css'] },
         { id: 'minigames', label: 'Minigry', defaultCollapsed: true, ids: ['hydraulik', 'hidden-object', 'memo-solver', 'saper-solver', 'mastermind-solver', 'puzzle-swap-solver'] },
         { id: 'other', label: 'Inne', ids: [] }
@@ -7709,8 +7709,8 @@
         const lsObj = readLocalStorageObject(ACTIVITY_CFG_KEY);
         const src = Object.keys(gmObj).length ? gmObj : lsObj;
         return {
-            trackCalendar: src.trackCalendar !== undefined ? Boolean(src.trackCalendar) : true,
-            trackGoodDeed: src.trackGoodDeed !== undefined ? Boolean(src.trackGoodDeed) : true,
+            trackCalendar: false,
+            trackGoodDeed: false,
             trackElite3: src.trackElite3 !== undefined ? Boolean(src.trackElite3) : true,
             hideDone: Boolean(src.hideDone),
             showCharLevels: src.showCharLevels !== undefined ? Boolean(src.showCharLevels) : false,
@@ -7756,8 +7756,6 @@
 
     function getTrackedDefinitions(cfgObj = loadActivityCfg()) {
         const defs = [];
-        if (cfgObj.trackCalendar) defs.push({ key: 'calendar', label: 'Kalendarz', shortLabel: 'Kalendarz', minLevel: 25, isBuiltIn: true });
-        if (cfgObj.trackGoodDeed) defs.push({ key: 'goodDeed', label: 'Dobry uczynek', shortLabel: 'Uczynek', minLevel: 25, isBuiltIn: true });
         if (cfgObj.trackElite3) defs.push({ key: 'elite3', label: 'Elita III', shortLabel: 'Elita III', minLevel: 40, isBuiltIn: true });
         (cfgObj.customActivities || []).forEach((rule) => {
             defs.push({
@@ -10403,7 +10401,7 @@
             .join('');
 
         container.innerHTML = `
-            <div class="opt-header interface-element-header-3">Aktywności postaci</div>
+            <div class="opt-header interface-element-header-3">Checklista postaci</div>
             <div class="rp-card">
                 <div class="rp-row" style="justify-content:space-between;">
                     <span style="color:#aaa;font-size:11px;">Przy każdym logowaniu lub relogowaniu skanowane są wszystkie postacie dostępne na aktualnym świecie.</span>
@@ -10417,8 +10415,6 @@
                 <div class="rp-sep"></div>
                 <div style="font-size:11px;color:#ccc;margin-bottom:4px;"><b>Śledzone aktywności:</b></div>
                 <div class="rp-row" style="gap:12px;">
-                    <label class="rp-check-row"><input type="checkbox" id="rp-act-track-cal" ${cfgObj.trackCalendar ? 'checked' : ''}><span>Kalendarz</span></label>
-                    <label class="rp-check-row"><input type="checkbox" id="rp-act-track-deed" ${cfgObj.trackGoodDeed ? 'checked' : ''}><span>Dobre uczynki</span></label>
                     <label class="rp-check-row"><input type="checkbox" id="rp-act-track-e3" ${cfgObj.trackElite3 ? 'checked' : ''}><span>Elita III</span></label>
                 </div>
                 <div class="rp-row" style="margin-top:4px;gap:6px;flex-wrap:wrap;">${customChipsHtml}</div>
@@ -10462,8 +10458,6 @@
             });
         };
         bindActChk('#rp-act-hide-done', 'hideDone');
-        bindActChk('#rp-act-track-cal', 'trackCalendar');
-        bindActChk('#rp-act-track-deed', 'trackGoodDeed');
         bindActChk('#rp-act-track-e3', 'trackElite3');
 
         const discSel = container.querySelector('#rp-act-discovered');
@@ -10926,10 +10920,10 @@
     if (W.__ROPUCH_SETTINGS_HOST__) {
         W.__ROPUCH_SETTINGS_HOST__.registerAddon({
             id: 'calendar-good-deeds',
-            titlePl: 'Kalendarz i dobre uczynki',
-            titleEn: 'Calendar & Good Deeds',
+            titlePl: 'Checklista',
+            titleEn: 'Checklist',
             paneClass: 'rp-pane-calendar-good-deeds',
-            keywords: ['kalendarz', 'calendar', 'dobre uczynki', 'good deeds', 'aktywności', 'postacie', 'światy'],
+            keywords: ['checklista', 'checklist', 'aktywności', 'elita iii', 'postacie', 'światy', 'kalendarz', 'dobre uczynki'],
             mount: renderPane,
             onOpen: renderPane
         });
