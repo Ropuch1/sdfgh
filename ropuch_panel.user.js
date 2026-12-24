@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.158
+// @version      1.9.159
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.158';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.159';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.158 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.159 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -4184,7 +4184,7 @@
             /* Podgląd grafiki bossa/potwora z reguły wewnątrz dymku kamyka TP */
             .tip-wrapper.tpbi-has-tip-boss {
                 min-width: 300px !important;
-                max-width: none !important;
+                max-width: 340px !important;
             }
             .tip-wrapper.tpbi-has-tip-boss > .content {
                 position: relative !important;
@@ -5960,6 +5960,7 @@
     let activeTipBossUrl = '';
     let activeTipRule = null;
     let tipBossTimer = null;
+    let tipBossRaf = 0;
 
     // =========================================================================
     // LOOTLOG GAME CLIENT API v2 (ZERO HTTP, ZERO WS, ZERO POLLINGU W TLE)
@@ -6322,6 +6323,10 @@
     function clearTooltipBossPreview(includeSticky) {
         activeTipBossUrl = '';
         activeTipRule = null;
+        if (tipBossRaf) {
+            cancelAnimationFrame(tipBossRaf);
+            tipBossRaf = 0;
+        }
         if (tipBossTimer) {
             clearTimeout(tipBossTimer);
             tipBossTimer = null;
@@ -6381,9 +6386,16 @@
     }
 
     function scheduleTooltipBossPreview() {
+        if (tipBossRaf) cancelAnimationFrame(tipBossRaf);
         if (tipBossTimer) clearTimeout(tipBossTimer);
-        requestAnimationFrame(applyTooltipBossPreview);
-        tipBossTimer = setTimeout(applyTooltipBossPreview, 65);
+        tipBossRaf = requestAnimationFrame(() => {
+            tipBossRaf = 0;
+            applyTooltipBossPreview();
+        });
+        tipBossTimer = setTimeout(() => {
+            tipBossTimer = null;
+            applyTooltipBossPreview();
+        }, 65);
     }
 
     function onTooltipBossHover(e) {
