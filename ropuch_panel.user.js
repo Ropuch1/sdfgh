@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.129
+// @version      1.9.130
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.129';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.130';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.129 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.130 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -9047,6 +9047,23 @@
     const relogNativeTimerByCharNick = new Map();
     const relogNativeTimerByName = new Map();
     let relogNativeTimerLastReadAt = 0;
+    const NATIVE_E2_CACHE_KEY = 'rp-relog-e2-last-native-v1';
+
+    function loadNativeE2Cache() {
+        try {
+            const raw = localStorage.getItem(NATIVE_E2_CACHE_KEY);
+            const parsed = raw ? JSON.parse(raw) : null;
+            return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    function saveNativeE2Cache(cache) {
+        try {
+            localStorage.setItem(NATIVE_E2_CACHE_KEY, JSON.stringify(cache));
+        } catch (_) {}
+    }
 
     function parsePlDateTimeMs(str) {
         const m = String(str || '').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})/);
@@ -9094,6 +9111,9 @@
         relogNativeTimerByName.clear();
         if (!rows.length) return false;
 
+        const cache = loadNativeE2Cache();
+        let cacheDirty = false;
+
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
             const nameEl = row.querySelector('.name-val');
@@ -9138,8 +9158,28 @@
                 const cKey = `${world}::${cleanCharNick.toLowerCase()}`;
                 if (!relogNativeTimerByCharNick.has(cKey)) relogNativeTimerByCharNick.set(cKey, []);
                 relogNativeTimerByCharNick.get(cKey).push(entry);
+                if (!cache[cKey] || typeof cache[cKey] !== 'object') cache[cKey] = {};
+                const prev = cache[cKey][nKey];
+                if (!prev || prev.minMs !== minMs || prev.maxMs !== maxMs || prev.name !== cleanName) {
+                    cache[cKey][nKey] = { name: cleanName, minMs, maxMs, world, seenAt: now };
+                    cacheDirty = true;
+                }
             }
         }
+        // Usuń stare wpisy z pamięci (> E2_MAX_STALE_MS po max)
+        Object.keys(cache).forEach(ck => {
+            const bucket = cache[ck];
+            if (!bucket || typeof bucket !== 'object') { delete cache[ck]; cacheDirty = true; return; }
+            Object.keys(bucket).forEach(nk => {
+                const item = bucket[nk];
+                if (!item || !Number.isFinite(item.maxMs) || now - item.maxMs > E2_MAX_STALE_MS) {
+                    delete bucket[nk];
+                    cacheDirty = true;
+                }
+            });
+            if (!Object.keys(bucket).length) { delete cache[ck]; cacheDirty = true; }
+        });
+        if (cacheDirty) saveNativeE2Cache(cache);
         return relogNativeTimerByCharNick.size > 0 || relogNativeTimerByName.size > 0;
     }
 
@@ -9297,6 +9337,31 @@
                 if (now - t.maxMs > E2_MAX_STALE_MS) continue;
                 mergeCandidate(t.name, t, false);
             }
+        }
+        // 0b. Zapamiętane z okna "Timer" (gdy właśnie zniknęło po maxie — nie znika od razu z tipa,
+        //     wspiera się też świeżym timerem z Lootloga jeśli jest)
+        const nativeCache = loadNativeE2Cache();
+        const cachedBucket = nativeCache[nativeCharKey] || nativeCache[`::${charNickLow}`];
+        if (cachedBucket && typeof cachedBucket === 'object') {
+            Object.values(cachedBucket).forEach(item => {
+                if (!item || !item.name || !Number.isFinite(item.maxMs)) return;
+                if (now - item.maxMs > E2_MAX_STALE_MS) return;
+                const nKey = normE2Key(item.name);
+                const llFresh = pickBestTimerFromList(relogE2ByName.get(nKey), now);
+                const fallbackTimer = {
+                    name: item.name,
+                    lvl: '',
+                    prof: '',
+                    location: '',
+                    world: item.world || charWorldLow,
+                    minMs: item.minMs,
+                    maxMs: item.maxMs,
+                    isPending: false,
+                    entranceClosesMs: 0,
+                    source: 'native-cache'
+                };
+                mergeCandidate(item.name, llFresh || fallbackTimer, false);
+            });
         }
 
         // 1. Ręcznie przypisane E2 — zawsze widoczne (nawet bez aktywnego timera)
