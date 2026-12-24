@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.154
+// @version      1.9.158
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.154';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.158';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.154 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.158 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -7705,6 +7705,11 @@
             e2RelogEnabled: src.e2RelogEnabled !== undefined ? Boolean(src.e2RelogEnabled) : false,
             e2AutoByLocation: src.e2AutoByLocation !== undefined ? Boolean(src.e2AutoByLocation) : true,
             e2CountdownMode: src.e2CountdownMode === 'max' ? 'max' : 'min',
+            e2PriorityOrder: ['resp,max,wait', 'resp,wait,max', 'max,resp,wait', 'max,wait,resp', 'wait,resp,max', 'wait,max,resp'].includes(String(src.e2PriorityOrder || ''))
+                ? String(src.e2PriorityOrder)
+                : 'resp,max,wait',
+            e2KeepAfterMaxMin: Number.isFinite(Number(src.e2KeepAfterMaxMin)) ? Math.max(1, Math.min(120, Math.round(Number(src.e2KeepAfterMaxMin)))) : 30,
+            e2PriorityAfterMaxMin: Number.isFinite(Number(src.e2PriorityAfterMaxMin)) ? Math.max(0, Math.min(120, Math.round(Number(src.e2PriorityAfterMaxMin)))) : 5,
             e2ColorWait: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorWait || '')) ? String(src.e2ColorWait) : '#94a3b8',
             e2ColorResp: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorResp || '')) ? String(src.e2ColorResp) : '#f59e0b',
             e2ColorMax: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorMax || '')) ? String(src.e2ColorMax) : '#ef4444',
@@ -9064,11 +9069,20 @@
     // =========================================================================
     const LAST_MAP_BY_CHAR_KEY = 'rp-relog-char-last-map-v1';
     const E2_SOON_MS = 5 * 60 * 1000;
-    const E2_MAX_STALE_MS = 2 * 3600 * 1000;
+    const E2_MAX_STALE_MS = 30 * 60 * 1000;
+    function getE2MaxStaleMs(cfgObj) {
+        const min = Number(cfgObj?.e2KeepAfterMaxMin);
+        return (Number.isFinite(min) ? Math.max(1, Math.min(120, min)) : 30) * 60 * 1000;
+    }
+    function getE2PriorityMaxMs(cfgObj) {
+        const min = Number(cfgObj?.e2PriorityAfterMaxMin);
+        return (Number.isFinite(min) ? Math.max(0, Math.min(120, min)) : 5) * 60 * 1000;
+    }
     const relogE2TimersByGuild = new Map();
     const relogE2ByName = new Map();
     const relogE2ByLocation = new Map();
     const relogE2KnownNames = new Set();
+    const relogE2KnownLevels = new Map();
     let relogE2LlSubscribed = false;
     let relogE2LlUnsub = null;
     let relogE2LlWaitTimer = null;
@@ -9197,13 +9211,14 @@
                 }
             }
         }
-        // Usuń stare wpisy z pamięci (> E2_MAX_STALE_MS po max)
+        // Usuń stare wpisy z pamięci (> e2KeepAfterMaxMin po max)
+        const maxStaleMs = getE2MaxStaleMs(loadActivityCfg());
         Object.keys(cache).forEach(ck => {
             const bucket = cache[ck];
             if (!bucket || typeof bucket !== 'object') { delete cache[ck]; cacheDirty = true; return; }
             Object.keys(bucket).forEach(nk => {
                 const item = bucket[nk];
-                if (!item || !Number.isFinite(item.maxMs) || now - item.maxMs > E2_MAX_STALE_MS) {
+                if (!item || !Number.isFinite(item.maxMs) || now - item.maxMs > maxStaleMs) {
                     delete bucket[nk];
                     cacheDirty = true;
                 }
@@ -9268,6 +9283,7 @@
         relogE2ByName.clear();
         relogE2ByLocation.clear();
         relogE2KnownNames.clear();
+        relogE2KnownLevels.clear();
         relogE2TimersByGuild.forEach(list => {
             if (!Array.isArray(list)) return;
             for (let i = 0; i < list.length; i++) {
@@ -9292,6 +9308,10 @@
                     entranceClosesMs: t.entranceClosesAt ? Date.parse(t.entranceClosesAt) : 0
                 };
                 relogE2KnownNames.add(name);
+                const npcLvlNum = Number(t.npc.lvl);
+                if (Number.isFinite(npcLvlNum) && npcLvlNum > 0) {
+                    relogE2KnownLevels.set(name, npcLvlNum);
+                }
                 const nKey = normE2Key(name);
                 if (nKey) {
                     if (!relogE2ByName.has(nKey)) relogE2ByName.set(nKey, []);
@@ -9306,22 +9326,37 @@
         });
     }
 
-    function relogE2TimerScore(t, now) {
-        if (!t) return { group: 3, val: Infinity };
-        if (t.isPending || (Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now)) return { group: -1, val: 0 };
-        if (now >= t.minMs && now <= t.maxMs) return { group: 0, val: t.maxMs };
-        if (now < t.minMs) return { group: 1, val: t.minMs };
-        return { group: 2, val: -t.maxMs };
+    function getE2PriorityRanks(priorityOrder) {
+        const valid = ['resp,max,wait', 'resp,wait,max', 'max,resp,wait', 'max,wait,resp', 'wait,resp,max', 'wait,max,resp'];
+        const orderStr = valid.includes(String(priorityOrder || '')) ? String(priorityOrder) : 'resp,max,wait';
+        const parts = orderStr.split(',');
+        return {
+            resp: parts.indexOf('resp'),
+            max: parts.indexOf('max'),
+            wait: parts.indexOf('wait')
+        };
     }
 
-    function pickBestTimerFromList(list, now) {
+    function relogE2TimerScore(t, now, priorityOrder, priorityMaxMs = E2_MAX_STALE_MS) {
+        if (!t) return { group: 3, val: Infinity };
+        if (t.isPending || (Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now)) return { group: -1, val: 0 };
+        const ranks = getE2PriorityRanks(priorityOrder);
+        if (now >= t.minMs && now <= t.maxMs) return { group: ranks.resp, val: t.maxMs };
+        if (now > t.maxMs) {
+            if (now - t.maxMs <= priorityMaxMs) return { group: ranks.max, val: -t.maxMs };
+            return { group: 2.5, val: -t.maxMs };
+        }
+        return { group: ranks.wait, val: t.minMs };
+    }
+
+    function pickBestTimerFromList(list, now, priorityOrder, maxStaleMs = E2_MAX_STALE_MS, priorityMaxMs = E2_MAX_STALE_MS) {
         if (!Array.isArray(list) || !list.length) return null;
         let best = null;
         let bestScore = null;
         for (let i = 0; i < list.length; i++) {
             const t = list[i];
-            if (now - t.maxMs > E2_MAX_STALE_MS && !t.isPending) continue;
-            const s = relogE2TimerScore(t, now);
+            if (now - t.maxMs > maxStaleMs && !t.isPending) continue;
+            const s = relogE2TimerScore(t, now, priorityOrder, priorityMaxMs);
             if (!best || s.group < bestScore.group || (s.group === bestScore.group && s.val < bestScore.val)) {
                 best = t;
                 bestScore = s;
@@ -9336,6 +9371,9 @@
         const charWorldLow = String(charData.world || '').trim().toLowerCase();
         const charNickLow = String(charData.nick || '').trim().toLowerCase();
         const manualList = Array.isArray(cfgObj.manualE2ByChar?.[charKey]) ? cfgObj.manualE2ByChar[charKey] : [];
+        const priorityOrder = cfgObj.e2PriorityOrder || 'resp,max,wait';
+        const maxStaleMs = getE2MaxStaleMs(cfgObj);
+        const priorityMaxMs = getE2PriorityMaxMs(cfgObj);
         const outByKey = new Map();
 
         const mergeCandidate = (name, timer, manual = false) => {
@@ -9349,8 +9387,8 @@
                 if (timer && !prev.timer) {
                     prev.timer = timer;
                 } else if (timer && prev.timer) {
-                    const sa = relogE2TimerScore(timer, now);
-                    const sb = relogE2TimerScore(prev.timer, now);
+                    const sa = relogE2TimerScore(timer, now, priorityOrder, priorityMaxMs);
+                    const sb = relogE2TimerScore(prev.timer, now, priorityOrder, priorityMaxMs);
                     if (sa.group < sb.group || (sa.group === sb.group && sa.val < sb.val)) {
                         prev.timer = timer;
                     }
@@ -9365,7 +9403,7 @@
         if (Array.isArray(nativeList)) {
             for (let i = 0; i < nativeList.length; i++) {
                 const t = nativeList[i];
-                if (now - t.maxMs > E2_MAX_STALE_MS) continue;
+                if (now - t.maxMs > maxStaleMs) continue;
                 mergeCandidate(t.name, t, false);
             }
         }
@@ -9376,9 +9414,9 @@
         if (cachedBucket && typeof cachedBucket === 'object') {
             Object.values(cachedBucket).forEach(item => {
                 if (!item || !item.name || !Number.isFinite(item.maxMs)) return;
-                if (now - item.maxMs > E2_MAX_STALE_MS) return;
+                if (now - item.maxMs > maxStaleMs) return;
                 const nKey = normE2Key(item.name);
-                const llFresh = pickBestTimerFromList(relogE2ByName.get(nKey), now);
+                const llFresh = pickBestTimerFromList(relogE2ByName.get(nKey), now, priorityOrder, maxStaleMs, priorityMaxMs);
                 const fallbackTimer = {
                     name: item.name,
                     lvl: '',
@@ -9400,8 +9438,8 @@
             const rawName = String(manualList[i] || '').trim();
             const nKey = normE2Key(rawName);
             if (!nKey) continue;
-            const bestNative = pickBestTimerFromList(relogNativeTimerByName.get(nKey), now);
-            const bestLl = pickBestTimerFromList(relogE2ByName.get(nKey), now);
+            const bestNative = pickBestTimerFromList(relogNativeTimerByName.get(nKey), now, priorityOrder, maxStaleMs, priorityMaxMs);
+            const bestLl = pickBestTimerFromList(relogE2ByName.get(nKey), now, priorityOrder, maxStaleMs, priorityMaxMs);
             const bestTimer = bestNative || bestLl || null;
             mergeCandidate(bestTimer?.name || rawName, bestTimer, true);
         }
@@ -9415,7 +9453,7 @@
                 if (Array.isArray(byLoc)) {
                     for (let i = 0; i < byLoc.length; i++) {
                         const t = byLoc[i];
-                        if (now - t.maxMs > E2_MAX_STALE_MS && !t.isPending) continue;
+                        if (now - t.maxMs > maxStaleMs && !t.isPending) continue;
                         mergeCandidate(t.name, t, false);
                     }
                 }
@@ -9424,8 +9462,8 @@
 
         const items = Array.from(outByKey.values());
         items.sort((a, b) => {
-            const sa = relogE2TimerScore(a.timer, now);
-            const sb = relogE2TimerScore(b.timer, now);
+            const sa = relogE2TimerScore(a.timer, now, priorityOrder, priorityMaxMs);
+            const sb = relogE2TimerScore(b.timer, now, priorityOrder, priorityMaxMs);
             if (sa.group !== sb.group) return sa.group - sb.group;
             if (sa.val !== sb.val) return sa.val - sb.val;
             return a.name.localeCompare(b.name, 'pl');
@@ -9433,12 +9471,12 @@
         return items;
     }
 
-    function classifyE2State(timer, now) {
+    function classifyE2State(timer, now, maxStaleMs = E2_MAX_STALE_MS) {
         if (!timer) return 'none';
         if (timer.isPending || (Number.isFinite(timer.entranceClosesMs) && timer.entranceClosesMs > now)) return 'window';
         if (now >= timer.minMs && now <= timer.maxMs) return 'window';
         if (now < timer.minMs) return (timer.minMs - now <= E2_SOON_MS) ? 'soon' : 'wait';
-        if (now - timer.maxMs <= E2_MAX_STALE_MS) return 'expired';
+        if (now - timer.maxMs <= maxStaleMs) return 'expired';
         return 'none';
     }
 
@@ -9495,8 +9533,11 @@
     function applyRelogE2Outline(avatar, fastestItem, now, cfgObj = null) {
         avatar.classList.remove('rp-e2-window', 'rp-e2-soon', 'rp-e2-wait', 'rp-e2-expired');
         if (!fastestItem || !fastestItem.timer) return;
-        const state = classifyE2State(fastestItem.timer, now);
+        const maxStaleMs = getE2MaxStaleMs(cfgObj);
+        const priorityMaxMs = getE2PriorityMaxMs(cfgObj);
+        const state = classifyE2State(fastestItem.timer, now, maxStaleMs);
         if (!state || state === 'none') return;
+        if (state === 'expired' && now - fastestItem.timer.maxMs > priorityMaxMs) return;
         const colWait = cfgObj?.e2ColorWait || '#94a3b8';
         const colResp = cfgObj?.e2ColorResp || '#f59e0b';
         const colMax = cfgObj?.e2ColorMax || '#ef4444';
@@ -10526,18 +10567,42 @@
         const topbarPos = loadTopbarRelogPos();
         const topbarXBounds = getTopbarRelogXBounds();
         const topbarEnabled = isTopbarRelogEnabled();
-        const charList = Array.isArray(W.Engine?.characterList?.getList?.()) ? W.Engine.characterList.getList().slice() : [];
-        charList.sort((a, b) => String(a.world).localeCompare(String(b.world), 'pl') || (Number(a.lvl) || 0) - (Number(b.lvl) || 0) || String(a.nick).localeCompare(String(b.nick), 'pl'));
+        const currentWorld = String(W.Engine?.worldConfig?.getWorldName?.() || '').trim().toLowerCase();
+        const allCharList = Array.isArray(W.Engine?.characterList?.getList?.()) ? W.Engine.characterList.getList().slice() : [];
+        const charList = currentWorld
+            ? allCharList.filter(c => String(c.world || '').trim().toLowerCase() === currentWorld)
+            : allCharList.slice();
+        charList.sort((a, b) => (Number(a.lvl) || 0) - (Number(b.lvl) || 0) || String(a.nick).localeCompare(String(b.nick), 'pl'));
         const charOpts = charList.map(c => {
             const ck = makeRelogCharKey(c.world, c.id);
-            return `<option value="${escapeHtml(ck)}">${escapeHtml(c.nick)} (${c.lvl}${shortCharProf(c.prof)}) · ${escapeHtml(c.world)}</option>`;
+            return `<option value="${escapeHtml(ck)}">${escapeHtml(c.nick)} (${c.lvl}${shortCharProf(c.prof)})</option>`;
         }).join('');
-        const knownNamesOpts = Array.from(relogE2KnownNames).sort((a, b) => a.localeCompare(b, 'pl'))
-            .map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+        const buildKnownE2OptionsForChar = (ck) => {
+            const targetChar = charList.find(c => makeRelogCharKey(c.world, c.id) === ck) || null;
+            const charLvl = Number(targetChar?.lvl) || 0;
+            const names = Array.from(relogE2KnownNames).filter(name => {
+                if (!charLvl) return true;
+                const e2Lvl = relogE2KnownLevels.get(name);
+                if (!Number.isFinite(e2Lvl) || e2Lvl <= 0) return true;
+                return e2Lvl >= charLvl - 13 && e2Lvl <= charLvl + 40;
+            });
+            names.sort((a, b) => {
+                const la = relogE2KnownLevels.get(a) || 0;
+                const lb = relogE2KnownLevels.get(b) || 0;
+                if (la !== lb) return la - lb;
+                return a.localeCompare(b, 'pl');
+            });
+            return names.map(n => {
+                const l = relogE2KnownLevels.get(n);
+                return `<option value="${escapeHtml(n)}">${Number.isFinite(l) && l > 0 ? `${l} lvl` : ''}</option>`;
+            }).join('');
+        };
+        const initialCharKey = charList[0] ? makeRelogCharKey(charList[0].world, charList[0].id) : '';
+        const knownNamesOpts = buildKnownE2OptionsForChar(initialCharKey);
         const lastMaps = loadLastMapByChar();
         const manualMap = cfgObj.manualE2ByChar || {};
         const manualRows = Object.entries(manualMap).map(([ck, names]) => {
-            const cObj = charList.find(c => makeRelogCharKey(c.world, c.id) === ck);
+            const cObj = allCharList.find(c => makeRelogCharKey(c.world, c.id) === ck);
             const cLabel = cObj ? `${cObj.nick} (${cObj.lvl}${shortCharProf(cObj.prof)})` : ck;
             const mapHint = lastMaps[ck] ? ` <span style="color:#888;font-size:10px;">[${escapeHtml(lastMaps[ck])}]</span>` : '';
             const chips = (names || []).map((name, idx) => `
@@ -10583,12 +10648,33 @@
                     <input type="checkbox" id="rp-act-e2-auto-loc" ${cfgObj.e2AutoByLocation ? 'checked' : ''}>
                     <span>Dopasuj E2 automatycznie po ostatniej mapie postaci</span>
                 </label>
-                <div class="rp-row" style="margin:4px 0 2px 22px;gap:6px;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                <div class="rp-row" style="margin:4px 0 2px 22px;gap:6px;flex-wrap:wrap;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
                     <span>Licz do (E2):</span>
                     <select id="rp-act-e2-mode" class="rp-select">
                         <option value="min"${cfgObj.e2CountdownMode !== 'max' ? ' selected' : ''}>Min</option>
                         <option value="max"${cfgObj.e2CountdownMode === 'max' ? ' selected' : ''}>Max</option>
                     </select>
+                    <span style="margin-left:8px;">Priorytet:</span>
+                    <select id="rp-act-e2-priority" class="rp-select" title="Kolejność ważności stanów E2 (dla koloru poświaty i sortowania w dymku)">
+                        <option value="resp,max,wait"${cfgObj.e2PriorityOrder === 'resp,max,wait' ? ' selected' : ''}>Respi → Po maxie → Nie respi</option>
+                        <option value="resp,wait,max"${cfgObj.e2PriorityOrder === 'resp,wait,max' ? ' selected' : ''}>Respi → Nie respi → Po maxie</option>
+                        <option value="max,resp,wait"${cfgObj.e2PriorityOrder === 'max,resp,wait' ? ' selected' : ''}>Po maxie → Respi → Nie respi</option>
+                        <option value="max,wait,resp"${cfgObj.e2PriorityOrder === 'max,wait,resp' ? ' selected' : ''}>Po maxie → Nie respi → Respi</option>
+                        <option value="wait,resp,max"${cfgObj.e2PriorityOrder === 'wait,resp,max' ? ' selected' : ''}>Nie respi → Respi → Po maxie</option>
+                        <option value="wait,max,resp"${cfgObj.e2PriorityOrder === 'wait,max,resp' ? ' selected' : ''}>Nie respi → Po maxie → Respi</option>
+                    </select>
+                </div>
+                <div class="rp-row" style="margin:4px 0 2px 22px;gap:10px;flex-wrap:wrap;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <label style="display:inline-flex;align-items:center;gap:4px;" title="Ile minut po 0:00 (max respie) timer zostaje w dymku i pamięci">
+                        <span>Trzymaj po 0:00:</span>
+                        <input type="number" id="rp-e2-keep-max-min" min="1" max="120" step="1" value="${cfgObj.e2KeepAfterMaxMin}" style="width:46px;text-align:center;">
+                        <span>min</span>
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:4px;" title="Ile minut po 0:00 (max respie) timer jest jeszcze liczony jako Po maxie w kolejności i poświacie avatara (0 = nigdy)">
+                        <span>W priorytecie po 0:00:</span>
+                        <input type="number" id="rp-e2-prio-max-min" min="0" max="120" step="1" value="${cfgObj.e2PriorityAfterMaxMin}" style="width:46px;text-align:center;">
+                        <span>min</span>
+                    </label>
                 </div>
                 <div class="rp-sep"></div>
                 <div style="font-size:11px;color:#ccc;margin-bottom:4px;"><b>Kolory poświaty i timera:</b></div>
@@ -10713,6 +10799,29 @@
             refreshRelogE2Only();
         });
 
+        const e2PrioritySel = container.querySelector('#rp-act-e2-priority');
+        if (e2PrioritySel) e2PrioritySel.addEventListener('change', () => {
+            const next = loadActivityCfg();
+            next.e2PriorityOrder = e2PrioritySel.value;
+            saveActivityCfg(next);
+            refreshRelogE2Only();
+        });
+
+        const bindE2Minutes = (sel, key, minVal, maxVal) => {
+            const inp = container.querySelector(sel);
+            if (!inp) return;
+            inp.addEventListener('input', () => {
+                if (inp.value === '') return;
+                const v = Math.max(minVal, Math.min(maxVal, Math.round(Number(inp.value) || 0)));
+                const next = loadActivityCfg();
+                next[key] = v;
+                saveActivityCfg(next);
+                refreshRelogE2Only();
+            });
+        };
+        bindE2Minutes('#rp-e2-keep-max-min', 'e2KeepAfterMaxMin', 1, 120);
+        bindE2Minutes('#rp-e2-prio-max-min', 'e2PriorityAfterMaxMin', 0, 120);
+
         const bindE2Color = (sel, key) => {
             const inp = container.querySelector(sel);
             if (!inp) return;
@@ -10761,6 +10870,12 @@
         const e2AddBtn = container.querySelector('#rp-e2-manual-add');
         const e2CharSel = container.querySelector('#rp-e2-manual-char');
         const e2NameInput = container.querySelector('#rp-e2-manual-name');
+        const e2KnownList = container.querySelector('#rp-e2-known-names');
+        if (e2CharSel && e2KnownList) {
+            e2CharSel.addEventListener('change', () => {
+                e2KnownList.innerHTML = buildKnownE2OptionsForChar(e2CharSel.value);
+            });
+        }
         if (e2AddBtn && e2CharSel && e2NameInput) {
             e2AddBtn.addEventListener('click', () => {
                 const ck = e2CharSel.value;
