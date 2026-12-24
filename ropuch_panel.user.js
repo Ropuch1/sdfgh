@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.130
+// @version      1.9.137
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.130';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.137';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.130 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.137 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -134,7 +134,7 @@
 
     const PANEL_CATEGORIES = [
         { id: 'chat', label: 'Czat i Lootlog', ids: ['ll-chat'] },
-        { id: 'eq', label: 'Ekwipunek i walka', ids: ['tp-boss-icons', 'npc-frame', 'salvage-autofiller', 'bonus-guard', 'shop-hotkeys'] },
+        { id: 'eq', label: 'Ekwipunek i walka', ids: ['relog-e2-timers', 'tp-boss-icons', 'npc-frame', 'salvage-autofiller', 'bonus-guard', 'shop-hotkeys'] },
         { id: 'map', label: 'Questy i mapy', ids: ['quest-navigation', 'where-quests', 'fog-light', 'map-ll-timer'] },
         { id: 'cal', label: 'Kalendarz', ids: ['calendar-good-deeds', 'reminder-widget'] },
         { id: 'ui', label: 'Wygląd', ids: ['custom-css'] },
@@ -1030,7 +1030,20 @@
         });
 
         entryById.set(addon.id, { addon, navBtn, navCb, paneEl, mounted: false, catId: cat.id, catLabel: cat.label });
-        grp.listEl.appendChild(navBtn);
+        const catIdx = cat.ids.indexOf(addon.id);
+        let inserted = false;
+        if (catIdx !== -1) {
+            const siblings = grp.listEl.querySelectorAll(':scope > .rp-nav-item');
+            for (let i = 0; i < siblings.length; i++) {
+                const sibIdx = cat.ids.indexOf(siblings[i].dataset.tabId);
+                if (sibIdx !== -1 && sibIdx > catIdx) {
+                    grp.listEl.insertBefore(navBtn, siblings[i]);
+                    inserted = true;
+                    break;
+                }
+            }
+        }
+        if (!inserted) grp.listEl.appendChild(navBtn);
 
         navBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -7680,6 +7693,9 @@
             e2ColorWait: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorWait || '')) ? String(src.e2ColorWait) : '#94a3b8',
             e2ColorResp: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorResp || '')) ? String(src.e2ColorResp) : '#f59e0b',
             e2ColorMax: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorMax || '')) ? String(src.e2ColorMax) : '#ef4444',
+            e2GlowSize: Number.isFinite(Number(src.e2GlowSize)) ? Math.max(0, Math.min(3, Number(src.e2GlowSize))) : 1,
+            e2GlowBlur: Number.isFinite(Number(src.e2GlowBlur)) ? Math.max(0, Math.min(12, Number(src.e2GlowBlur))) : 2,
+            e2GlowStrength: Number.isFinite(Number(src.e2GlowStrength)) ? Math.max(1, Math.min(3, Math.round(Number(src.e2GlowStrength)))) : 2,
             manualE2ByChar: (src.manualE2ByChar && typeof src.manualE2ByChar === 'object' && !Array.isArray(src.manualE2ByChar))
                 ? Object.fromEntries(
                     Object.entries(src.manualE2ByChar)
@@ -9445,6 +9461,22 @@
         return `<span style="display:block;text-align:center;line-height:1.25;">${nameEsc}:<br><b style="color:${colMax};">-${over}</b></span>`;
     }
 
+    function buildE2DropShadowFilter(color, cfgObj, isWait = false) {
+        const size = Number.isFinite(Number(cfgObj?.e2GlowSize)) ? Number(cfgObj.e2GlowSize) : 1;
+        const blur = Number.isFinite(Number(cfgObj?.e2GlowBlur)) ? Number(cfgObj.e2GlowBlur) : 2;
+        const strength = Number.isFinite(Number(cfgObj?.e2GlowStrength)) ? Math.max(1, Math.min(3, Math.round(Number(cfgObj.e2GlowStrength)))) : 2;
+        const parts = [];
+        if (isWait) parts.push('grayscale(40%)');
+        if (size > 0) parts.push(`drop-shadow(0 0 ${size}px ${color})`);
+        if (blur > 0) {
+            const count = isWait ? Math.max(1, strength - 1) : strength;
+            for (let i = 1; i <= count; i++) {
+                parts.push(`drop-shadow(0 0 ${blur * i}px ${color})`);
+            }
+        }
+        return parts.length ? parts.join(' ') : 'none';
+    }
+
     function applyRelogE2Outline(avatar, fastestItem, now, cfgObj = null) {
         avatar.classList.remove('rp-e2-window', 'rp-e2-soon', 'rp-e2-wait', 'rp-e2-expired');
         if (!fastestItem || !fastestItem.timer) return;
@@ -9453,9 +9485,10 @@
         const colWait = cfgObj?.e2ColorWait || '#94a3b8';
         const colResp = cfgObj?.e2ColorResp || '#f59e0b';
         const colMax = cfgObj?.e2ColorMax || '#ef4444';
-        avatar.style.setProperty('--rp-e2-wait-col', colWait);
-        avatar.style.setProperty('--rp-e2-resp-col', colResp);
-        avatar.style.setProperty('--rp-e2-max-col', colMax);
+        avatar.style.setProperty('--rp-e2-filter-wait', buildE2DropShadowFilter(colWait, cfgObj, true));
+        avatar.style.setProperty('--rp-e2-filter-wait-hover', buildE2DropShadowFilter(colWait, cfgObj, false));
+        avatar.style.setProperty('--rp-e2-filter-resp', buildE2DropShadowFilter(colResp, cfgObj, false));
+        avatar.style.setProperty('--rp-e2-filter-max', buildE2DropShadowFilter(colMax, cfgObj, false));
         avatar.classList.add('rp-e2-' + state);
     }
 
@@ -9684,7 +9717,7 @@
             .rp-topbar-relog .rp-char-lvl-badge {
                 position: absolute;
                 z-index: 6;
-                top: -8px;
+                top: -9px;
                 left: 50%;
                 transform: translateX(-50%);
                 color: #f8fafc;
@@ -9696,27 +9729,25 @@
                 pointer-events: none;
                 text-shadow: 0 1px 2px #000, 0 0 2px #000, 1px 0 1px #000, -1px 0 1px #000, 0 -1px 1px #000;
             }
-            .relogger-window .relogger__one-character.rp-e2-window,
-            .rp-topbar-relog .rp-topbar-char.rp-e2-window {
-                border-radius: 4px;
-                outline: 1px solid var(--rp-e2-resp-col, #f59e0b) !important;
-                box-shadow: 0 0 6px var(--rp-e2-resp-col, #f59e0b), inset 0 0 7px color-mix(in srgb, var(--rp-e2-resp-col, #f59e0b) 35%, transparent) !important;
+            .relogger-window .relogger__one-character.rp-e2-window .img-avatar-correct,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-window .img-avatar-correct {
+                filter: var(--rp-e2-filter-resp, drop-shadow(0 0 1px #f59e0b) drop-shadow(0 0 2px #f59e0b) drop-shadow(0 0 4px #f59e0b)) !important;
             }
-            .relogger-window .relogger__one-character.rp-e2-soon,
-            .rp-topbar-relog .rp-topbar-char.rp-e2-soon {
-                border-radius: 4px;
-                outline: 1px solid var(--rp-e2-wait-col, #94a3b8) !important;
+            .relogger-window .relogger__one-character.rp-e2-soon .img-avatar-correct,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-soon .img-avatar-correct,
+            .relogger-window .relogger__one-character.rp-e2-wait .img-avatar-correct,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-wait .img-avatar-correct {
+                filter: var(--rp-e2-filter-wait, grayscale(40%) drop-shadow(0 0 1px #94a3b8) drop-shadow(0 0 2px #94a3b8)) !important;
             }
-            .relogger-window .relogger__one-character.rp-e2-wait,
-            .rp-topbar-relog .rp-topbar-char.rp-e2-wait {
-                border-radius: 4px;
-                outline: 1px solid color-mix(in srgb, var(--rp-e2-wait-col, #94a3b8) 60%, transparent) !important;
+            .relogger-window .relogger__one-character.rp-e2-soon:hover .img-avatar-correct,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-soon:hover .img-avatar-correct,
+            .relogger-window .relogger__one-character.rp-e2-wait:hover .img-avatar-correct,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-wait:hover .img-avatar-correct {
+                filter: var(--rp-e2-filter-wait-hover, drop-shadow(0 0 1px #94a3b8) drop-shadow(0 0 2px #94a3b8)) !important;
             }
-            .relogger-window .relogger__one-character.rp-e2-expired,
-            .rp-topbar-relog .rp-topbar-char.rp-e2-expired {
-                border-radius: 4px;
-                outline: 1px solid var(--rp-e2-max-col, #ef4444) !important;
-                box-shadow: 0 0 6px var(--rp-e2-max-col, #ef4444), inset 0 0 7px color-mix(in srgb, var(--rp-e2-max-col, #ef4444) 35%, transparent) !important;
+            .relogger-window .relogger__one-character.rp-e2-expired .img-avatar-correct,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-expired .img-avatar-correct {
+                filter: var(--rp-e2-filter-max, drop-shadow(0 0 1px #ef4444) drop-shadow(0 0 2px #ef4444) drop-shadow(0 0 4px #ef4444)) !important;
             }
         `;
         (document.head || document.documentElement).appendChild(style);
@@ -10225,8 +10256,6 @@
         hoveredRelogAvatar = null;
     }, true);
 
-    let activeCalendarSubTab = 'aktywnosci';
-
     function renderPane(container) {
         activePane = container;
         let records = [];
@@ -10305,90 +10334,7 @@
             }))
             .join('');
 
-        const subTabsHtml = `
-            <div style="display:flex;gap:6px;margin-bottom:8px;">
-                <button type="button" class="rp-btn ${activeCalendarSubTab === 'aktywnosci' ? '' : 'secondary'}" data-rp-cal-subtab="aktywnosci">Aktywności</button>
-                <button type="button" class="rp-btn ${activeCalendarSubTab === 'e2' ? '' : 'secondary'}" data-rp-cal-subtab="e2">E2 i lvle</button>
-            </div>`;
-
-        const e2TabHtml = (() => {
-            const charList = Array.isArray(W.Engine?.characterList?.getList?.()) ? W.Engine.characterList.getList().slice() : [];
-            charList.sort((a, b) => String(a.world).localeCompare(String(b.world), 'pl') || (Number(a.lvl) || 0) - (Number(b.lvl) || 0) || String(a.nick).localeCompare(String(b.nick), 'pl'));
-            const charOpts = charList.map(c => {
-                const ck = makeRelogCharKey(c.world, c.id);
-                return `<option value="${escapeHtml(ck)}">${escapeHtml(c.nick)} (${c.lvl}${shortCharProf(c.prof)}) · ${escapeHtml(c.world)}</option>`;
-            }).join('');
-            const knownNamesOpts = Array.from(relogE2KnownNames).sort((a, b) => a.localeCompare(b, 'pl'))
-                .map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
-            const lastMaps = loadLastMapByChar();
-            const manualMap = cfgObj.manualE2ByChar || {};
-            const manualRows = Object.entries(manualMap).map(([ck, names]) => {
-                const cObj = charList.find(c => makeRelogCharKey(c.world, c.id) === ck);
-                const cLabel = cObj ? `${cObj.nick} (${cObj.lvl}${shortCharProf(cObj.prof)})` : ck;
-                const mapHint = lastMaps[ck] ? ` <span style="color:#888;font-size:10px;">[${escapeHtml(lastMaps[ck])}]</span>` : '';
-                const chips = (names || []).map((name, idx) => `
-                    <span style="display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border:1px solid rgba(255,255,255,.18);border-radius:3px;background:rgba(255,255,255,.06);font-size:11px;">
-                        <span>${escapeHtml(name)}</span>
-                        <button type="button" data-rp-e2-del-char="${escapeHtml(ck)}" data-rp-e2-del-idx="${idx}" title="Usuń E2" style="background:none;border:none;color:#f07070;cursor:pointer;font-weight:bold;padding:0 2px;">×</button>
-                    </span>`).join('');
-                return `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06);">
-                    <b style="font-size:11px;min-width:110px;">${escapeHtml(cLabel)}</b>${chips}${mapHint}
-                </div>`;
-            }).join('') || '<div style="color:#888;font-size:11px;padding-top:4px;">Brak ręcznie przypisanych E2 (automatyczne dopasowanie działa po ostatniej mapie postaci).</div>';
-            return `
-            <div class="opt-header interface-element-header-3">E2 i lvle na zmianie postaci</div>
-            <div class="rp-card">
-                <label class="rp-check-row">
-                    <input type="checkbox" id="rp-act-show-lvls" ${cfgObj.showCharLevels ? 'checked' : ''}>
-                    <span>Pokazuj lvl i profesję nad postacią</span>
-                </label>
-                <label class="rp-check-row">
-                    <input type="checkbox" id="rp-act-e2-enabled" ${cfgObj.e2RelogEnabled ? 'checked' : ''}>
-                    <span>Pokazuj timery E2 (Lootlog) w dymku i obrys na zmianie postaci</span>
-                </label>
-                <label class="rp-check-row" style="margin-left:18px;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
-                    <input type="checkbox" id="rp-act-e2-auto-loc" ${cfgObj.e2AutoByLocation ? 'checked' : ''}>
-                    <span>Dopasuj E2 automatycznie po ostatniej mapie postaci</span>
-                </label>
-                <div class="rp-row" style="margin:4px 0 2px 22px;gap:6px;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
-                    <span>Licz do (E2):</span>
-                    <select id="rp-act-e2-mode" class="rp-select">
-                        <option value="min"${cfgObj.e2CountdownMode !== 'max' ? ' selected' : ''}>Min</option>
-                        <option value="max"${cfgObj.e2CountdownMode === 'max' ? ' selected' : ''}>Max</option>
-                    </select>
-                </div>
-                <div class="rp-sep"></div>
-                <div style="font-size:11px;color:#ccc;margin-bottom:4px;"><b>Kolory obrysu i timera:</b></div>
-                <div class="rp-row" style="gap:10px;flex-wrap:wrap;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
-                    <label style="display:inline-flex;align-items:center;gap:4px;">
-                        <input type="color" id="rp-e2-col-wait" value="${escapeHtml(cfgObj.e2ColorWait)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
-                        <span>Nie respi</span>
-                    </label>
-                    <label style="display:inline-flex;align-items:center;gap:4px;">
-                        <input type="color" id="rp-e2-col-resp" value="${escapeHtml(cfgObj.e2ColorResp)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
-                        <span>Respi</span>
-                    </label>
-                    <label style="display:inline-flex;align-items:center;gap:4px;">
-                        <input type="color" id="rp-e2-col-max" value="${escapeHtml(cfgObj.e2ColorMax)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
-                        <span>Max</span>
-                    </label>
-                    <button type="button" class="rp-btn secondary" id="rp-e2-col-reset" title="Przywróć domyślne kolory">Reset</button>
-                </div>
-            </div>
-            <div class="opt-header interface-element-header-3">Ręczne E2 per postać</div>
-            <div class="rp-card">
-                <div style="color:#999;font-size:10px;margin-bottom:6px;">Automatycznie czyta z okna <b>Timer</b> (<code>Character:</code>), następnie ręczne E2, a na końcu z Lootloga po ostatniej mapie postaci.</div>
-                <div class="rp-row" style="gap:5px;flex-wrap:wrap;">
-                    <select id="rp-e2-manual-char" style="max-width:200px;">${charOpts || '<option value="">Brak listy postaci</option>'}</select>
-                    <input type="text" id="rp-e2-manual-name" list="rp-e2-known-names" placeholder="Nazwa E2 (np. Sturdy Maddok)" style="width:190px;">
-                    <datalist id="rp-e2-known-names">${knownNamesOpts}</datalist>
-                    <button type="button" class="rp-btn secondary" id="rp-e2-manual-add">Dodaj E2</button>
-                </div>
-                <div style="margin-top:6px;">${manualRows}</div>
-            </div>`;
-        })();
-
-        const mainTabHtml = `
+        container.innerHTML = `
             <div class="opt-header interface-element-header-3">Aktywności postaci</div>
             <div class="rp-card">
                 <div class="rp-row" style="justify-content:space-between;">
@@ -10397,23 +10343,6 @@
                 </div>
                 <div style="color:#888;font-size:10px;">Paski na relogu / belce / stronie głównej odpowiadają kolejności wybranych aktywności (zielony = zrobione, pomarańczowy = w trakcie, czerwony = do zrobienia, szary = brak danych).</div>
                 <label class="rp-check-row" style="margin-top:6px;">
-                    <input type="checkbox" id="rp-calendar-topbar-relog" ${topbarEnabled ? 'checked' : ''}>
-                    <span>Pokazuj pasek postaci na górnej belce (szybki relog)</span>
-                </label>
-                <div class="rp-row" id="rp-topbar-pos-row" style="margin:2px 0 4px 22px;gap:10px;font-size:11px;color:#ccc;${topbarEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
-                    <label style="display:inline-flex;align-items:center;gap:5px;">
-                        <span>Lewo/Prawo:</span>
-                        <input type="range" id="rp-topbar-pos-x-rng" min="${topbarXBounds.minX}" max="${topbarXBounds.maxX}" step="1" value="${topbarPos.x}" style="width:110px;">
-                        <input type="number" id="rp-topbar-pos-x-num" min="${topbarXBounds.minX}" max="${topbarXBounds.maxX}" step="1" value="${topbarPos.x}" style="width:58px;text-align:center;">
-                    </label>
-                    <label style="display:inline-flex;align-items:center;gap:5px;">
-                        <span>Góra/Dół:</span>
-                        <input type="range" id="rp-topbar-pos-y-rng" min="-16" max="20" step="1" value="${topbarPos.y}" style="width:90px;">
-                        <input type="number" id="rp-topbar-pos-y-num" min="-16" max="20" step="1" value="${topbarPos.y}" style="width:52px;text-align:center;">
-                    </label>
-                    <button type="button" class="rp-btn secondary" id="rp-topbar-pos-reset" title="Przywróć domyślną pozycję">Reset</button>
-                </div>
-                <label class="rp-check-row">
                     <input type="checkbox" id="rp-act-hide-done" ${cfgObj.hideDone ? 'checked' : ''}>
                     <span>Ukryj paski po zakończeniu (chowa paski na awatarach, gdy wszystko zrobione)</span>
                 </label>
@@ -10450,71 +10379,8 @@
                 ${rowsHtml}
             </div>`;
 
-        container.innerHTML = subTabsHtml + (activeCalendarSubTab === 'e2' ? e2TabHtml : mainTabHtml);
-
-        container.querySelectorAll('[data-rp-cal-subtab]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const nextTab = btn.getAttribute('data-rp-cal-subtab') || 'aktywnosci';
-                if (nextTab === activeCalendarSubTab) return;
-                activeCalendarSubTab = nextTab;
-                renderPane(container);
-            });
-        });
-
         const scanButton = container.querySelector('[data-rp-scan]');
         if (scanButton) scanButton.addEventListener('click', startWorldScan);
-
-        const topbarToggle = container.querySelector('#rp-calendar-topbar-relog');
-        const posRow = container.querySelector('#rp-topbar-pos-row');
-        if (topbarToggle) topbarToggle.addEventListener('change', () => {
-            setTopbarRelogEnabled(topbarToggle.checked);
-            if (posRow) {
-                posRow.style.opacity = topbarToggle.checked ? '' : '0.5';
-                posRow.style.pointerEvents = topbarToggle.checked ? '' : 'none';
-            }
-            refreshTopbarRelog();
-        });
-
-        const posXRng = container.querySelector('#rp-topbar-pos-x-rng');
-        const posXNum = container.querySelector('#rp-topbar-pos-x-num');
-        const posYRng = container.querySelector('#rp-topbar-pos-y-rng');
-        const posYNum = container.querySelector('#rp-topbar-pos-y-num');
-        const posReset = container.querySelector('#rp-topbar-pos-reset');
-        const applyPosChange = (nextX, nextY) => {
-            const bounds = getTopbarRelogXBounds();
-            const x = Math.max(bounds.minX, Math.min(bounds.maxX, Math.round(Number(nextX) || 0)));
-            const y = Math.max(-16, Math.min(20, Math.round(Number(nextY) || 0)));
-            saveTopbarRelogPos({ x, y });
-            if (posXRng) {
-                posXRng.min = String(bounds.minX);
-                posXRng.max = String(bounds.maxX);
-                posXRng.value = String(x);
-            }
-            if (posXNum) {
-                posXNum.min = String(bounds.minX);
-                posXNum.max = String(bounds.maxX);
-                posXNum.value = String(x);
-            }
-            if (posYRng) posYRng.value = String(y);
-            if (posYNum) posYNum.value = String(y);
-            const bar = document.querySelector('.rp-topbar-relog');
-            if (bar) positionTopbarRelog(bar);
-        };
-        if (posXRng && posXNum && posYRng && posYNum) {
-            posXRng.addEventListener('input', () => applyPosChange(posXRng.value, posYNum.value));
-            posXNum.addEventListener('input', () => {
-                if (posXNum.value === '' || posXNum.value === '-') return;
-                applyPosChange(posXNum.value, posYNum.value);
-            });
-            posYRng.addEventListener('input', () => applyPosChange(posXNum.value, posYRng.value));
-            posYNum.addEventListener('input', () => {
-                if (posYNum.value === '' || posYNum.value === '-') return;
-                applyPosChange(posXNum.value, posYNum.value);
-            });
-        }
-        if (posReset) {
-            posReset.addEventListener('click', () => applyPosChange(0, 0));
-        }
 
         const bindActChk = (selector, prop) => {
             const el = container.querySelector(selector);
@@ -10528,88 +10394,9 @@
             });
         };
         bindActChk('#rp-act-hide-done', 'hideDone');
-        bindActChk('#rp-act-show-lvls', 'showCharLevels');
-        bindActChk('#rp-act-e2-enabled', 'e2RelogEnabled');
-        bindActChk('#rp-act-e2-auto-loc', 'e2AutoByLocation');
         bindActChk('#rp-act-track-cal', 'trackCalendar');
         bindActChk('#rp-act-track-deed', 'trackGoodDeed');
         bindActChk('#rp-act-track-e3', 'trackElite3');
-
-        const e2EnabledChk = container.querySelector('#rp-act-e2-enabled');
-        if (e2EnabledChk) e2EnabledChk.addEventListener('change', () => {
-            if (e2EnabledChk.checked) initRelogE2Bridge();
-            refreshRelogE2Only();
-        });
-
-        const e2ModeSel = container.querySelector('#rp-act-e2-mode');
-        if (e2ModeSel) e2ModeSel.addEventListener('change', () => {
-            const next = loadActivityCfg();
-            next.e2CountdownMode = e2ModeSel.value === 'max' ? 'max' : 'min';
-            saveActivityCfg(next);
-            refreshRelogE2Only();
-        });
-
-        const bindE2Color = (sel, key) => {
-            const inp = container.querySelector(sel);
-            if (!inp) return;
-            inp.addEventListener('input', () => {
-                const next = loadActivityCfg();
-                next[key] = inp.value;
-                saveActivityCfg(next);
-                refreshRelogE2Only();
-            });
-        };
-        bindE2Color('#rp-e2-col-wait', 'e2ColorWait');
-        bindE2Color('#rp-e2-col-resp', 'e2ColorResp');
-        bindE2Color('#rp-e2-col-max', 'e2ColorMax');
-
-        const e2ColReset = container.querySelector('#rp-e2-col-reset');
-        if (e2ColReset) e2ColReset.addEventListener('click', () => {
-            const next = loadActivityCfg();
-            next.e2ColorWait = '#94a3b8';
-            next.e2ColorResp = '#f59e0b';
-            next.e2ColorMax = '#ef4444';
-            saveActivityCfg(next);
-            refreshRelogE2Only();
-            renderPane(container);
-        });
-
-        const e2AddBtn = container.querySelector('#rp-e2-manual-add');
-        const e2CharSel = container.querySelector('#rp-e2-manual-char');
-        const e2NameInput = container.querySelector('#rp-e2-manual-name');
-        if (e2AddBtn && e2CharSel && e2NameInput) {
-            e2AddBtn.addEventListener('click', () => {
-                const ck = e2CharSel.value;
-                const name = e2NameInput.value.trim();
-                if (!ck || !name) return;
-                const next = loadActivityCfg();
-                if (!next.manualE2ByChar || typeof next.manualE2ByChar !== 'object') next.manualE2ByChar = {};
-                const arr = Array.isArray(next.manualE2ByChar[ck]) ? next.manualE2ByChar[ck].slice() : [];
-                const nKey = normE2Key(name);
-                if (!arr.some(existing => normE2Key(existing) === nKey)) {
-                    arr.push(name);
-                    next.manualE2ByChar[ck] = arr;
-                    saveActivityCfg(next);
-                }
-                refreshRelogAvatarDecorations();
-                renderPane(container);
-            });
-        }
-
-        container.querySelectorAll('[data-rp-e2-del-char]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const ck = btn.getAttribute('data-rp-e2-del-char');
-                const idx = Number(btn.getAttribute('data-rp-e2-del-idx'));
-                const next = loadActivityCfg();
-                if (next.manualE2ByChar && Array.isArray(next.manualE2ByChar[ck])) {
-                    next.manualE2ByChar[ck] = next.manualE2ByChar[ck].filter((_, i) => i !== idx);
-                    if (!next.manualE2ByChar[ck].length) delete next.manualE2ByChar[ck];
-                    saveActivityCfg(next);
-                }
-                refreshRelogAvatarDecorations();
-                renderPane(container);
-            });
-        });
 
         const discSel = container.querySelector('#rp-act-discovered');
         const labelInput = container.querySelector('#rp-act-custom-label');
@@ -10719,6 +10506,281 @@
 
     let lastScanStatus = '';
 
+    function renderE2RelogPane(container) {
+        const cfgObj = loadActivityCfg();
+        const topbarPos = loadTopbarRelogPos();
+        const topbarXBounds = getTopbarRelogXBounds();
+        const topbarEnabled = isTopbarRelogEnabled();
+        const charList = Array.isArray(W.Engine?.characterList?.getList?.()) ? W.Engine.characterList.getList().slice() : [];
+        charList.sort((a, b) => String(a.world).localeCompare(String(b.world), 'pl') || (Number(a.lvl) || 0) - (Number(b.lvl) || 0) || String(a.nick).localeCompare(String(b.nick), 'pl'));
+        const charOpts = charList.map(c => {
+            const ck = makeRelogCharKey(c.world, c.id);
+            return `<option value="${escapeHtml(ck)}">${escapeHtml(c.nick)} (${c.lvl}${shortCharProf(c.prof)}) · ${escapeHtml(c.world)}</option>`;
+        }).join('');
+        const knownNamesOpts = Array.from(relogE2KnownNames).sort((a, b) => a.localeCompare(b, 'pl'))
+            .map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+        const lastMaps = loadLastMapByChar();
+        const manualMap = cfgObj.manualE2ByChar || {};
+        const manualRows = Object.entries(manualMap).map(([ck, names]) => {
+            const cObj = charList.find(c => makeRelogCharKey(c.world, c.id) === ck);
+            const cLabel = cObj ? `${cObj.nick} (${cObj.lvl}${shortCharProf(cObj.prof)})` : ck;
+            const mapHint = lastMaps[ck] ? ` <span style="color:#888;font-size:10px;">[${escapeHtml(lastMaps[ck])}]</span>` : '';
+            const chips = (names || []).map((name, idx) => `
+                <span style="display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border:1px solid rgba(255,255,255,.18);border-radius:3px;background:rgba(255,255,255,.06);font-size:11px;">
+                    <span>${escapeHtml(name)}</span>
+                    <button type="button" data-rp-e2-del-char="${escapeHtml(ck)}" data-rp-e2-del-idx="${idx}" title="Usuń E2" style="background:none;border:none;color:#f07070;cursor:pointer;font-weight:bold;padding:0 2px;">×</button>
+                </span>`).join('');
+            return `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06);">
+                <b style="font-size:11px;min-width:110px;">${escapeHtml(cLabel)}</b>${chips}${mapHint}
+            </div>`;
+        }).join('') || '<div style="color:#888;font-size:11px;padding-top:4px;">Brak ręcznie przypisanych E2 (automatycznie czyta z okna <b>Timer</b> i Lootloga po ostatniej mapie).</div>';
+
+        container.innerHTML = `
+            <div class="opt-header interface-element-header-3">Better Relog</div>
+            <div class="rp-card">
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-calendar-topbar-relog" ${topbarEnabled ? 'checked' : ''}>
+                    <span>Pokazuj pasek postaci na górnej belce (szybki relog)</span>
+                </label>
+                <div class="rp-row" id="rp-topbar-pos-row" style="margin:2px 0 6px 22px;gap:10px;font-size:11px;color:#ccc;${topbarEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <label style="display:inline-flex;align-items:center;gap:5px;">
+                        <span>Lewo/Prawo:</span>
+                        <input type="range" id="rp-topbar-pos-x-rng" min="${topbarXBounds.minX}" max="${topbarXBounds.maxX}" step="1" value="${topbarPos.x}" style="width:110px;">
+                        <input type="number" id="rp-topbar-pos-x-num" min="${topbarXBounds.minX}" max="${topbarXBounds.maxX}" step="1" value="${topbarPos.x}" style="width:58px;text-align:center;">
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:5px;">
+                        <span>Góra/Dół:</span>
+                        <input type="range" id="rp-topbar-pos-y-rng" min="-16" max="20" step="1" value="${topbarPos.y}" style="width:90px;">
+                        <input type="number" id="rp-topbar-pos-y-num" min="-16" max="20" step="1" value="${topbarPos.y}" style="width:52px;text-align:center;">
+                    </label>
+                    <button type="button" class="rp-btn secondary" id="rp-topbar-pos-reset" title="Przywróć domyślną pozycję">Reset</button>
+                </div>
+                <div class="rp-sep"></div>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-act-show-lvls" ${cfgObj.showCharLevels ? 'checked' : ''}>
+                    <span>Pokazuj lvl i profesję nad postacią</span>
+                </label>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-act-e2-enabled" ${cfgObj.e2RelogEnabled ? 'checked' : ''}>
+                    <span>Pokazuj timery E2 w dymku i poświatę na zmianie postaci</span>
+                </label>
+                <label class="rp-check-row" style="margin-left:18px;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <input type="checkbox" id="rp-act-e2-auto-loc" ${cfgObj.e2AutoByLocation ? 'checked' : ''}>
+                    <span>Dopasuj E2 automatycznie po ostatniej mapie postaci</span>
+                </label>
+                <div class="rp-row" style="margin:4px 0 2px 22px;gap:6px;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <span>Licz do (E2):</span>
+                    <select id="rp-act-e2-mode" class="rp-select">
+                        <option value="min"${cfgObj.e2CountdownMode !== 'max' ? ' selected' : ''}>Min</option>
+                        <option value="max"${cfgObj.e2CountdownMode === 'max' ? ' selected' : ''}>Max</option>
+                    </select>
+                </div>
+                <div class="rp-sep"></div>
+                <div style="font-size:11px;color:#ccc;margin-bottom:4px;"><b>Kolory poświaty i timera:</b></div>
+                <div class="rp-row" style="gap:10px;flex-wrap:wrap;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <label style="display:inline-flex;align-items:center;gap:4px;">
+                        <input type="color" id="rp-e2-col-wait" value="${escapeHtml(cfgObj.e2ColorWait)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
+                        <span>Nie respi</span>
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:4px;">
+                        <input type="color" id="rp-e2-col-resp" value="${escapeHtml(cfgObj.e2ColorResp)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
+                        <span>Respi</span>
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:4px;">
+                        <input type="color" id="rp-e2-col-max" value="${escapeHtml(cfgObj.e2ColorMax)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
+                        <span>Max</span>
+                    </label>
+                    <button type="button" class="rp-btn secondary" id="rp-e2-col-reset" title="Przywróć domyślne kolory i poświatę">Reset</button>
+                </div>
+                <div class="rp-row" style="margin-top:6px;gap:12px;flex-wrap:wrap;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <label style="display:inline-flex;align-items:center;gap:5px;">
+                        <span>Obrys:</span>
+                        <input type="range" id="rp-e2-glow-size" min="0" max="3" step="0.5" value="${cfgObj.e2GlowSize}" style="width:70px;">
+                        <b id="rp-e2-glow-size-val" style="min-width:26px;">${cfgObj.e2GlowSize}px</b>
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:5px;">
+                        <span>Blur:</span>
+                        <input type="range" id="rp-e2-glow-blur" min="0" max="12" step="0.5" value="${cfgObj.e2GlowBlur}" style="width:80px;">
+                        <b id="rp-e2-glow-blur-val" style="min-width:28px;">${cfgObj.e2GlowBlur}px</b>
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:5px;">
+                        <span>Moc:</span>
+                        <input type="range" id="rp-e2-glow-strength" min="1" max="3" step="1" value="${cfgObj.e2GlowStrength}" style="width:55px;">
+                        <b id="rp-e2-glow-strength-val" style="min-width:14px;">${cfgObj.e2GlowStrength}</b>
+                    </label>
+                </div>
+            </div>
+            <div class="opt-header interface-element-header-3">Ręczne E2 per postać</div>
+            <div class="rp-card">
+                <div style="color:#999;font-size:10px;margin-bottom:6px;">Automatycznie czyta z okna <b>Timer</b> (<code>Character:</code>), następnie ręczne E2, a na końcu z Lootloga po ostatniej mapie postaci.</div>
+                <div class="rp-row" style="gap:5px;flex-wrap:wrap;">
+                    <select id="rp-e2-manual-char" style="max-width:200px;">${charOpts || '<option value="">Brak listy postaci</option>'}</select>
+                    <input type="text" id="rp-e2-manual-name" list="rp-e2-known-names" placeholder="Nazwa E2 (np. Sturdy Maddok)" style="width:190px;">
+                    <datalist id="rp-e2-known-names">${knownNamesOpts}</datalist>
+                    <button type="button" class="rp-btn secondary" id="rp-e2-manual-add">Dodaj E2</button>
+                </div>
+                <div style="margin-top:6px;">${manualRows}</div>
+            </div>`;
+
+        const topbarToggle = container.querySelector('#rp-calendar-topbar-relog');
+        const posRow = container.querySelector('#rp-topbar-pos-row');
+        if (topbarToggle) topbarToggle.addEventListener('change', () => {
+            setTopbarRelogEnabled(topbarToggle.checked);
+            if (posRow) {
+                posRow.style.opacity = topbarToggle.checked ? '' : '0.5';
+                posRow.style.pointerEvents = topbarToggle.checked ? '' : 'none';
+            }
+            refreshTopbarRelog();
+        });
+
+        const posXRng = container.querySelector('#rp-topbar-pos-x-rng');
+        const posXNum = container.querySelector('#rp-topbar-pos-x-num');
+        const posYRng = container.querySelector('#rp-topbar-pos-y-rng');
+        const posYNum = container.querySelector('#rp-topbar-pos-y-num');
+        const posReset = container.querySelector('#rp-topbar-pos-reset');
+        const applyPosChange = (nextX, nextY) => {
+            const bounds = getTopbarRelogXBounds();
+            const x = Math.max(bounds.minX, Math.min(bounds.maxX, Math.round(Number(nextX) || 0)));
+            const y = Math.max(-16, Math.min(20, Math.round(Number(nextY) || 0)));
+            saveTopbarRelogPos({ x, y });
+            if (posXRng) {
+                posXRng.min = String(bounds.minX);
+                posXRng.max = String(bounds.maxX);
+                posXRng.value = String(x);
+            }
+            if (posXNum) {
+                posXNum.min = String(bounds.minX);
+                posXNum.max = String(bounds.maxX);
+                posXNum.value = String(x);
+            }
+            if (posYRng) posYRng.value = String(y);
+            if (posYNum) posYNum.value = String(y);
+            const bar = document.querySelector('.rp-topbar-relog');
+            if (bar) positionTopbarRelog(bar);
+        };
+        if (posXRng && posXNum && posYRng && posYNum) {
+            posXRng.addEventListener('input', () => applyPosChange(posXRng.value, posYNum.value));
+            posXNum.addEventListener('input', () => {
+                if (posXNum.value === '' || posXNum.value === '-') return;
+                applyPosChange(posXNum.value, posYNum.value);
+            });
+            posYRng.addEventListener('input', () => applyPosChange(posXNum.value, posYRng.value));
+            posYNum.addEventListener('input', () => {
+                if (posYNum.value === '' || posYNum.value === '-') return;
+                applyPosChange(posXNum.value, posYNum.value);
+            });
+        }
+        if (posReset) {
+            posReset.addEventListener('click', () => applyPosChange(0, 0));
+        }
+
+        const bindChk = (sel, key) => {
+            const el = container.querySelector(sel);
+            if (!el) return;
+            el.addEventListener('change', () => {
+                const next = loadActivityCfg();
+                next[key] = el.checked;
+                saveActivityCfg(next);
+                if (key === 'e2RelogEnabled' && el.checked) initRelogE2Bridge();
+                refreshRelogAvatarDecorations();
+                renderE2RelogPane(container);
+            });
+        };
+        bindChk('#rp-act-show-lvls', 'showCharLevels');
+        bindChk('#rp-act-e2-enabled', 'e2RelogEnabled');
+        bindChk('#rp-act-e2-auto-loc', 'e2AutoByLocation');
+
+        const e2ModeSel = container.querySelector('#rp-act-e2-mode');
+        if (e2ModeSel) e2ModeSel.addEventListener('change', () => {
+            const next = loadActivityCfg();
+            next.e2CountdownMode = e2ModeSel.value === 'max' ? 'max' : 'min';
+            saveActivityCfg(next);
+            refreshRelogE2Only();
+        });
+
+        const bindE2Color = (sel, key) => {
+            const inp = container.querySelector(sel);
+            if (!inp) return;
+            inp.addEventListener('input', () => {
+                const next = loadActivityCfg();
+                next[key] = inp.value;
+                saveActivityCfg(next);
+                refreshRelogE2Only();
+            });
+        };
+        bindE2Color('#rp-e2-col-wait', 'e2ColorWait');
+        bindE2Color('#rp-e2-col-resp', 'e2ColorResp');
+        bindE2Color('#rp-e2-col-max', 'e2ColorMax');
+
+        const bindE2Slider = (sel, valSel, key, suffix = '') => {
+            const inp = container.querySelector(sel);
+            const valEl = container.querySelector(valSel);
+            if (!inp) return;
+            inp.addEventListener('input', () => {
+                const v = Number(inp.value);
+                if (valEl) valEl.textContent = `${v}${suffix}`;
+                const next = loadActivityCfg();
+                next[key] = v;
+                saveActivityCfg(next);
+                refreshRelogE2Only();
+            });
+        };
+        bindE2Slider('#rp-e2-glow-size', '#rp-e2-glow-size-val', 'e2GlowSize', 'px');
+        bindE2Slider('#rp-e2-glow-blur', '#rp-e2-glow-blur-val', 'e2GlowBlur', 'px');
+        bindE2Slider('#rp-e2-glow-strength', '#rp-e2-glow-strength-val', 'e2GlowStrength', '');
+
+        const e2ColReset = container.querySelector('#rp-e2-col-reset');
+        if (e2ColReset) e2ColReset.addEventListener('click', () => {
+            const next = loadActivityCfg();
+            next.e2ColorWait = '#94a3b8';
+            next.e2ColorResp = '#f59e0b';
+            next.e2ColorMax = '#ef4444';
+            next.e2GlowSize = 1;
+            next.e2GlowBlur = 2;
+            next.e2GlowStrength = 2;
+            saveActivityCfg(next);
+            refreshRelogE2Only();
+            renderE2RelogPane(container);
+        });
+
+        const e2AddBtn = container.querySelector('#rp-e2-manual-add');
+        const e2CharSel = container.querySelector('#rp-e2-manual-char');
+        const e2NameInput = container.querySelector('#rp-e2-manual-name');
+        if (e2AddBtn && e2CharSel && e2NameInput) {
+            e2AddBtn.addEventListener('click', () => {
+                const ck = e2CharSel.value;
+                const name = e2NameInput.value.trim();
+                if (!ck || !name) return;
+                const next = loadActivityCfg();
+                if (!next.manualE2ByChar || typeof next.manualE2ByChar !== 'object') next.manualE2ByChar = {};
+                const arr = Array.isArray(next.manualE2ByChar[ck]) ? next.manualE2ByChar[ck].slice() : [];
+                const nKey = normE2Key(name);
+                if (!arr.some(existing => normE2Key(existing) === nKey)) {
+                    arr.push(name);
+                    next.manualE2ByChar[ck] = arr;
+                    saveActivityCfg(next);
+                }
+                refreshRelogAvatarDecorations();
+                renderE2RelogPane(container);
+            });
+        }
+
+        container.querySelectorAll('[data-rp-e2-del-char]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const ck = btn.getAttribute('data-rp-e2-del-char');
+                const idx = Number(btn.getAttribute('data-rp-e2-del-idx'));
+                const next = loadActivityCfg();
+                if (next.manualE2ByChar && Array.isArray(next.manualE2ByChar[ck])) {
+                    next.manualE2ByChar[ck] = next.manualE2ByChar[ck].filter((_, i) => i !== idx);
+                    if (!next.manualE2ByChar[ck].length) delete next.manualE2ByChar[ck];
+                    saveActivityCfg(next);
+                }
+                refreshRelogAvatarDecorations();
+                renderE2RelogPane(container);
+            });
+        });
+    }
+
     if (W.__ROPUCH_SETTINGS_HOST__) {
         W.__ROPUCH_SETTINGS_HOST__.registerAddon({
             id: 'calendar-good-deeds',
@@ -10728,6 +10790,27 @@
             keywords: ['kalendarz', 'calendar', 'dobre uczynki', 'good deeds', 'aktywności', 'postacie', 'światy'],
             mount: renderPane,
             onOpen: renderPane
+        });
+        W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+            id: 'relog-e2-timers',
+            titlePl: 'Better Relog',
+            titleEn: 'Better Relog',
+            paneClass: 'rp-pane-relog-e2',
+            keywords: ['better relog', 'e2', 'elita ii', 'timer', 'relog', 'poświata', 'glow', 'blur', 'lvl', 'poziom', 'zmiana postaci'],
+            getEnabled: () => {
+                const c = loadActivityCfg();
+                return Boolean(c.e2RelogEnabled || c.showCharLevels);
+            },
+            setEnabled: (val) => {
+                const next = loadActivityCfg();
+                next.e2RelogEnabled = Boolean(val);
+                next.showCharLevels = Boolean(val);
+                saveActivityCfg(next);
+                if (next.e2RelogEnabled) initRelogE2Bridge();
+                refreshRelogAvatarDecorations();
+            },
+            mount: renderE2RelogPane,
+            onOpen: renderE2RelogPane
         });
     }
 
