@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.137
+// @version      1.9.153
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.137';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.153';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.137 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.153 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -134,7 +134,7 @@
 
     const PANEL_CATEGORIES = [
         { id: 'chat', label: 'Czat i Lootlog', ids: ['ll-chat'] },
-        { id: 'eq', label: 'Ekwipunek i walka', ids: ['relog-e2-timers', 'tp-boss-icons', 'npc-frame', 'salvage-autofiller', 'bonus-guard', 'shop-hotkeys'] },
+        { id: 'eq', label: 'Ekwipunek i walka', ids: ['relog-e2-timers', 'tp-boss-icons', 'nugget-value', 'npc-frame', 'salvage-autofiller', 'bonus-guard', 'shop-hotkeys'] },
         { id: 'map', label: 'Questy i mapy', ids: ['quest-navigation', 'where-quests', 'fog-light', 'map-ll-timer'] },
         { id: 'cal', label: 'Kalendarz', ids: ['calendar-good-deeds', 'reminder-widget'] },
         { id: 'ui', label: 'Wygląd', ids: ['custom-css'] },
@@ -7686,8 +7686,8 @@
             trackGoodDeed: src.trackGoodDeed !== undefined ? Boolean(src.trackGoodDeed) : true,
             trackElite3: src.trackElite3 !== undefined ? Boolean(src.trackElite3) : true,
             hideDone: Boolean(src.hideDone),
-            showCharLevels: src.showCharLevels !== undefined ? Boolean(src.showCharLevels) : true,
-            e2RelogEnabled: src.e2RelogEnabled !== undefined ? Boolean(src.e2RelogEnabled) : true,
+            showCharLevels: src.showCharLevels !== undefined ? Boolean(src.showCharLevels) : false,
+            e2RelogEnabled: src.e2RelogEnabled !== undefined ? Boolean(src.e2RelogEnabled) : false,
             e2AutoByLocation: src.e2AutoByLocation !== undefined ? Boolean(src.e2AutoByLocation) : true,
             e2CountdownMode: src.e2CountdownMode === 'max' ? 'max' : 'min',
             e2ColorWait: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorWait || '')) ? String(src.e2ColorWait) : '#94a3b8',
@@ -19925,6 +19925,647 @@
 			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); refreshNow(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
+		});
+	}
+})();
+
+// =============================================================================
+// DODATEK: SAMORODKI (WARTOŚĆ PRZEDMIOTU W GOLD NUGGET)
+// =============================================================================
+(function () {
+	'use strict';
+	const W = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+	if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
+
+	const CFG_KEY = 'rp_nugget_value_cfg_v1';
+	const EXTRA_KEY = 'rp_nugget_value_extra_v1';
+
+	const IS_PL = /\.margonem\.pl$/i.test(location.hostname);
+
+	const PERM_OFFERS_COM = [
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 10773, name: 'Scroll of Refreshment', need: 10 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28274, name: 'Depository Scroll', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28275, name: 'Great Mailbox Scroll', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28276, name: 'Auction Scroll', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28277, name: 'Great Clan Deposit Scroll', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28278, name: 'Fugitive Scroll', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28307, name: 'Shop Summoning Scroll', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 53849, name: 'Battle Sets Expander', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 25, reqs: [{ tplId: 12956, name: 'Double Vision', need: 5 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 25, reqs: [{ tplId: 34303, name: 'Greedy Eye', need: 5 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 25, reqs: [{ tplId: 37006, name: 'Overstrain Relief', need: 5 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 25, reqs: [{ tplId: 53156, name: 'Experience Devourer', need: 5 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28272, name: 'Mixture of Fatigue Coupon', need: 1 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33505, name: 'Song of Awakening', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33506, name: 'Melody of Ages', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33507, name: "Devil's Strings", need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33508, name: 'Protection Drums', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33509, name: 'Elvish Lullaby', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 35463, name: 'Combat Order', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 35465, name: 'Forest Guardian', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 35466, name: 'Enchanted Castanets', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 52358, name: 'Travel Destination Modifier', need: 1 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 53155, name: 'Master of Teleportation Backpack', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 12958, name: 'Immediate Potion', need: 3 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28273, name: 'Big Mixture of Fatigue Coupon', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33073, name: 'Event Red Dragon Teleport', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 52373, name: 'Spell of Full Extraction', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 10771, name: 'Hero Detector', need: 5 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 11578, name: 'Scroll of Unbinding', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 12956, name: 'Double Vision', need: 15 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 34303, name: 'Greedy Eye', need: 15 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 37006, name: 'Overstrain Relief', need: 15 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 37425, name: 'Permanent Outfit', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 37426, name: 'Permanent Familiar', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 53156, name: 'Experience Devourer', need: 15 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28271, name: 'Small Mixture of Exhaustion Coupon', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 47358, name: "Perfect Dragonsmith's Chest", need: 1 }] },
+		{ nuggets: 7, costCurrency: 2, costValue: 70, reqs: [{ tplId: 52374, name: 'Deposit Expander', need: 1 }] }
+	];
+
+	const PERM_OFFERS_PL = [
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 10773, name: 'Zwój orzeźwienia', need: 10 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28274, name: 'Zwój wywołania depozytu', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28275, name: 'Zwój wywołania poczty', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28276, name: 'Zwój wywołania aukcji', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28277, name: 'Zwój wywołania depozytu klanowego', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28278, name: 'Zwój zbiega', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28307, name: 'Zwój wywołania sklepu', need: 5 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 53849, name: 'Poszerzacz zestawów do walki', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 25, reqs: [{ tplId: 12956, name: 'Podwójne widzenie', need: 5 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 25, reqs: [{ tplId: 34303, name: 'Oko chciwca', need: 5 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 25, reqs: [{ tplId: 37006, name: 'Ulga dla przeciążonych', need: 5 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 25, reqs: [{ tplId: 53156, name: 'Pożeracz doświadczenia', need: 5 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28272, name: 'Kupon na miksturę wyczerpania', need: 1 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33505, name: 'Pieśń przebudzenia', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33506, name: 'Melodia wieków', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33507, name: 'Diabelskie struny', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33508, name: 'Werble ochronne', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33509, name: 'Elfia kołysanka', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 35463, name: 'Rozkaz bojowy', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 35465, name: 'Fletnia opiekuna lasów', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 35466, name: 'Zaklęte kastaniety', need: 3 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 52358, name: 'Modyfikator celu podróży', need: 1 }] },
+		{ nuggets: 4, costCurrency: 2, costValue: 70, reqs: [{ tplId: 53155, name: 'Plecak mistrza teleportacji', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 12958, name: 'Leczenie w walce', need: 3 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28273, name: 'Kupon na dużą miksturę wyczerpania', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 33073, name: 'Eventowy Kamień Czerwonego Smoka', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 52373, name: 'Czar pełnej ekstrakcji', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 59675, name: 'Przepustka eventowa', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 10771, name: 'Wykrywacz herosów', need: 5 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 11578, name: 'Zwój odwiązania przedmiotu', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 12956, name: 'Podwójne widzenie', need: 15 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 34303, name: 'Oko chciwca', need: 15 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 37006, name: 'Ulga dla przeciążonych', need: 15 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 37425, name: 'Utrwalenie stroju', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 37426, name: 'Utrwalenie chowańca', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 53156, name: 'Pożeracz doświadczenia', need: 15 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 28271, name: 'Kupon na małą miksturę wyczerpania', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 47358, name: 'Doskonała skrzynia Smoczych Kowali', need: 1 }] },
+		{ nuggets: 7, costCurrency: 2, costValue: 70, reqs: [{ tplId: 52374, name: 'Poszerzacz depozytu', need: 1 }] }
+	];
+
+	const PERM_OFFERS = IS_PL ? PERM_OFFERS_PL : PERM_OFFERS_COM;
+
+	const EVENT_EXPIRE_AT = Date.parse('2027-01-14T11:00:00+01:00');
+	const EVENT_EXPIRE_LABEL = '14.01.2027 11:00';
+	const isEventActive = () => Date.now() < EVENT_EXPIRE_AT;
+
+	const EVENT_OFFERS_COM = [
+		{ nuggets: 1, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64193, name: 'Blessing of Eternal Ice', need: 10 }] },
+		{ nuggets: 1, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64211, name: 'Snow Goggles', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64194, name: 'Blessing of the Returning Sun', need: 10 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64202, name: 'Frosty Chest', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64203, name: 'Unique Outfit Voucher', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64212, name: "Miniature Ship's Christmas Tree", need: 1 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64213, name: 'Innovative Snowshoes', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64204, name: 'Heroic Outfit Voucher', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64214, name: 'Prototype Lightning Sled', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64195, name: 'Blessing of the Polar Night', need: 10 }] }
+	];
+
+	const EVENT_OFFERS_PL = [
+		{ nuggets: 1, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64193, name: 'Błogosławieństwo Wiecznego Lodu', need: 10 }] },
+		{ nuggets: 1, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64211, name: 'Śnieżne gogle', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64194, name: 'Błogosławieństwo Powracającego Słońca', need: 10 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64202, name: 'Mroźna skrzynia', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64203, name: 'Unikatowy blankiet na strój', need: 1 }] },
+		{ nuggets: 2, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64212, name: 'Miniaturowa choinka okrętowa', need: 1 }] },
+		{ nuggets: 3, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64213, name: 'Innowacyjne rakiety śnieżne', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64204, name: 'Heroiczny blankiet na strój', need: 1 }] },
+		{ nuggets: 5, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64214, name: 'Prototyp błyskawicznych sań', need: 1 }] },
+		{ nuggets: 6, costCurrency: 2, costValue: 70, reqs: [{ tplId: 64195, name: 'Błogosławieństwo Nocy Polarnej', need: 10 }] }
+	];
+
+	const EVENT_OFFERS = IS_PL ? EVENT_OFFERS_PL : EVENT_OFFERS_COM;
+
+	const DEFAULT_CFG = {
+		enabled: false,
+		showEvent: true,
+		showCost: true,
+		showReqQty: true,
+		showTotalForStack: true,
+		renameBarterList: true
+	};
+
+	function loadCfg() {
+		try {
+			const raw = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');
+			if (raw && typeof raw === 'object') return Object.assign({}, DEFAULT_CFG, raw);
+		} catch (_) {}
+		return Object.assign({}, DEFAULT_CFG);
+	}
+
+	function saveCfg() {
+		try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+	}
+
+	function loadExtra() {
+		try {
+			const raw = JSON.parse(localStorage.getItem(EXTRA_KEY) || '[]');
+			return Array.isArray(raw) ? raw : [];
+		} catch (_) {
+			return [];
+		}
+	}
+
+	function saveExtra(list) {
+		try { localStorage.setItem(EXTRA_KEY, JSON.stringify(list)); } catch (_) {}
+	}
+
+	function normName(s) {
+		return String(s || '')
+			.replace(/[\u2018\u2019\u201B\u02BC\u0060\u00B4]/g, "'")
+			.replace(/\s+/g, ' ')
+			.trim()
+			.toLowerCase();
+	}
+
+	function escapeHtml(s) {
+		return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+	}
+
+	let cfg = loadCfg();
+	let extraOffers = loadExtra();
+	let byName = new Map();
+	let byTpl = new Map();
+	let tipTimer = null;
+
+	function rebuildIndex() {
+		byName.clear();
+		byTpl.clear();
+		const pushList = (list, source) => {
+			if (!Array.isArray(list)) return;
+			for (let i = 0; i < list.length; i++) {
+				const o = list[i];
+				if (!o || !Array.isArray(o.reqs)) continue;
+				for (let k = 0; k < o.reqs.length; k++) {
+					const r = o.reqs[k];
+					if (!r || !r.name) continue;
+					const rec = {
+						name: String(r.name),
+						tplId: Number(r.tplId) || 0,
+						need: Math.max(1, Number(r.need) || 1),
+						nuggets: Number(o.nuggets) || 0,
+						costCurrency: o.costCurrency ?? null,
+						costValue: Number(o.costValue) || 0,
+						source
+					};
+					const nk = normName(rec.name);
+					if (nk) {
+						if (!byName.has(nk)) byName.set(nk, []);
+						const arr = byName.get(nk);
+						if (!arr.some(e => e.need === rec.need && e.nuggets === rec.nuggets && e.costValue === rec.costValue)) {
+							arr.push(rec);
+						}
+					}
+					if (rec.tplId) {
+						if (!byTpl.has(rec.tplId)) byTpl.set(rec.tplId, []);
+						const arr = byTpl.get(rec.tplId);
+						if (!arr.some(e => e.need === rec.need && e.nuggets === rec.nuggets && e.costValue === rec.costValue)) {
+							arr.push(rec);
+						}
+					}
+				}
+			}
+		};
+		pushList(PERM_OFFERS, 'perm');
+		if (cfg.showEvent && isEventActive()) pushList(EVENT_OFFERS, 'event');
+		pushList(extraOffers, 'extra');
+		byName.forEach(arr => arr.sort((a, b) => a.need - b.need || b.nuggets - a.nuggets));
+		byTpl.forEach(arr => arr.sort((a, b) => a.need - b.need || b.nuggets - a.nuggets));
+	}
+
+	function scanOpenBarter() {
+		const b = W.Engine?.barter;
+		if (!b || !Array.isArray(b.allParseOffers) || !b.allParseOffers.length) return { ok: false, added: 0, msg: 'Otwórz najpierw okno wymiany (Lottery Item Exchange).' };
+		const existingKeys = new Set();
+		const keyOf = (o) => `${o.nuggets}|${o.costCurrency}|${o.costValue}|${(o.reqs || []).map(r => `${r.tplId}:${r.need}`).join(',')}`;
+		PERM_OFFERS.forEach(o => existingKeys.add(keyOf(o)));
+		EVENT_OFFERS.forEach(o => existingKeys.add(keyOf(o)));
+		extraOffers.forEach(o => existingKeys.add(keyOf(o)));
+
+		let added = 0;
+		for (const o of b.allParseOffers) {
+			const rec = o.recived?.[0];
+			if (!rec) continue;
+			const recItem = b.items?.[rec[0]];
+			if (!recItem || !/gold nugget|samorod/i.test(recItem.name || '')) continue;
+			const reqs = (o.required || []).map(([id, qty]) => {
+				const it = b.items?.[id];
+				const mult = (it && typeof it.issetAmountStat === 'function' && it.issetAmountStat()) ? (Number(it.getAmount?.()) || 1) : 1;
+				return { tplId: Number(id), name: it?.name || `#${id}`, need: (Number(qty) || 1) * mult };
+			});
+			const entry = {
+				nuggets: Number(rec[1]) || 0,
+				costCurrency: o.cost?.currency ?? null,
+				costValue: Number(o.cost?.value) || 0,
+				reqs
+			};
+			const k = keyOf(entry);
+			if (!existingKeys.has(k)) {
+				existingKeys.add(k);
+				extraOffers.push(entry);
+				added++;
+			}
+		}
+		if (added > 0) {
+			saveExtra(extraOffers);
+			rebuildIndex();
+		}
+		return { ok: true, added, msg: added > 0 ? `Dodano ${added} nowych ofert z otwartego barteru.` : 'Brak nowych ofert (wszystkie są już w bazie).' };
+	}
+
+	function injectStyles() {
+		if (document.getElementById('rp-nugget-css')) return;
+		const st = document.createElement('style');
+		st.id = 'rp-nugget-css';
+		st.textContent = `
+			.rp-nugget-val-flex {
+				display: flex !important;
+				align-items: center !important;
+				justify-content: space-between !important;
+				gap: 10px !important;
+			}
+			.rp-nugget-tip-row {
+				display: inline-flex;
+				align-items: center;
+				justify-content: flex-start;
+				gap: 4px;
+				margin: 0 auto 0 0;
+				padding: 0 2px;
+				font-family: inherit;
+				font-size: inherit;
+				font-weight: inherit;
+				color: #f8e59d;
+				line-height: inherit;
+				text-align: left;
+				white-space: nowrap;
+			}
+			.rp-nugget-ico {
+				display: inline-block;
+				width: 14px;
+				height: 14px;
+				background-image: url("https://micc.garmory-cdn.cloud/obrazki/itemy/zlo/samorodek02.gif");
+				background-size: contain;
+				background-position: center;
+				background-repeat: no-repeat;
+				vertical-align: middle;
+				flex-shrink: 0;
+			}
+			.rp-nugget-ico.rp-nugget-ico-sm {
+				width: 11px;
+				height: 11px;
+			}
+			.rp-nugget-muted { color: #c7b98b; font-size: inherit; font-family: inherit; }
+			.rp-nugget-total { color: #ffe57f; font-weight: 700; }
+		`;
+		(document.head || document.documentElement).appendChild(st);
+	}
+
+	function extractStackQty(contentEl) {
+		const txt = contentEl.textContent || '';
+		const m = txt.match(/(?:Quantity|Ilość)\s*:\s*([\d\s\u00a0]+)/i);
+		if (m) {
+			const n = Number(m[1].replace(/\s+/g, ''));
+			if (Number.isFinite(n) && n > 0) return n;
+		}
+		return 1;
+	}
+
+	function formatOfferSnippet(r, stackQty) {
+		const exchanges = (cfg.showTotalForStack && stackQty >= r.need && stackQty > 1) ? Math.floor(stackQty / r.need) : 1;
+		const totalNuggets = exchanges > 1 ? exchanges * r.nuggets : r.nuggets;
+		const parts = [`<b>${totalNuggets}</b><span class="rp-nugget-ico"></span>`];
+		const details = [];
+		if (cfg.showReqQty) details.push(`${r.nuggets}<span class="rp-nugget-ico rp-nugget-ico-sm"></span> za ${r.need}szt`);
+		if (cfg.showCost && r.costValue > 0 && r.costCurrency === 2) details.push(`${escapeHtml(r.costValue)}sł`);
+		if (details.length) {
+			parts.push(`<span class="rp-nugget-muted" style="display:inline-flex;align-items:center;gap:2px;">(${details.join(' · ')})</span>`);
+		}
+		return `<span style="display:inline-flex;align-items:center;gap:2px;">${parts.join(' ')}</span>`;
+	}
+
+	function clearRows() {
+		document.querySelectorAll('.tip-wrapper .rp-nugget-tip-row').forEach(el => el.remove());
+		document.querySelectorAll('.tip-wrapper .rp-nugget-val-flex').forEach(el => el.classList.remove('rp-nugget-val-flex'));
+	}
+
+	let isApplyingTip = false;
+
+	function applyToVisibleTips() {
+		if (isApplyingTip) return;
+		isApplyingTip = true;
+		try {
+			if (!cfg.enabled) {
+				clearRows();
+				return;
+			}
+			const tips = document.querySelectorAll('.tip-wrapper');
+			for (let i = 0; i < tips.length; i++) {
+				const wrap = tips[i];
+				const style = wrap.style;
+				if (style && style.display === 'none') continue;
+				const contentEl = wrap.querySelector(':scope > .content');
+				if (!contentEl) continue;
+				const nameEl = contentEl.querySelector('.item-head .item-name, .item-head .name, .item-name');
+				if (!nameEl) continue;
+				const rawName = String(nameEl.textContent || '')
+					.replace(/\s*\(\+\d+\)\s*$/, '')
+					.replace(/\s*\[\d+\]\s*$/, '')
+					.trim();
+				const nk = normName(rawName);
+				const matches = byName.get(nk);
+				const valSection = contentEl.querySelector('.item-tip-section.s-9, .value-wrapper');
+				const existing = contentEl.querySelector('.rp-nugget-tip-row');
+				if (!matches || !matches.length) {
+					if (existing) existing.remove();
+					if (valSection && valSection.classList.contains('rp-nugget-val-flex')) {
+						valSection.classList.remove('rp-nugget-val-flex');
+					}
+					continue;
+				}
+				const stackQty = extractStackQty(contentEl);
+				const html = matches.map(r => formatOfferSnippet(r, stackQty)).join(' <span class="rp-nugget-muted">/</span> ');
+				if (existing) {
+					if (existing.__rpSig !== html) {
+						existing.__rpSig = html;
+						existing.innerHTML = html;
+					}
+					if (valSection && existing.parentElement === valSection && !valSection.classList.contains('rp-nugget-val-flex')) {
+						valSection.classList.add('rp-nugget-val-flex');
+					}
+					continue;
+				}
+				const row = document.createElement('span');
+				row.className = 'rp-nugget-tip-row';
+				row.__rpSig = html;
+				row.innerHTML = html;
+				if (valSection) {
+					if (!valSection.classList.contains('rp-nugget-val-flex')) {
+						valSection.classList.add('rp-nugget-val-flex');
+					}
+					valSection.prepend(row);
+				} else {
+					contentEl.appendChild(row);
+				}
+			}
+		} finally {
+			isApplyingTip = false;
+		}
+	}
+
+	let tipRafScheduled = false;
+	let tipObs = null;
+
+	function scheduleApply() {
+		if (!cfg.enabled || tipRafScheduled) return;
+		tipRafScheduled = true;
+		requestAnimationFrame(() => {
+			tipRafScheduled = false;
+			applyToVisibleTips();
+		});
+	}
+
+	function detachTipObserver() {
+		if (tipObs) {
+			tipObs.disconnect();
+			tipObs = null;
+		}
+	}
+
+	function attachTipObserver() {
+		if (!cfg.enabled || tipObs || typeof MutationObserver !== 'function') return;
+		const tipsLayer = W.Engine?.interface?.get$tipsLayer?.()?.[0]
+			|| document.querySelector('.tips-layer');
+		if (!tipsLayer || tipsLayer === document.body || tipsLayer === document.documentElement) return;
+		tipObs = new MutationObserver(() => {
+			if (!cfg.enabled || isApplyingTip) return;
+			scheduleApply();
+		});
+		tipObs.observe(tipsLayer, { childList: true, subtree: true });
+	}
+
+	function renameBarterRows() {
+		const b = W.Engine?.barter;
+		const rows = document.querySelectorAll('.barter-content .one-item-on-divide-list[subgroup-id]');
+		if (!rows.length) return;
+		if (!cfg.renameBarterList) {
+			rows.forEach(row => {
+				const nameEl = row.querySelector('.name-wrapper .name, .name');
+				if (nameEl && nameEl.dataset.rpOrigName) {
+					nameEl.textContent = nameEl.dataset.rpOrigName;
+					delete nameEl.dataset.rpOrigName;
+				}
+			});
+			return;
+		}
+		if (!b || !Array.isArray(b.allParseOffers) || !b.allParseOffers.length) return;
+		const byAffectedId = new Map();
+		for (let i = 0; i < b.allParseOffers.length; i++) {
+			const o = b.allParseOffers[i];
+			if (!o || o.affectedId == null) continue;
+			byAffectedId.set(String(o.affectedId), o);
+		}
+		rows.forEach(row => {
+			const subId = row.getAttribute('subgroup-id');
+			const offer = subId != null ? byAffectedId.get(String(subId)) : null;
+			if (!offer || !offer.recived?.[0]) return;
+			const rec = offer.recived[0];
+			const recItem = b.items?.[rec[0]];
+			if (!recItem || !/gold nugget|samorod/i.test(recItem.name || '')) return;
+			const req0 = offer.required?.[0];
+			if (!req0) return;
+			const reqItem = b.items?.[req0[0]];
+			if (!reqItem || !reqItem.name) return;
+			const nameEl = row.querySelector('.name-wrapper .name, .name');
+			if (!nameEl) return;
+			if (!nameEl.dataset.rpOrigName) nameEl.dataset.rpOrigName = nameEl.textContent || '';
+			const countMatch = nameEl.dataset.rpOrigName.match(/(\s*\(\d+\))\s*$/);
+			const countSuffix = countMatch ? countMatch[1] : '';
+			const nuggets = Number(rec[1]) || 0;
+			const label = `${reqItem.name}${countSuffix}`;
+			if (nameEl.__rpNugHtml !== label) {
+				nameEl.__rpNugHtml = label;
+				nameEl.textContent = label;
+			}
+			nameEl.title = `${reqItem.name} → ${nuggets} samorodków${countSuffix}`;
+		});
+	}
+
+	function hookBarterWindow() {
+		const b = W.Engine?.barter;
+		if (!b || typeof b.buildRecipeList !== 'function' || b.buildRecipeList.__rpNuggetWrapped) return false;
+		const orig = b.buildRecipeList;
+		const wrapped = function () {
+			const res = orig.apply(this, arguments);
+			if (cfg.enabled && cfg.renameBarterList) {
+				try { renameBarterRows(); } catch (_) {}
+				setTimeout(() => { if (cfg.enabled && cfg.renameBarterList) { try { renameBarterRows(); } catch (_) {} } }, 50);
+			}
+			return res;
+		};
+		wrapped.__rpNuggetWrapped = true;
+		b.buildRecipeList = wrapped;
+		return true;
+	}
+
+	function installHooks() {
+		if (W.__rpNuggetHooks) return;
+		W.__rpNuggetHooks = true;
+		window.addEventListener('pointerover', (e) => {
+			if (!cfg.enabled) return;
+			attachTipObserver();
+			scheduleApply();
+			if (cfg.renameBarterList && e.target?.closest?.('.barter-content')) {
+				renameBarterRows();
+			}
+		}, true);
+		window.addEventListener('pointerout', () => {
+			if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+		}, true);
+		attachTipObserver();
+		hookBarterWindow();
+		const waitInit = setInterval(() => {
+			attachTipObserver();
+			const hooked = hookBarterWindow();
+			if (tipObs && hooked) clearInterval(waitInit);
+		}, 1000);
+		setTimeout(() => clearInterval(waitInit), 30000);
+	}
+
+	function renderPane(container) {
+		const eventActive = isEventActive();
+		const totalCount = PERM_OFFERS.length + (cfg.showEvent && eventActive ? EVENT_OFFERS.length : 0) + extraOffers.length;
+		const rowsHtml = Array.from(byName.values())
+			.map(arr => arr[0])
+			.sort((a, b) => a.name.localeCompare(b.name, 'pl'))
+			.map(r => {
+				const all = byName.get(normName(r.name)) || [r];
+				const badge = r.source === 'event' ? ' <span style="color:#7dd3fc;font-size:10px;">[event]</span>' : (r.source === 'extra' ? ' <span style="color:#86efac;font-size:10px;">[barter]</span>' : '');
+				const rateTxt = all.map(x => `${x.nuggets} za ${x.need}${x.costValue ? ` (${x.costValue} SŁ)` : ''}`).join(' / ');
+				return `<div data-rp-nug-row="${escapeHtml(normName(r.name))}" style="display:flex;justify-content:space-between;gap:8px;padding:3px 4px;border-bottom:1px solid rgba(255,255,255,.06);font-size:11px;">
+					<span>${escapeHtml(r.name)}${badge}</span>
+					<b style="color:#f5c542;white-space:nowrap;">${escapeHtml(rateTxt)}</b>
+				</div>`;
+			}).join('');
+
+		container.innerHTML = `
+			<div class="opt-header interface-element-header-3">Samorodki (Gold Nugget)</div>
+			<div class="rp-card">
+				<label class="rp-check-row"><input type="checkbox" id="rp-nug-enabled" ${cfg.enabled ? 'checked' : ''}><span>Pokazuj wartość w samorodkach w dymku przedmiotu</span></label>
+				<label class="rp-check-row"><input type="checkbox" id="rp-nug-event" ${cfg.showEvent ? 'checked' : ''}><span>Uwzględniaj pulę eventową (${EVENT_OFFERS.length} ofert, ${eventActive ? `ważna do ${EVENT_EXPIRE_LABEL}` : `wygasła ${EVENT_EXPIRE_LABEL}`})</span></label>
+				<label class="rp-check-row"><input type="checkbox" id="rp-nug-qty" ${cfg.showReqQty ? 'checked' : ''}><span>Pokazuj wymaganą liczbę sztuk (np. za 10)</span></label>
+				<label class="rp-check-row"><input type="checkbox" id="rp-nug-cost" ${cfg.showCost ? 'checked' : ''}><span>Pokazuj koszt w SŁ (Draconite)</span></label>
+				<label class="rp-check-row"><input type="checkbox" id="rp-nug-total" ${cfg.showTotalForStack ? 'checked' : ''}><span>Przeliczaj dla całego stacka w eq</span></label>
+				<label class="rp-check-row"><input type="checkbox" id="rp-nug-rename-barter" ${cfg.renameBarterList ? 'checked' : ''}><span>Pokazuj nazwy przedmiotów zamiast „Gold Nugget” na liście wymiany</span></label>
+				<div class="rp-sep"></div>
+				<div class="rp-row" style="gap:6px;flex-wrap:wrap;">
+					<button type="button" class="rp-btn secondary" id="rp-nug-scan">Zczytaj z otwartego barteru</button>
+					${extraOffers.length ? `<button type="button" class="rp-btn danger" id="rp-nug-clear-extra">Usuń dodane (${extraOffers.length})</button>` : ''}
+				</div>
+				<div id="rp-nug-status" style="margin-top:4px;font-size:11px;color:#b9d6a8;">Załadowano ${totalCount} ofert (${PERM_OFFERS.length} stałych, ${EVENT_OFFERS.length} eventowych, ${extraOffers.length} z barteru).</div>
+			</div>
+			<div class="opt-header interface-element-header-3">Baza wymian</div>
+			<div class="rp-card">
+				<input type="text" id="rp-nug-search" placeholder="Szukaj przedmiotu..." style="width:100%;margin-bottom:6px;box-sizing:border-box;">
+				<div style="max-height:240px;overflow-y:auto;">${rowsHtml}</div>
+			</div>`;
+
+		const bind = (id, key, rebuild = false) => {
+			const el = container.querySelector(id);
+			if (!el) return;
+			el.addEventListener('change', () => {
+				cfg[key] = el.checked;
+				saveCfg();
+				if (rebuild) rebuildIndex();
+				applyToVisibleTips();
+				if (rebuild) renderPane(container);
+			});
+		};
+		bind('#rp-nug-enabled', 'enabled', false);
+		bind('#rp-nug-event', 'showEvent', true);
+		bind('#rp-nug-qty', 'showReqQty', false);
+		bind('#rp-nug-cost', 'showCost', false);
+		bind('#rp-nug-total', 'showTotalForStack', false);
+		const renameCb = container.querySelector('#rp-nug-rename-barter');
+		if (renameCb) renameCb.addEventListener('change', () => {
+			cfg.renameBarterList = renameCb.checked;
+			saveCfg();
+			renameBarterRows();
+		});
+
+		const scanBtn = container.querySelector('#rp-nug-scan');
+		const statusEl = container.querySelector('#rp-nug-status');
+		if (scanBtn) scanBtn.addEventListener('click', () => {
+			const res = scanOpenBarter();
+			if (statusEl) statusEl.textContent = res.msg;
+			if (res.added > 0) renderPane(container);
+		});
+
+		const clearBtn = container.querySelector('#rp-nug-clear-extra');
+		if (clearBtn) clearBtn.addEventListener('click', () => {
+			extraOffers = [];
+			saveExtra(extraOffers);
+			rebuildIndex();
+			renderPane(container);
+		});
+
+		const searchInp = container.querySelector('#rp-nug-search');
+		if (searchInp) searchInp.addEventListener('input', () => {
+			const q = normName(searchInp.value);
+			container.querySelectorAll('[data-rp-nug-row]').forEach(row => {
+				const k = row.getAttribute('data-rp-nug-row') || '';
+				row.style.display = (!q || k.includes(q)) ? 'flex' : 'none';
+			});
+		});
+	}
+
+	rebuildIndex();
+	const nugBootTimer = setInterval(() => {
+		if (!W.Engine || !W.Engine.allInit) return;
+		clearInterval(nugBootTimer);
+		injectStyles();
+		installHooks();
+	}, 400);
+
+	if (W.__ROPUCH_SETTINGS_HOST__) {
+		W.__ROPUCH_SETTINGS_HOST__.registerAddon({
+			id: 'nugget-value',
+			titlePl: 'Samorodki',
+			titleEn: 'Gold Nuggets',
+			paneClass: 'rp-pane-nugget-value',
+			keywords: ['samorodki', 'gold nugget', 'nugget', 'wymiana', 'lottery', 'barter', 'wartość', 'value', 'draconite', 'sł'],
+			getEnabled: () => Boolean(cfg.enabled),
+			setEnabled: (v) => {
+				cfg.enabled = Boolean(v);
+				saveCfg();
+				if (cfg.enabled) attachTipObserver();
+				else detachTipObserver();
+				applyToVisibleTips();
+			},
+			mount: renderPane,
+			onOpen: renderPane
 		});
 	}
 })();
