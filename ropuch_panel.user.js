@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.153
+// @version      1.9.154
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.153';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.154';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.153 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.154 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -292,12 +292,27 @@
                 align-items: center !important;
                 justify-content: space-between !important;
                 gap: 6px !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                overflow: hidden !important;
                 padding: 0 6px 0 8px !important;
                 box-sizing: border-box !important;
                 cursor: pointer !important;
             }
+            .settings-window .rp-pro-nav .rp-nav-item .name-wrapper {
+                display: block !important;
+                flex: 1 1 auto !important;
+                min-width: 0 !important;
+                overflow: hidden !important;
+                text-overflow: ellipsis !important;
+                white-space: nowrap !important;
+                padding: 4px 0 !important;
+                margin: 0 !important;
+                text-align: left !important;
+            }
             .settings-window .rp-pro-nav .rp-nav-item .name,
             .settings-window .rp-pro-nav .rp-nav-item .rp-nav-label {
+                display: block !important;
                 flex: 1 1 auto !important;
                 min-width: 0 !important;
                 overflow: hidden !important;
