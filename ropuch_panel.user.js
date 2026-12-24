@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.122
-// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanka z desek.
+// @version      1.9.123
+// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.122';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.123';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.122 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.123 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -17457,7 +17457,7 @@
 })();
 
 // =============================================================================
-// MODUŁ 16: [Ropuch] Minigra - Układanka z desek / Choinka (v1.0.0)
+// MODUŁ 16: [Ropuch] Minigra - Układanki 3×3 / Deski / Obrazy (v1.1.0)
 // =============================================================================
 (function () {
 	'use strict';
@@ -17615,69 +17615,158 @@
 		(document.head || document.documentElement).appendChild(st);
 	}
 
+	const COL_MAP = {
+		lewo: 0, lewy: 0, lewej: 0, left: 0,
+		srodek: 1, środku: 1, środek: 1, center: 1, centre: 1, middle: 1, mid: 1,
+		prawo: 2, prawy: 2, prawej: 2, right: 2
+	};
+	const ROW_MAP = {
+		gora: 0, góra: 0, gorny: 0, górny: 0, top: 0, upper: 0,
+		srodek: 1, środku: 1, środek: 1, center: 1, centre: 1, middle: 1, mid: 1,
+		dol: 2, dół: 2, dolny: 2, bottom: 2, lower: 2
+	};
+	const ROW_ONLY_KEYS = new Set(['gora', 'góra', 'gorny', 'górny', 'top', 'upper', 'dol', 'dół', 'dolny', 'bottom', 'lower']);
+	const BLANK_TILE_RE = /(?:^|[-_/])(czarny|czarne|black|szary|szare|gray|grey|pusty|puste|empty|blank|spacer|transparent|przezroczyst[yae]|nic|tlo|bg)(?=\.[a-z0-9]+(?:[?#]|$))/i;
+	const TILE_PAIR_RE = /(?:^|[-_/])(lewo|lewy|lewej|srodek|środek|środku|prawo|prawy|prawej|gora|góra|gorny|górny|dol|dół|dolny|left|center|centre|middle|mid|right|top|upper|bottom|lower)[-_](lewo|lewy|lewej|srodek|środek|środku|prawo|prawy|prawej|gora|góra|gorny|górny|dol|dół|dolny|left|center|centre|middle|mid|right|top|upper|bottom|lower)(?=\.[a-z0-9]+(?:[?#]|$))/i;
+	const TILE_CENTER_RE = /(?:^|[-_/])(srodek|środek|środku|center|centre|middle|mid)(?=\.[a-z0-9]+(?:[?#]|$))/i;
+
+	function isBlankTileSrc(src) {
+		if (!src || typeof src !== 'string') return false;
+		return BLANK_TILE_RE.test(src);
+	}
+
 	function parseTileIndex(src) {
 		if (!src || typeof src !== 'string') return EMPTY;
-		const m = src.match(/(?:^|[-_/])(lewo|srodek|prawo|left|center|centre|middle|right)[-_](gora|srodek|dol|top|upper|center|centre|middle|bottom|lower)(?=\.[a-z0-9]+(?:[?#]|$))/i);
-		if (!m) return EMPTY;
-		const colMap = { lewo: 0, left: 0, srodek: 1, center: 1, centre: 1, middle: 1, prawo: 2, right: 2 };
-		const rowMap = { gora: 0, top: 0, upper: 0, srodek: 1, center: 1, centre: 1, middle: 1, dol: 2, bottom: 2, lower: 2 };
-		const col = colMap[m[1].toLowerCase()];
-		const row = rowMap[m[2].toLowerCase()];
-		if (col === undefined || row === undefined) return EMPTY;
-		return row * 3 + col;
+		if (isBlankTileSrc(src)) return EMPTY;
+		const m = src.match(TILE_PAIR_RE);
+		if (m) {
+			const a = m[1].toLowerCase();
+			const b = m[2].toLowerCase();
+			let col;
+			let row;
+			if (ROW_ONLY_KEYS.has(a)) {
+				row = ROW_MAP[a];
+				col = COL_MAP[b];
+			} else {
+				col = COL_MAP[a];
+				row = ROW_MAP[b];
+			}
+			if (col !== undefined && row !== undefined) return row * 3 + col;
+		}
+		if (TILE_CENTER_RE.test(src)) return 4;
+		return EMPTY;
+	}
+
+	function getImgFloat(img) {
+		const fl = (img.style && img.style.float ? img.style.float : '').toLowerCase();
+		if (fl === 'left' || fl === 'right') return fl;
+		const styleAttr = (img.getAttribute && img.getAttribute('style')) || '';
+		const m = styleAttr.match(/float\s*:\s*(left|right)/i);
+		if (m) return m[1].toLowerCase();
+		const align = ((img.getAttribute && img.getAttribute('align')) || '').toLowerCase();
+		if (align === 'left' || align === 'right') return align;
+		return '';
+	}
+
+	function collectBoardRows(centerEl) {
+		const rows = [];
+		let current = [];
+		const flush = () => {
+			if (current.length > 0) {
+				rows.push(current);
+				current = [];
+			}
+		};
+		const walk = (parent) => {
+			for (const node of parent.childNodes) {
+				if (node.nodeType !== 1) continue;
+				const tag = node.tagName;
+				if (tag === 'BR') {
+					flush();
+				} else if (tag === 'IMG') {
+					current.push(node);
+				} else if (tag === 'DIV' || tag === 'P' || tag === 'TR') {
+					flush();
+					walk(node);
+					flush();
+				} else {
+					walk(node);
+				}
+			}
+		};
+		walk(centerEl);
+		flush();
+		if (rows.length === 1) {
+			if (rows[0].length === 15) {
+				return [rows[0].slice(0, 5), rows[0].slice(5, 10), rows[0].slice(10, 15)];
+			}
+			if (rows[0].length === 9) {
+				return [rows[0].slice(0, 3), rows[0].slice(3, 6), rows[0].slice(6, 9)];
+			}
+		}
+		return rows;
+	}
+
+	function pickLoneImg(sideCandidates) {
+		if (!sideCandidates.length) return null;
+		for (const c of sideCandidates) {
+			if (parseTileIndex(c.img.getAttribute('src') || c.img.src || '') !== EMPTY) return c.img;
+		}
+		for (const c of sideCandidates) {
+			if (!isBlankTileSrc(c.img.getAttribute('src') || c.img.src || '')) return c.img;
+		}
+		const midRight = sideCandidates.find(c => c.row === 1 && c.side === 'right');
+		if (midRight) return midRight.img;
+		const midLeft = sideCandidates.find(c => c.row === 1 && c.side === 'left');
+		if (midLeft) return midLeft.img;
+		const midAny = sideCandidates.find(c => c.row === 1);
+		return midAny ? midAny.img : sideCandidates[0].img;
 	}
 
 	function parsePuzzleBoard(npcMsgEl) {
 		if (!npcMsgEl) return null;
 		const centers = npcMsgEl.querySelectorAll('center');
 		for (const center of centers) {
-			const rows = [];
-			let current = [];
-			for (const node of center.childNodes) {
-				if (node.nodeType === 1 && node.tagName === 'BR') {
-					if (current.length > 0) {
-						rows.push(current);
-						current = [];
-					}
-				} else if (node.nodeType === 1 && node.tagName === 'IMG') {
-					current.push(node);
-				}
-			}
-			if (current.length > 0) rows.push(current);
+			const rows = collectBoardRows(center);
 			if (rows.length !== 3) continue;
 
 			const gridImgs = [];
-			let loneImg = null;
+			const sideCandidates = [];
 			let valid = true;
 
 			for (let r = 0; r < 3; r++) {
 				const imgs = rows[r];
-				let leftSpacers = 0;
-				let rightSpacers = 0;
+				const leftImgs = [];
+				const rightImgs = [];
 				const centerImgs = [];
-				let rowRightImg = null;
 
 				for (const img of imgs) {
-					const fl = (img.style && img.style.float ? img.style.float : '').toLowerCase();
+					const fl = getImgFloat(img);
 					if (fl === 'left') {
-						leftSpacers++;
+						leftImgs.push(img);
 					} else if (fl === 'right') {
-						rightSpacers++;
-						rowRightImg = img;
+						rightImgs.push(img);
 					} else {
 						centerImgs.push(img);
 					}
 				}
 
-				if (centerImgs.length === 3 && (leftSpacers > 0 || rightSpacers > 0)) {
+				if (centerImgs.length === 3 && (leftImgs.length > 0 || rightImgs.length > 0)) {
 					gridImgs.push(...centerImgs);
-					if (r === 1 && rowRightImg) loneImg = rowRightImg;
+					leftImgs.forEach(img => sideCandidates.push({ img, side: 'left', row: r }));
+					rightImgs.forEach(img => sideCandidates.push({ img, side: 'right', row: r }));
 				} else if (imgs.length === 5) {
 					gridImgs.push(imgs[1], imgs[2], imgs[3]);
-					if (r === 1) loneImg = imgs[4];
-				} else if (r === 1 && imgs.length === 4 && rightSpacers === 1) {
-					gridImgs.push(imgs[0], imgs[1], imgs[2]);
-					loneImg = rowRightImg;
+					sideCandidates.push({ img: imgs[0], side: 'left', row: r });
+					sideCandidates.push({ img: imgs[4], side: 'right', row: r });
+				} else if (r === 1 && imgs.length === 4 && (rightImgs.length === 1 || leftImgs.length === 1)) {
+					if (rightImgs.length === 1) {
+						gridImgs.push(...imgs.filter(i => i !== rightImgs[0]));
+						sideCandidates.push({ img: rightImgs[0], side: 'right', row: r });
+					} else {
+						gridImgs.push(...imgs.filter(i => i !== leftImgs[0]));
+						sideCandidates.push({ img: leftImgs[0], side: 'left', row: r });
+					}
 				} else if (imgs.length === 3) {
 					gridImgs.push(imgs[0], imgs[1], imgs[2]);
 				} else {
@@ -17688,23 +17777,50 @@
 
 			if (!valid || gridImgs.length !== 9) continue;
 
-			const grid = gridImgs.map(img => parseTileIndex(img.getAttribute('src') || img.src || ''));
-			const lone = loneImg ? parseTileIndex(loneImg.getAttribute('src') || loneImg.src || '') : EMPTY;
+			const loneImg = pickLoneImg(sideCandidates);
+			const gridSrcs = gridImgs.map(img => img.getAttribute('src') || img.src || '');
+			const loneSrc = loneImg ? (loneImg.getAttribute('src') || loneImg.src || '') : '';
+			const grid = gridSrcs.map(src => parseTileIndex(src));
+			let lone = loneImg ? parseTileIndex(loneSrc) : EMPTY;
 
 			const seen = new Set();
-			let namedCount = 0;
+			const unknownNonBlank = [];
 			let dup = false;
-			for (const val of (loneImg ? [...grid, lone] : grid)) {
+			for (let i = 0; i < grid.length; i++) {
+				const val = grid[i];
 				if (val !== EMPTY) {
-					namedCount++;
-					if (seen.has(val)) {
-						dup = true;
-						break;
-					}
+					if (seen.has(val)) { dup = true; break; }
 					seen.add(val);
+				} else if (!isBlankTileSrc(gridSrcs[i])) {
+					unknownNonBlank.push({ kind: 'grid', index: i });
 				}
 			}
-			if (dup || namedCount < 3) continue;
+			if (!dup && loneImg) {
+				if (lone !== EMPTY) {
+					if (seen.has(lone)) dup = true;
+					else seen.add(lone);
+				} else if (!isBlankTileSrc(loneSrc)) {
+					unknownNonBlank.push({ kind: 'lone', index: -1 });
+				}
+			}
+			if (dup) continue;
+
+			// Jeśli rozpoznano 8 z 9 unikalnych kafelków i dokładnie 1 nieznany niepusty kafelek,
+			// jednoznacznie uzupełniamy brakujący indeks.
+			if (seen.size === 8 && unknownNonBlank.length === 1) {
+				let missing = -1;
+				for (let k = 0; k < 9; k++) {
+					if (!seen.has(k)) { missing = k; break; }
+				}
+				if (missing !== -1) {
+					const target = unknownNonBlank[0];
+					if (target.kind === 'grid') grid[target.index] = missing;
+					else lone = missing;
+					seen.add(missing);
+				}
+			}
+
+			if (seen.size < 3) continue;
 
 			return { centerEl: center, gridImgs, loneImg, grid, lone };
 		}
@@ -17721,7 +17837,7 @@
 				nextIdx = l;
 			} else {
 				for (let i = 0; i < 9; i++) {
-					if (g[i] !== i) {
+					if (g[i] !== EMPTY && g[i] !== i) {
 						nextIdx = i;
 						break;
 					}
@@ -17741,12 +17857,18 @@
 		if (!text) return -1;
 		const clean = text.toLowerCase();
 		const target = clean.includes(':') ? clean.split(':').slice(1).join(':') : clean;
-		const re = /(left|center|middle|lewo|lewej|lewą|lewy|srodek|środek|środka|środkowy|right|prawo|prawej|prawą|prawy)\s*[,;/\-]+\s*(top|upper|center|middle|bottom|lower|gora|góra|górę|gore|górny|góry|srodek|środek|środka|środkowy|dol|dół|dołu|dolny)/i;
+		const re = /(left|center|middle|lewo|lewej|lewą|lewy|srodek|środek|środka|środkowy|right|prawo|prawej|prawą|prawy|top|upper|gora|góra|górę|gore|górny|góry|bottom|lower|dol|dół|dołu|dolny)\s*(?:[,;/\-]+|\s+(?:and|i)\s+)\s*(top|upper|center|middle|bottom|lower|gora|góra|górę|gore|górny|góry|srodek|środek|środka|środkowy|dol|dół|dołu|dolny|left|lewo|lewej|lewą|lewy|right|prawo|prawej|prawą|prawy)/i;
 		const m = target.match(re);
 		if (!m) return -1;
 
-		const cRaw = m[1].toLowerCase();
-		const rRaw = m[2].toLowerCase();
+		const isColWord = (w) => /^(left|center|middle|lewo|lewej|lewą|lewy|srodek|środek|środka|środkowy|right|prawo|prawej|prawą|prawy)$/.test(w);
+		const isRowOnlyWord = (w) => /^(top|upper|gora|góra|górę|gore|górny|góry|bottom|lower|dol|dół|dołu|dolny)$/.test(w);
+
+		const a = m[1].toLowerCase();
+		const b = m[2].toLowerCase();
+		const cRaw = isRowOnlyWord(a) && isColWord(b) ? b : a;
+		const rRaw = isRowOnlyWord(a) && isColWord(b) ? a : b;
+
 		let col = -1;
 		let row = -1;
 		if (/^(left|lewo|lewej|lewą|lewy)$/.test(cRaw)) col = 0;
@@ -17761,7 +17883,7 @@
 		return row * 3 + col;
 	}
 
-	const FINISH_ANSWER_RE = /(judge whether|check whether|verify whether|everything is where it should be|sprawdz|sprawdź|ocen|oceń|czy wszystko|na swoim miejscu)/i;
+	const FINISH_ANSWER_RE = /(judge whether|check whether|verify whether|everything is where it should be|squint at the canvas|wondering if it looks any good|sprawdz|sprawdź|ocen|oceń|czy wszystko|na swoim miejscu|czy wygląda dobrze|czy wyglada dobrze)/i;
 
 	function findFinishAnswerElement(dlgEl) {
 		if (!dlgEl) return null;
@@ -17838,9 +17960,10 @@
 
 			ensureStyles();
 			const steps = computeSolutionSteps(board.grid, board.lone);
-			const isSolved = steps.length === 0;
-			const nextSlot = isSolved ? -1 : steps[0];
-			const answerEl = isSolved ? findFinishAnswerElement(dlgEl) : findAnswerElement(dlgEl, nextSlot);
+			const isIncomplete = steps.length === 0 && board.lone === EMPTY && board.grid.some(v => v === EMPTY);
+			const isSolved = steps.length === 0 && !isIncomplete;
+			const nextSlot = steps.length > 0 ? steps[0] : -1;
+			const answerEl = isSolved ? findFinishAnswerElement(dlgEl) : (nextSlot >= 0 ? findAnswerElement(dlgEl, nextSlot) : null);
 
 			if (cfg.highlightGrid) {
 				if (nextSlot >= 0 && board.gridImgs[nextSlot]) {
@@ -17893,7 +18016,10 @@
 				info.appendChild(title);
 
 				const detail = document.createElement('div');
-				if (steps.length === 0) {
+				if (isIncomplete) {
+					detail.className = 'rp-ps-title';
+					detail.textContent = '⚠ Nie rozpoznano części kafelków układanki.';
+				} else if (steps.length === 0) {
 					detail.className = 'rp-ps-done';
 					detail.textContent = '✓ Wszystko na swoim miejscu!';
 				} else {
@@ -18003,7 +18129,7 @@
 		desc.style.color = '#bdbdbd';
 		desc.style.fontSize = '11px';
 		desc.style.marginBottom = '8px';
-		desc.textContent = 'Rozwiązuje dialogowe układanki 3×3 z samotnym kwadratem (np. świąteczna choinka z desek). Wyznacza optymalny następny ruch na podstawie nazw plików kafelków.';
+		desc.textContent = 'Rozwiązuje dialogowe układanki 3×3 z samotnym kwadratem (np. świąteczna choinka z desek, puzzle z obrazem Rowlingsa). Wyznacza optymalny następny ruch na podstawie nazw plików kafelków.';
 		card.appendChild(desc);
 
 		function addCheckbox(key, labelText) {
@@ -18045,7 +18171,7 @@
 			titlePl: 'Minigra - Układanka z desek',
 			titleEn: 'Minigra - Układanka z desek',
 			paneClass: 'rp-pane-puzzle-swap-solver',
-			keywords: ['minigra', 'ukladanka', 'układanka', 'choinka', 'puzzle', 'deski', 'kwadrat', 'solver', 'dodatki', 'addons'],
+			keywords: ['minigra', 'ukladanka', 'układanka', 'choinka', 'obraz', 'rowlings', 'puzzle', 'deski', 'kwadrat', 'solver', 'dodatki', 'addons'],
 			getEnabled: () => Boolean(cfg.enabled),
 			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(); if (W.__rpPsSyncRoot) W.__rpPsSyncRoot(); scheduleSync(); },
 			mount: (container) => renderSettingsPane(container),
