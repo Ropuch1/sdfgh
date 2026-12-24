@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.123
-// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
+// @version      1.9.129
+// @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
 // @updateURL    https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.123';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.129';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.123 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.129 aktywny.');
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -7673,6 +7673,21 @@
             trackGoodDeed: src.trackGoodDeed !== undefined ? Boolean(src.trackGoodDeed) : true,
             trackElite3: src.trackElite3 !== undefined ? Boolean(src.trackElite3) : true,
             hideDone: Boolean(src.hideDone),
+            showCharLevels: src.showCharLevels !== undefined ? Boolean(src.showCharLevels) : true,
+            e2RelogEnabled: src.e2RelogEnabled !== undefined ? Boolean(src.e2RelogEnabled) : true,
+            e2AutoByLocation: src.e2AutoByLocation !== undefined ? Boolean(src.e2AutoByLocation) : true,
+            e2CountdownMode: src.e2CountdownMode === 'max' ? 'max' : 'min',
+            e2ColorWait: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorWait || '')) ? String(src.e2ColorWait) : '#94a3b8',
+            e2ColorResp: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorResp || '')) ? String(src.e2ColorResp) : '#f59e0b',
+            e2ColorMax: /^#[0-9a-f]{6}$/i.test(String(src.e2ColorMax || '')) ? String(src.e2ColorMax) : '#ef4444',
+            manualE2ByChar: (src.manualE2ByChar && typeof src.manualE2ByChar === 'object' && !Array.isArray(src.manualE2ByChar))
+                ? Object.fromEntries(
+                    Object.entries(src.manualE2ByChar)
+                        .filter(([k, v]) => k && Array.isArray(v))
+                        .map(([k, v]) => [String(k), v.map(name => String(name || '').trim()).filter(Boolean)])
+                        .filter(([, v]) => v.length > 0)
+                )
+                : {},
             customActivities: Array.isArray(src.customActivities)
                 ? src.customActivities.filter(r => r && r.id && r.pattern).map(r => ({
                     id: String(r.id),
@@ -9012,6 +9027,492 @@
         return index < 0 ? null : characters[index] || null;
     }
 
+    // =========================================================================
+    // E2 TIMERS (LOOTLOG API v2) + OSTATNIA MAPA POSTACI + LVL NAD AVATAREM
+    // Zero HTTP / Zero WS / Zero pollingu do serwera gry
+    // =========================================================================
+    const LAST_MAP_BY_CHAR_KEY = 'rp-relog-char-last-map-v1';
+    const E2_SOON_MS = 5 * 60 * 1000;
+    const E2_MAX_STALE_MS = 2 * 3600 * 1000;
+    const relogE2TimersByGuild = new Map();
+    const relogE2ByName = new Map();
+    const relogE2ByLocation = new Map();
+    const relogE2KnownNames = new Set();
+    let relogE2LlSubscribed = false;
+    let relogE2LlUnsub = null;
+    let relogE2LlWaitTimer = null;
+    let relogE2TickTimer = null;
+    let relogE2MapHooked = false;
+    let hoveredRelogAvatar = null;
+    const relogNativeTimerByCharNick = new Map();
+    const relogNativeTimerByName = new Map();
+    let relogNativeTimerLastReadAt = 0;
+
+    function parsePlDateTimeMs(str) {
+        const m = String(str || '').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})/);
+        if (!m) return NaN;
+        const dt = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6]));
+        return dt.getTime();
+    }
+
+    function stripHtmlToText(html) {
+        return String(html || '')
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<\/(div|p|tr|li|h\d)>/gi, '\n')
+            .replace(/<[^>]+>/g, '')
+            .replace(/&nbsp;/gi, ' ')
+            .replace(/&#39;|&apos;/gi, "'")
+            .replace(/&quot;/gi, '"')
+            .replace(/&amp;/gi, '&');
+    }
+
+    function getElementTipHtml(el) {
+        if (!el) return '';
+        try {
+            if (typeof W.$ === 'function') {
+                const $el = W.$(el);
+                if (typeof $el.getTipData === 'function') {
+                    const data = $el.getTipData();
+                    if (typeof data === 'string' && data) return data;
+                }
+                const d = $el.data?.('tip');
+                if (typeof d === 'string' && d) return d;
+                const a = $el.attr?.('tip');
+                if (typeof a === 'string' && a) return a;
+            }
+        } catch (_) {}
+        return el.getAttribute?.('tip') || el.getAttribute?.('data-tip') || '';
+    }
+
+    function scanNativeEliteTimerWindow(force = false) {
+        const now = Date.now();
+        if (!force && now - relogNativeTimerLastReadAt < 900) return relogNativeTimerByCharNick.size > 0;
+        relogNativeTimerLastReadAt = now;
+
+        const rows = document.querySelectorAll('.elite-timer .elite-timer-wnd .npc-list .row, .elite-timer-wnd .npc-list .row');
+        relogNativeTimerByCharNick.clear();
+        relogNativeTimerByName.clear();
+        if (!rows.length) return false;
+
+        for (let i = 0; i < rows.length; i++) {
+            const row = rows[i];
+            const nameEl = row.querySelector('.name-val');
+            if (!nameEl) continue;
+            const rawName = String(nameEl.textContent || '').trim();
+            const e2Match = rawName.match(/^\[E2\]\s+(.+)$/i);
+            if (!e2Match) continue;
+            const cleanName = e2Match[1].trim();
+            const cell = row.querySelector('.name.cell') || row.querySelector('[tip-id]') || row;
+            const tipHtml = getElementTipHtml(cell) || getElementTipHtml(row);
+            if (!tipHtml) continue;
+            const text = stripHtmlToText(tipHtml);
+            const minMatch = text.match(/Min:\s*([^\n\r]+)/i);
+            const maxMatch = text.match(/Max:\s*([^\n\r]+)/i);
+            const charMatch = text.match(/(?:Character|Posta[cć]):\s*([^\n\r]+)/i);
+            const worldMatch = text.match(/(?:World|[ŚS]wiat):\s*([^\n\r]+)/i);
+            const minMs = minMatch ? parsePlDateTimeMs(minMatch[1]) : NaN;
+            const maxMs = maxMatch ? parsePlDateTimeMs(maxMatch[1]) : NaN;
+            if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) continue;
+
+            const rawChar = charMatch ? charMatch[1].trim() : '';
+            const cleanCharNick = rawChar.replace(/\s+\d+[a-z]?$/i, '').trim();
+            const world = worldMatch ? worldMatch[1].trim().toLowerCase() : '';
+            const entry = {
+                name: cleanName,
+                lvl: '',
+                prof: '',
+                location: '',
+                world,
+                minMs,
+                maxMs,
+                isPending: false,
+                entranceClosesMs: 0,
+                source: 'native'
+            };
+            const nKey = normE2Key(cleanName);
+            if (nKey) {
+                if (!relogNativeTimerByName.has(nKey)) relogNativeTimerByName.set(nKey, []);
+                relogNativeTimerByName.get(nKey).push(entry);
+            }
+            if (cleanCharNick) {
+                const cKey = `${world}::${cleanCharNick.toLowerCase()}`;
+                if (!relogNativeTimerByCharNick.has(cKey)) relogNativeTimerByCharNick.set(cKey, []);
+                relogNativeTimerByCharNick.get(cKey).push(entry);
+            }
+        }
+        return relogNativeTimerByCharNick.size > 0 || relogNativeTimerByName.size > 0;
+    }
+
+    function normE2Key(raw) {
+        return String(raw || '')
+            .replace(/[\u2018\u2019\u201B\u02BC\u0060\u00B4]/g, "'")
+            .trim()
+            .toLowerCase();
+    }
+
+    function shortCharProf(raw) {
+        const s = String(raw || '').trim().toLowerCase();
+        if (!s) return '';
+        if (s.length === 1) return s;
+        if (s.startsWith('blade') || s.startsWith('tanc')) return 'b';
+        if (s.startsWith('hunt') || s.startsWith('low') || s.startsWith('łow')) return 'h';
+        if (s.startsWith('mage') || s.startsWith('mag')) return 'm';
+        if (s.startsWith('pal')) return 'p';
+        if (s.startsWith('track') || s.startsWith('trop')) return 't';
+        if (s.startsWith('war') || s.startsWith('woj')) return 'w';
+        return s[0];
+    }
+
+    function makeRelogCharKey(world, charId) {
+        return `${String(world || '').trim().toLowerCase()}::${String(charId || '').trim()}`;
+    }
+
+    function loadLastMapByChar() {
+        try {
+            const raw = localStorage.getItem(LAST_MAP_BY_CHAR_KEY);
+            const parsed = raw ? JSON.parse(raw) : null;
+            return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    function saveCurrentCharLastMap() {
+        try {
+            const E = W.Engine;
+            const charId = E?.hero?.d?.id;
+            const world = E?.worldConfig?.getWorldName?.() || '';
+            const mapName = E?.map?.d?.name ? String(E.map.d.name).trim() : '';
+            if (!charId || !world || !mapName) return;
+            const key = makeRelogCharKey(world, charId);
+            const store = loadLastMapByChar();
+            if (store[key] === mapName) return;
+            store[key] = mapName;
+            localStorage.setItem(LAST_MAP_BY_CHAR_KEY, JSON.stringify(store));
+            refreshRelogE2Only();
+        } catch (_) {}
+    }
+
+    function rebuildRelogE2Index() {
+        relogE2ByName.clear();
+        relogE2ByLocation.clear();
+        relogE2KnownNames.clear();
+        relogE2TimersByGuild.forEach(list => {
+            if (!Array.isArray(list)) return;
+            for (let i = 0; i < list.length; i++) {
+                const t = list[i];
+                if (!t || !t.npc) continue;
+                const typeStr = String(t.npc.type || '').toUpperCase();
+                if (typeStr !== 'ELITE2' && typeStr !== 'E2') continue;
+                const minMs = Date.parse(t.minSpawnTime);
+                const maxMs = Date.parse(t.maxSpawnTime);
+                if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) continue;
+                const name = String(t.npc.name || '').trim();
+                const location = String(t.npc.location || '').trim();
+                if (!name) continue;
+                const entry = {
+                    name,
+                    lvl: t.npc.lvl != null ? String(t.npc.lvl) : '',
+                    prof: shortCharProf(t.npc.prof),
+                    location,
+                    minMs,
+                    maxMs,
+                    isPending: Boolean(t.isPending),
+                    entranceClosesMs: t.entranceClosesAt ? Date.parse(t.entranceClosesAt) : 0
+                };
+                relogE2KnownNames.add(name);
+                const nKey = normE2Key(name);
+                if (nKey) {
+                    if (!relogE2ByName.has(nKey)) relogE2ByName.set(nKey, []);
+                    relogE2ByName.get(nKey).push(entry);
+                }
+                const lKey = normE2Key(location);
+                if (lKey) {
+                    if (!relogE2ByLocation.has(lKey)) relogE2ByLocation.set(lKey, []);
+                    relogE2ByLocation.get(lKey).push(entry);
+                }
+            }
+        });
+    }
+
+    function relogE2TimerScore(t, now) {
+        if (!t) return { group: 3, val: Infinity };
+        if (t.isPending || (Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now)) return { group: -1, val: 0 };
+        if (now >= t.minMs && now <= t.maxMs) return { group: 0, val: t.maxMs };
+        if (now < t.minMs) return { group: 1, val: t.minMs };
+        return { group: 2, val: -t.maxMs };
+    }
+
+    function pickBestTimerFromList(list, now) {
+        if (!Array.isArray(list) || !list.length) return null;
+        let best = null;
+        let bestScore = null;
+        for (let i = 0; i < list.length; i++) {
+            const t = list[i];
+            if (now - t.maxMs > E2_MAX_STALE_MS && !t.isPending) continue;
+            const s = relogE2TimerScore(t, now);
+            if (!best || s.group < bestScore.group || (s.group === bestScore.group && s.val < bestScore.val)) {
+                best = t;
+                bestScore = s;
+            }
+        }
+        return best;
+    }
+
+    function getMatchedE2sForChar(charData, cfgObj = loadActivityCfg(), now = Date.now()) {
+        if (!charData || !cfgObj.e2RelogEnabled) return [];
+        const charKey = makeRelogCharKey(charData.world, charData.id);
+        const charWorldLow = String(charData.world || '').trim().toLowerCase();
+        const charNickLow = String(charData.nick || '').trim().toLowerCase();
+        const manualList = Array.isArray(cfgObj.manualE2ByChar?.[charKey]) ? cfgObj.manualE2ByChar[charKey] : [];
+        const outByKey = new Map();
+
+        const mergeCandidate = (name, timer, manual = false) => {
+            const nKey = normE2Key(name);
+            if (!nKey) return;
+            const prev = outByKey.get(nKey);
+            if (!prev) {
+                outByKey.set(nKey, { name: timer?.name || name, timer: timer || null, manual });
+            } else {
+                if (manual) prev.manual = true;
+                if (timer && !prev.timer) {
+                    prev.timer = timer;
+                } else if (timer && prev.timer) {
+                    const sa = relogE2TimerScore(timer, now);
+                    const sb = relogE2TimerScore(prev.timer, now);
+                    if (sa.group < sb.group || (sa.group === sb.group && sa.val < sb.val)) {
+                        prev.timer = timer;
+                    }
+                }
+            }
+        };
+
+        // 0. Natywne okno "Timer" (.elite-timer-wnd) — ma dokładne pole "Character: <nick>"
+        scanNativeEliteTimerWindow(false);
+        const nativeCharKey = `${charWorldLow}::${charNickLow}`;
+        const nativeList = relogNativeTimerByCharNick.get(nativeCharKey) || relogNativeTimerByCharNick.get(`::${charNickLow}`);
+        if (Array.isArray(nativeList)) {
+            for (let i = 0; i < nativeList.length; i++) {
+                const t = nativeList[i];
+                if (now - t.maxMs > E2_MAX_STALE_MS) continue;
+                mergeCandidate(t.name, t, false);
+            }
+        }
+
+        // 1. Ręcznie przypisane E2 — zawsze widoczne (nawet bez aktywnego timera)
+        for (let i = 0; i < manualList.length; i++) {
+            const rawName = String(manualList[i] || '').trim();
+            const nKey = normE2Key(rawName);
+            if (!nKey) continue;
+            const bestNative = pickBestTimerFromList(relogNativeTimerByName.get(nKey), now);
+            const bestLl = pickBestTimerFromList(relogE2ByName.get(nKey), now);
+            const bestTimer = bestNative || bestLl || null;
+            mergeCandidate(bestTimer?.name || rawName, bestTimer, true);
+        }
+
+        // 2. Automatycznie dopasowane po ostatniej zapisanej mapie postaci (Lootlog)
+        if (cfgObj.e2AutoByLocation) {
+            const lastMap = loadLastMapByChar()[charKey];
+            const locKey = normE2Key(lastMap);
+            if (locKey) {
+                const byLoc = relogE2ByLocation.get(locKey);
+                if (Array.isArray(byLoc)) {
+                    for (let i = 0; i < byLoc.length; i++) {
+                        const t = byLoc[i];
+                        if (now - t.maxMs > E2_MAX_STALE_MS && !t.isPending) continue;
+                        mergeCandidate(t.name, t, false);
+                    }
+                }
+            }
+        }
+
+        const items = Array.from(outByKey.values());
+        items.sort((a, b) => {
+            const sa = relogE2TimerScore(a.timer, now);
+            const sb = relogE2TimerScore(b.timer, now);
+            if (sa.group !== sb.group) return sa.group - sb.group;
+            if (sa.val !== sb.val) return sa.val - sb.val;
+            return a.name.localeCompare(b.name, 'pl');
+        });
+        return items;
+    }
+
+    function classifyE2State(timer, now) {
+        if (!timer) return 'none';
+        if (timer.isPending || (Number.isFinite(timer.entranceClosesMs) && timer.entranceClosesMs > now)) return 'window';
+        if (now >= timer.minMs && now <= timer.maxMs) return 'window';
+        if (now < timer.minMs) return (timer.minMs - now <= E2_SOON_MS) ? 'soon' : 'wait';
+        if (now - timer.maxMs <= E2_MAX_STALE_MS) return 'expired';
+        return 'none';
+    }
+
+    function formatE2Countdown(diffSec) {
+        const abs = Math.max(0, Math.floor(Math.abs(diffSec)));
+        const h = Math.floor(abs / 3600);
+        const m = Math.floor((abs % 3600) / 60);
+        const s = abs % 60;
+        if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+        return `${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+    }
+
+    function describeE2TooltipLine(item, now, countdownMode = 'min', cfgObj = null) {
+        const t = item.timer;
+        const nameEsc = escapeHtml(item.name);
+        const colWait = cfgObj?.e2ColorWait || '#94a3b8';
+        const colResp = cfgObj?.e2ColorResp || '#f59e0b';
+        const colMax = cfgObj?.e2ColorMax || '#ef4444';
+        if (!t) {
+            return `<span style="display:block;text-align:center;line-height:1.25;">${nameEsc}:<br><span style="color:${colWait};">brak timera</span></span>`;
+        }
+        if (t.isPending || (Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now)) {
+            return `<span style="display:block;text-align:center;line-height:1.25;">${nameEsc}:<br><b style="color:${colResp};">STOI!</b></span>`;
+        }
+        if (now >= t.minMs && now <= t.maxMs) {
+            const left = formatE2Countdown((t.maxMs - now) / 1000);
+            return `<span style="display:block;text-align:center;line-height:1.25;">${nameEsc}:<br><b style="color:${colResp};">${left}</b></span>`;
+        }
+        if (now < t.minMs) {
+            const targetMs = countdownMode === 'max' ? t.maxMs : t.minMs;
+            const left = formatE2Countdown((targetMs - now) / 1000);
+            return `<span style="display:block;text-align:center;line-height:1.25;">${nameEsc}:<br><b style="color:${colWait};">${left}</b></span>`;
+        }
+        const over = formatE2Countdown((now - t.maxMs) / 1000);
+        return `<span style="display:block;text-align:center;line-height:1.25;">${nameEsc}:<br><b style="color:${colMax};">-${over}</b></span>`;
+    }
+
+    function applyRelogE2Outline(avatar, fastestItem, now, cfgObj = null) {
+        avatar.classList.remove('rp-e2-window', 'rp-e2-soon', 'rp-e2-wait', 'rp-e2-expired');
+        if (!fastestItem || !fastestItem.timer) return;
+        const state = classifyE2State(fastestItem.timer, now);
+        if (!state || state === 'none') return;
+        const colWait = cfgObj?.e2ColorWait || '#94a3b8';
+        const colResp = cfgObj?.e2ColorResp || '#f59e0b';
+        const colMax = cfgObj?.e2ColorMax || '#ef4444';
+        avatar.style.setProperty('--rp-e2-wait-col', colWait);
+        avatar.style.setProperty('--rp-e2-resp-col', colResp);
+        avatar.style.setProperty('--rp-e2-max-col', colMax);
+        avatar.classList.add('rp-e2-' + state);
+    }
+
+    function applyRelogCharLevelBadge(avatar, showLvl, level, prof) {
+        let badge = avatar.querySelector(':scope > .rp-char-lvl-badge');
+        if (!showLvl || !level) {
+            if (badge) badge.remove();
+            return;
+        }
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'rp-char-lvl-badge';
+            avatar.appendChild(badge);
+        }
+        const txt = `${level}${shortCharProf(prof)}`;
+        if (badge.textContent !== txt) badge.textContent = txt;
+    }
+
+    function refreshRelogE2Only() {
+        const cfgObj = loadActivityCfg();
+        const now = Date.now();
+        if (cfgObj.e2RelogEnabled) scanNativeEliteTimerWindow(false);
+        const avatars = document.querySelectorAll('.rp-topbar-relog .rp-topbar-char, .relogger-window .relogger__one-character');
+        let hasActiveE2 = false;
+        avatars.forEach(avatar => {
+            const charData = getRelogCharacter(avatar);
+            if (!charData) return;
+            const matched = cfgObj.e2RelogEnabled ? getMatchedE2sForChar(charData, cfgObj, now) : [];
+            const fastest = matched[0] || null;
+            if (fastest && fastest.timer) hasActiveE2 = true;
+            applyRelogE2Outline(avatar, fastest, now, cfgObj);
+            if (avatar === hoveredRelogAvatar && avatar.isConnected) {
+                updateRelogTooltip(avatar);
+            }
+        });
+        if (cfgObj.e2RelogEnabled && hasActiveE2 && !relogE2TickTimer) {
+            relogE2TickTimer = setInterval(refreshRelogE2Only, 1000);
+        } else if ((!cfgObj.e2RelogEnabled || !hasActiveE2) && relogE2TickTimer) {
+            clearInterval(relogE2TickTimer);
+            relogE2TickTimer = null;
+        }
+    }
+
+    function attachRelogE2LootlogApi(api) {
+        if (relogE2LlSubscribed || !api || api.apiVersion !== 2) return;
+        relogE2LlSubscribed = true;
+        const world = String(W.Engine?.worldConfig?.getWorldName?.() || '').trim().toLowerCase();
+        if (world && typeof api.getTimers === 'function') {
+            try {
+                const initial = api.getTimers({ world });
+                relogE2TimersByGuild.clear();
+                if (Array.isArray(initial)) {
+                    for (let i = 0; i < initial.length; i++) {
+                        const t = initial[i];
+                        const gid = t && t.guildId ? String(t.guildId) : '_default';
+                        if (!relogE2TimersByGuild.has(gid)) relogE2TimersByGuild.set(gid, []);
+                        relogE2TimersByGuild.get(gid).push(t);
+                    }
+                    rebuildRelogE2Index();
+                }
+            } catch (_) {}
+        }
+        if (typeof api.subscribe === 'function') {
+            try {
+                relogE2LlUnsub = api.subscribe('timers:changed', (event) => {
+                    const curWorld = String(W.Engine?.worldConfig?.getWorldName?.() || '').trim().toLowerCase();
+                    if (!event || (curWorld && event.world && String(event.world).toLowerCase() !== curWorld)) return;
+                    const gid = event.guildId ? String(event.guildId) : '_default';
+                    if (Array.isArray(event.timers) && event.timers.length) {
+                        relogE2TimersByGuild.set(gid, event.timers);
+                    } else {
+                        relogE2TimersByGuild.delete(gid);
+                    }
+                    rebuildRelogE2Index();
+                    refreshRelogE2Only();
+                });
+            } catch (_) {}
+        }
+        window.addEventListener('pagehide', () => {
+            if (relogE2TickTimer) { clearInterval(relogE2TickTimer); relogE2TickTimer = null; }
+            if (relogE2LlWaitTimer) { clearInterval(relogE2LlWaitTimer); relogE2LlWaitTimer = null; }
+            if (typeof relogE2LlUnsub === 'function') {
+                try { relogE2LlUnsub(); } catch (_) {}
+                relogE2LlUnsub = null;
+            }
+        }, { once: true });
+        refreshRelogE2Only();
+    }
+
+    function initRelogE2Bridge() {
+        const cfgObj = loadActivityCfg();
+        if (!cfgObj.e2RelogEnabled) return;
+        if (!relogE2MapHooked) {
+            relogE2MapHooked = true;
+            try {
+                const evName = W.Engine?.apiData?.CLEAR_MAP_NPCS || 'clear_map_npcs';
+                W.API?.addCallbackToEvent?.(evName, () => {
+                    setTimeout(saveCurrentCharLastMap, 450);
+                });
+            } catch (_) {}
+        }
+        saveCurrentCharLastMap();
+        if (relogE2LlSubscribed) return;
+        if (W.lootlogGameClientApi && W.lootlogGameClientApi.apiVersion === 2) {
+            attachRelogE2LootlogApi(W.lootlogGameClientApi);
+            return;
+        }
+        if (relogE2LlWaitTimer) return;
+        const deadline = Date.now() + 30000;
+        relogE2LlWaitTimer = setInterval(() => {
+            const api = W.lootlogGameClientApi;
+            if (api && api.apiVersion === 2) {
+                clearInterval(relogE2LlWaitTimer);
+                relogE2LlWaitTimer = null;
+                attachRelogE2LootlogApi(api);
+            } else if (Date.now() >= deadline) {
+                clearInterval(relogE2LlWaitTimer);
+                relogE2LlWaitTimer = null;
+            }
+        }, 300);
+    }
+
     function installRelogAvatarStyles() {
         if (document.getElementById('rp-calendar-avatar-status-css')) return;
         const style = document.createElement('style');
@@ -9114,11 +9615,49 @@
                 filter: saturate(0.45) brightness(0.82);
                 box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
             }
+            .relogger-window .rp-char-lvl-badge,
+            .rp-topbar-relog .rp-char-lvl-badge {
+                position: absolute;
+                z-index: 6;
+                top: -8px;
+                left: 50%;
+                transform: translateX(-50%);
+                color: #f8fafc;
+                font-size: 9px;
+                font-weight: 700;
+                line-height: 1;
+                letter-spacing: -0.2px;
+                white-space: nowrap;
+                pointer-events: none;
+                text-shadow: 0 1px 2px #000, 0 0 2px #000, 1px 0 1px #000, -1px 0 1px #000, 0 -1px 1px #000;
+            }
+            .relogger-window .relogger__one-character.rp-e2-window,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-window {
+                border-radius: 4px;
+                outline: 1px solid var(--rp-e2-resp-col, #f59e0b) !important;
+                box-shadow: 0 0 6px var(--rp-e2-resp-col, #f59e0b), inset 0 0 7px color-mix(in srgb, var(--rp-e2-resp-col, #f59e0b) 35%, transparent) !important;
+            }
+            .relogger-window .relogger__one-character.rp-e2-soon,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-soon {
+                border-radius: 4px;
+                outline: 1px solid var(--rp-e2-wait-col, #94a3b8) !important;
+            }
+            .relogger-window .relogger__one-character.rp-e2-wait,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-wait {
+                border-radius: 4px;
+                outline: 1px solid color-mix(in srgb, var(--rp-e2-wait-col, #94a3b8) 60%, transparent) !important;
+            }
+            .relogger-window .relogger__one-character.rp-e2-expired,
+            .rp-topbar-relog .rp-topbar-char.rp-e2-expired {
+                border-radius: 4px;
+                outline: 1px solid var(--rp-e2-max-col, #ef4444) !important;
+                box-shadow: 0 0 6px var(--rp-e2-max-col, #ef4444), inset 0 0 7px color-mix(in srgb, var(--rp-e2-max-col, #ef4444) 35%, transparent) !important;
+            }
         `;
         (document.head || document.documentElement).appendChild(style);
     }
 
-    function applyRelogAvatarStatus(avatar, record, level = null) {
+    function applyRelogAvatarStatus(avatar, record, level = null, charData = null) {
         const effectiveLevel = Number(level) || Number(record?.level) || null;
         const cfgObj = loadActivityCfg();
         const trackedDefs = getTrackedDefinitions(cfgObj);
@@ -9164,6 +9703,11 @@
         if (skin) skin.style.boxShadow = 'none';
         const tile = avatar.querySelector('.table-cell-img-avatar') || avatar;
         tile.style.boxShadow = 'none';
+
+        const charObj = charData || getRelogCharacter(avatar);
+        applyRelogCharLevelBadge(avatar, cfgObj.showCharLevels, effectiveLevel, charObj?.prof || record?.prof || '');
+        const matchedE2 = (cfgObj.e2RelogEnabled && charObj) ? getMatchedE2sForChar(charObj, cfgObj, Date.now()) : [];
+        applyRelogE2Outline(avatar, matchedE2[0] || null, Date.now(), cfgObj);
     }
 
     function getTopbarRelogXBounds() {
@@ -9298,7 +9842,7 @@
                     String(item.id) === String(charData.id) &&
                     String(item.world).toLowerCase() === String(charData.world).toLowerCase()
                 ) || null;
-                applyRelogAvatarStatus(avatar, record, charData.lvl);
+                applyRelogAvatarStatus(avatar, record, charData.lvl, charData);
                 charsWrap.appendChild(avatar);
             });
         } else {
@@ -9310,11 +9854,12 @@
                     String(item.id) === String(charData.id) &&
                     String(item.world).toLowerCase() === String(charData.world).toLowerCase()
                 ) || null;
-                applyRelogAvatarStatus(avatar, record, charData.lvl);
+                applyRelogAvatarStatus(avatar, record, charData.lvl, charData);
             });
         }
 
         positionTopbarRelog(bar);
+        refreshRelogE2Only();
     }
 
     function refreshRelogAvatarDecorations() {
@@ -9336,7 +9881,7 @@
                 String(item.id) === String(character.id) &&
                 String(item.world).toLowerCase() === String(character.world).toLowerCase()
             ) || null;
-            applyRelogAvatarStatus(avatar, record, character.lvl);
+            applyRelogAvatarStatus(avatar, record, character.lvl, character);
         });
     }
 
@@ -9354,10 +9899,12 @@
             console.error('[RopuchAddons] Nie udało się odczytać statusów do dymku:', error);
         }
 
+        const now = Date.now();
+        const cfgObj = loadActivityCfg();
         const numericLevel = Number(character.lvl) || Number(record?.level) || null;
-        applyRelogAvatarStatus(avatar, record, numericLevel);
+        applyRelogAvatarStatus(avatar, record, numericLevel, character);
         const level = numericLevel || '?';
-        const trackedDefs = getTrackedDefinitions();
+        const trackedDefs = getTrackedDefinitions(cfgObj);
         const lines = trackedDefs.map((def) => {
             const ok = isActivityApplicable(def.key, numericLevel);
             const rawStatus = getEffectiveActivityStatus(record, def.key);
@@ -9366,8 +9913,11 @@
             const effStatus = (def.key === 'goodDeed' && meta?.limitHit) ? true : rawStatus;
             return `${escapeHtml(def.label)}: <b style="color:${statusColor(effStatus, ok, isOrange)}">${statusText(rawStatus, ok, def.minLevel, meta)}</b>`;
         });
+        const e2Matches = cfgObj.e2RelogEnabled ? getMatchedE2sForChar(character, cfgObj, now) : [];
+        const e2Lines = e2Matches.map(item => describeE2TooltipLine(item, now, cfgObj.e2CountdownMode, cfgObj));
         const tip = `<b>${escapeHtml(character.nick)} (${level} lvl)</b>` +
             (lines.length ? `<br>${lines.join('<br>')}` : '') +
+            (e2Lines.length ? `<br><span style="display:block;border-top:1px solid rgba(255,255,255,.15);margin:4px 0 3px;"></span>${e2Lines.join('<span style="display:block;height:3px;"></span>')}` : '') +
             (record?.scannedAt ? `<br><small>Odczyt: ${new Date(record.scannedAt).toLocaleString('pl-PL')}</small>` : '');
 
         if (avatar.__rpLastTip === tip) return;
@@ -9586,6 +10136,7 @@
         const list = W.Engine?.characterList?.getList?.();
         if (!Array.isArray(list) || !list.length) return;
         clearInterval(topbarInitTimer);
+        initRelogE2Bridge();
         refreshTopbarRelog();
     }, 500);
 
@@ -9594,8 +10145,22 @@
         if (!target || typeof target.closest !== 'function') return;
         const avatar = target.closest('.relogger__one-character, .rp-topbar-char');
         if (!avatar || (!avatar.closest('.relogger-window') && !avatar.closest('.rp-topbar-relog'))) return;
+        hoveredRelogAvatar = avatar;
         updateRelogTooltip(avatar);
     }, true);
+
+    document.addEventListener('mouseout', event => {
+        if (!hoveredRelogAvatar) return;
+        const target = event.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const avatar = target.closest('.relogger__one-character, .rp-topbar-char');
+        if (avatar !== hoveredRelogAvatar) return;
+        const toEl = event.relatedTarget;
+        if (toEl && avatar.contains(toEl)) return;
+        hoveredRelogAvatar = null;
+    }, true);
+
+    let activeCalendarSubTab = 'aktywnosci';
 
     function renderPane(container) {
         activePane = container;
@@ -9675,7 +10240,90 @@
             }))
             .join('');
 
-        container.innerHTML = `
+        const subTabsHtml = `
+            <div style="display:flex;gap:6px;margin-bottom:8px;">
+                <button type="button" class="rp-btn ${activeCalendarSubTab === 'aktywnosci' ? '' : 'secondary'}" data-rp-cal-subtab="aktywnosci">Aktywności</button>
+                <button type="button" class="rp-btn ${activeCalendarSubTab === 'e2' ? '' : 'secondary'}" data-rp-cal-subtab="e2">E2 i lvle</button>
+            </div>`;
+
+        const e2TabHtml = (() => {
+            const charList = Array.isArray(W.Engine?.characterList?.getList?.()) ? W.Engine.characterList.getList().slice() : [];
+            charList.sort((a, b) => String(a.world).localeCompare(String(b.world), 'pl') || (Number(a.lvl) || 0) - (Number(b.lvl) || 0) || String(a.nick).localeCompare(String(b.nick), 'pl'));
+            const charOpts = charList.map(c => {
+                const ck = makeRelogCharKey(c.world, c.id);
+                return `<option value="${escapeHtml(ck)}">${escapeHtml(c.nick)} (${c.lvl}${shortCharProf(c.prof)}) · ${escapeHtml(c.world)}</option>`;
+            }).join('');
+            const knownNamesOpts = Array.from(relogE2KnownNames).sort((a, b) => a.localeCompare(b, 'pl'))
+                .map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+            const lastMaps = loadLastMapByChar();
+            const manualMap = cfgObj.manualE2ByChar || {};
+            const manualRows = Object.entries(manualMap).map(([ck, names]) => {
+                const cObj = charList.find(c => makeRelogCharKey(c.world, c.id) === ck);
+                const cLabel = cObj ? `${cObj.nick} (${cObj.lvl}${shortCharProf(cObj.prof)})` : ck;
+                const mapHint = lastMaps[ck] ? ` <span style="color:#888;font-size:10px;">[${escapeHtml(lastMaps[ck])}]</span>` : '';
+                const chips = (names || []).map((name, idx) => `
+                    <span style="display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border:1px solid rgba(255,255,255,.18);border-radius:3px;background:rgba(255,255,255,.06);font-size:11px;">
+                        <span>${escapeHtml(name)}</span>
+                        <button type="button" data-rp-e2-del-char="${escapeHtml(ck)}" data-rp-e2-del-idx="${idx}" title="Usuń E2" style="background:none;border:none;color:#f07070;cursor:pointer;font-weight:bold;padding:0 2px;">×</button>
+                    </span>`).join('');
+                return `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06);">
+                    <b style="font-size:11px;min-width:110px;">${escapeHtml(cLabel)}</b>${chips}${mapHint}
+                </div>`;
+            }).join('') || '<div style="color:#888;font-size:11px;padding-top:4px;">Brak ręcznie przypisanych E2 (automatyczne dopasowanie działa po ostatniej mapie postaci).</div>';
+            return `
+            <div class="opt-header interface-element-header-3">E2 i lvle na zmianie postaci</div>
+            <div class="rp-card">
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-act-show-lvls" ${cfgObj.showCharLevels ? 'checked' : ''}>
+                    <span>Pokazuj lvl i profesję nad postacią</span>
+                </label>
+                <label class="rp-check-row">
+                    <input type="checkbox" id="rp-act-e2-enabled" ${cfgObj.e2RelogEnabled ? 'checked' : ''}>
+                    <span>Pokazuj timery E2 (Lootlog) w dymku i obrys na zmianie postaci</span>
+                </label>
+                <label class="rp-check-row" style="margin-left:18px;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <input type="checkbox" id="rp-act-e2-auto-loc" ${cfgObj.e2AutoByLocation ? 'checked' : ''}>
+                    <span>Dopasuj E2 automatycznie po ostatniej mapie postaci</span>
+                </label>
+                <div class="rp-row" style="margin:4px 0 2px 22px;gap:6px;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <span>Licz do (E2):</span>
+                    <select id="rp-act-e2-mode" class="rp-select">
+                        <option value="min"${cfgObj.e2CountdownMode !== 'max' ? ' selected' : ''}>Min</option>
+                        <option value="max"${cfgObj.e2CountdownMode === 'max' ? ' selected' : ''}>Max</option>
+                    </select>
+                </div>
+                <div class="rp-sep"></div>
+                <div style="font-size:11px;color:#ccc;margin-bottom:4px;"><b>Kolory obrysu i timera:</b></div>
+                <div class="rp-row" style="gap:10px;flex-wrap:wrap;font-size:11px;color:#ccc;${cfgObj.e2RelogEnabled ? '' : 'opacity:0.5;pointer-events:none;'}">
+                    <label style="display:inline-flex;align-items:center;gap:4px;">
+                        <input type="color" id="rp-e2-col-wait" value="${escapeHtml(cfgObj.e2ColorWait)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
+                        <span>Nie respi</span>
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:4px;">
+                        <input type="color" id="rp-e2-col-resp" value="${escapeHtml(cfgObj.e2ColorResp)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
+                        <span>Respi</span>
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:4px;">
+                        <input type="color" id="rp-e2-col-max" value="${escapeHtml(cfgObj.e2ColorMax)}" style="width:24px;height:20px;padding:0;border:none;background:none;cursor:pointer;">
+                        <span>Max</span>
+                    </label>
+                    <button type="button" class="rp-btn secondary" id="rp-e2-col-reset" title="Przywróć domyślne kolory">Reset</button>
+                </div>
+            </div>
+            <div class="opt-header interface-element-header-3">Ręczne E2 per postać</div>
+            <div class="rp-card">
+                <div style="color:#999;font-size:10px;margin-bottom:6px;">Automatycznie czyta z okna <b>Timer</b> (<code>Character:</code>), następnie ręczne E2, a na końcu z Lootloga po ostatniej mapie postaci.</div>
+                <div class="rp-row" style="gap:5px;flex-wrap:wrap;">
+                    <select id="rp-e2-manual-char" style="max-width:200px;">${charOpts || '<option value="">Brak listy postaci</option>'}</select>
+                    <input type="text" id="rp-e2-manual-name" list="rp-e2-known-names" placeholder="Nazwa E2 (np. Sturdy Maddok)" style="width:190px;">
+                    <datalist id="rp-e2-known-names">${knownNamesOpts}</datalist>
+                    <button type="button" class="rp-btn secondary" id="rp-e2-manual-add">Dodaj E2</button>
+                </div>
+                <div style="margin-top:6px;">${manualRows}</div>
+            </div>`;
+        })();
+
+        const mainTabHtml = `
             <div class="opt-header interface-element-header-3">Aktywności postaci</div>
             <div class="rp-card">
                 <div class="rp-row" style="justify-content:space-between;">
@@ -9736,6 +10384,17 @@
                 </div>
                 ${rowsHtml}
             </div>`;
+
+        container.innerHTML = subTabsHtml + (activeCalendarSubTab === 'e2' ? e2TabHtml : mainTabHtml);
+
+        container.querySelectorAll('[data-rp-cal-subtab]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const nextTab = btn.getAttribute('data-rp-cal-subtab') || 'aktywnosci';
+                if (nextTab === activeCalendarSubTab) return;
+                activeCalendarSubTab = nextTab;
+                renderPane(container);
+            });
+        });
 
         const scanButton = container.querySelector('[data-rp-scan]');
         if (scanButton) scanButton.addEventListener('click', startWorldScan);
@@ -9804,9 +10463,88 @@
             });
         };
         bindActChk('#rp-act-hide-done', 'hideDone');
+        bindActChk('#rp-act-show-lvls', 'showCharLevels');
+        bindActChk('#rp-act-e2-enabled', 'e2RelogEnabled');
+        bindActChk('#rp-act-e2-auto-loc', 'e2AutoByLocation');
         bindActChk('#rp-act-track-cal', 'trackCalendar');
         bindActChk('#rp-act-track-deed', 'trackGoodDeed');
         bindActChk('#rp-act-track-e3', 'trackElite3');
+
+        const e2EnabledChk = container.querySelector('#rp-act-e2-enabled');
+        if (e2EnabledChk) e2EnabledChk.addEventListener('change', () => {
+            if (e2EnabledChk.checked) initRelogE2Bridge();
+            refreshRelogE2Only();
+        });
+
+        const e2ModeSel = container.querySelector('#rp-act-e2-mode');
+        if (e2ModeSel) e2ModeSel.addEventListener('change', () => {
+            const next = loadActivityCfg();
+            next.e2CountdownMode = e2ModeSel.value === 'max' ? 'max' : 'min';
+            saveActivityCfg(next);
+            refreshRelogE2Only();
+        });
+
+        const bindE2Color = (sel, key) => {
+            const inp = container.querySelector(sel);
+            if (!inp) return;
+            inp.addEventListener('input', () => {
+                const next = loadActivityCfg();
+                next[key] = inp.value;
+                saveActivityCfg(next);
+                refreshRelogE2Only();
+            });
+        };
+        bindE2Color('#rp-e2-col-wait', 'e2ColorWait');
+        bindE2Color('#rp-e2-col-resp', 'e2ColorResp');
+        bindE2Color('#rp-e2-col-max', 'e2ColorMax');
+
+        const e2ColReset = container.querySelector('#rp-e2-col-reset');
+        if (e2ColReset) e2ColReset.addEventListener('click', () => {
+            const next = loadActivityCfg();
+            next.e2ColorWait = '#94a3b8';
+            next.e2ColorResp = '#f59e0b';
+            next.e2ColorMax = '#ef4444';
+            saveActivityCfg(next);
+            refreshRelogE2Only();
+            renderPane(container);
+        });
+
+        const e2AddBtn = container.querySelector('#rp-e2-manual-add');
+        const e2CharSel = container.querySelector('#rp-e2-manual-char');
+        const e2NameInput = container.querySelector('#rp-e2-manual-name');
+        if (e2AddBtn && e2CharSel && e2NameInput) {
+            e2AddBtn.addEventListener('click', () => {
+                const ck = e2CharSel.value;
+                const name = e2NameInput.value.trim();
+                if (!ck || !name) return;
+                const next = loadActivityCfg();
+                if (!next.manualE2ByChar || typeof next.manualE2ByChar !== 'object') next.manualE2ByChar = {};
+                const arr = Array.isArray(next.manualE2ByChar[ck]) ? next.manualE2ByChar[ck].slice() : [];
+                const nKey = normE2Key(name);
+                if (!arr.some(existing => normE2Key(existing) === nKey)) {
+                    arr.push(name);
+                    next.manualE2ByChar[ck] = arr;
+                    saveActivityCfg(next);
+                }
+                refreshRelogAvatarDecorations();
+                renderPane(container);
+            });
+        }
+
+        container.querySelectorAll('[data-rp-e2-del-char]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const ck = btn.getAttribute('data-rp-e2-del-char');
+                const idx = Number(btn.getAttribute('data-rp-e2-del-idx'));
+                const next = loadActivityCfg();
+                if (next.manualE2ByChar && Array.isArray(next.manualE2ByChar[ck])) {
+                    next.manualE2ByChar[ck] = next.manualE2ByChar[ck].filter((_, i) => i !== idx);
+                    if (!next.manualE2ByChar[ck].length) delete next.manualE2ByChar[ck];
+                    saveActivityCfg(next);
+                }
+                refreshRelogAvatarDecorations();
+                renderPane(container);
+            });
+        });
 
         const discSel = container.querySelector('#rp-act-discovered');
         const labelInput = container.querySelector('#rp-act-custom-label');
