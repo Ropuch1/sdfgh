@@ -3769,7 +3769,10 @@
         dimCooldownTps: false,     // Lekko wyszarz KCS-y, gdy są na cooldownie (nie da się użyć)
         readyFrameTps: false,          // Delikatna ramka dla KCS-ów gotowych do użycia
         readyFrameOnlyCooldown: true,  // Tylko kamyki z cooldownem (timelimit), bez zwykłych zwojów
-        readyFrameColor: '#4ade80'     // Kolor ramki gotowego KCS-a (domyślnie delikatna zieleń)
+        readyFrameColor: '#4ade80',    // Kolor ramki gotowego KCS-a (domyślnie delikatna zieleń)
+        outlineEnabled: false,         // Własny kontur (1-2 px) wokół sylwetki grafiki mobka
+        outlineColor: '#000000',       // Kolor własnego konturu
+        outlineSize: 1                 // Grubość własnego konturu w px (0.5..2)
     };
 
     // Pełna oficjalna baza 151 bossów (11 Tytanów, 10 Kolosów, 108 Elit II z forum Margonem + 22 Herosów)
@@ -4174,6 +4177,20 @@
                 background: rgba(0, 0, 0, 0.48) !important;
                 border-radius: 2px !important;
             }
+            /* Gdy aktywny jest timer z Lootloga u góry slotu, przenieś podpis trybu „Oba” na dół, żeby się nie nachodziły */
+            html body .item.tp-boss-replaced.tp-mode-both:has(> span.tpbi-ll-badge) > span.tp-boss-label {
+                top: auto !important;
+                bottom: 1px !important;
+                left: 1px !important;
+                right: 1px !important;
+                max-height: 12px !important;
+                align-items: flex-end !important;
+                justify-content: flex-start !important;
+                text-align: left !important;
+                padding: 0 2px !important;
+                background: rgba(0, 0, 0, 0.52) !important;
+                border-radius: 2px !important;
+            }
 
             .item.tp-boss-replaced > .amount,
             .item.tp-boss-replaced > .cooldown,
@@ -4323,26 +4340,54 @@
             }
 
             /* Warianty wyrazistości grafiki */
-            .item.tp-boss-replaced.tp-style-vivid > img.tp-boss-icon {
+            .item.tp-boss-replaced.tp-style-vivid > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-vivid > img {
                 filter: contrast(1.18) brightness(1.12) saturate(1.18) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
                 opacity: 1;
             }
-            .item.tp-boss-replaced.tp-style-pixel > img.tp-boss-icon {
+            .item.tp-boss-replaced.tp-style-pixel > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-pixel > img {
                 image-rendering: pixelated !important;
                 filter: contrast(1.14) brightness(1.08) saturate(1.12) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
                 opacity: 1;
             }
-            .item.tp-boss-replaced.tp-style-normal > img.tp-boss-icon {
+            .item.tp-boss-replaced.tp-style-normal > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-normal > img {
                 filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
                 opacity: 1;
             }
-            .item.tp-boss-replaced.tp-style-dimmed > img.tp-boss-icon {
+            .item.tp-boss-replaced.tp-style-dimmed > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-dimmed > img {
                 filter: brightness(0.84) contrast(1.06) saturate(0.85) drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
                 opacity: 0.95;
             }
-            .item.tp-boss-replaced.tp-style-silhouette > img.tp-boss-icon {
+            .item.tp-boss-replaced.tp-style-silhouette > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-silhouette > img {
                 filter: grayscale(0.75) brightness(0.68) contrast(1.18) drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
                 opacity: 0.92;
+            }
+
+            /* Własny kontur po sylwetce grafiki mobka (czysty CSS — 0% CPU) */
+            .item.tp-boss-replaced.tp-style-vivid.tp-has-outline > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-vivid.tp-has-outline > img {
+                filter: contrast(1.18) brightness(1.12) saturate(1.18) var(--tpbi-outline-filter, none);
+            }
+            .item.tp-boss-replaced.tp-style-pixel.tp-has-outline > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-pixel.tp-has-outline > img {
+                image-rendering: pixelated !important;
+                filter: contrast(1.14) brightness(1.08) saturate(1.12) var(--tpbi-outline-filter, none);
+            }
+            .item.tp-boss-replaced.tp-style-normal.tp-has-outline > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-normal.tp-has-outline > img {
+                filter: var(--tpbi-outline-filter, none);
+            }
+            .item.tp-boss-replaced.tp-style-dimmed.tp-has-outline > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-dimmed.tp-has-outline > img {
+                filter: brightness(0.84) contrast(1.06) saturate(0.85) var(--tpbi-outline-filter, none);
+            }
+            .item.tp-boss-replaced.tp-style-silhouette.tp-has-outline > img.tp-boss-icon,
+            .tpbi-slot-preview.tp-style-silhouette.tp-has-outline > img {
+                filter: grayscale(0.75) brightness(0.68) contrast(1.18) var(--tpbi-outline-filter, none);
             }
 
             /* Wyszarzenie KCS-a na cooldownie oraz delikatna ramka gotowego KCS-a (czysty CSS — 0% CPU) */
@@ -4608,6 +4653,127 @@
                 box-shadow: 0 0 8px 2px rgba(92,230,92,0.75) !important;
                 z-index: 5;
             }
+            .tpbi-hint {
+                font-size: 11px;
+                color: #b8c4b8;
+                line-height: 1.35;
+                margin: 2px 0 6px 0;
+                padding: 5px 8px;
+                background: rgba(60, 168, 50, 0.1);
+                border-left: 2px solid #4e8c42;
+                border-radius: 2px;
+            }
+            .tpbi-editor-status {
+                font-size: 11px;
+                color: #cfc8a8;
+                margin: 0 0 7px 0;
+                min-height: 15px;
+            }
+            .tpbi-editor-grid {
+                display: flex;
+                gap: 10px;
+                align-items: flex-start;
+            }
+            .tpbi-slot-preview.is-editor {
+                width: 48px;
+                height: 48px;
+                overflow: hidden;
+            }
+            .tpbi-slot-preview.is-editor img {
+                width: 38px;
+                height: 38px;
+            }
+            .tpbi-editor-fields {
+                flex: 1;
+                min-width: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .tpbi-mode-pills {
+                display: inline-flex;
+                border: 1px solid #484848;
+                border-radius: 3px;
+                overflow: hidden;
+                background: #1b1b1b;
+            }
+            .tpbi-mode-pill {
+                cursor: pointer;
+                padding: 3px 9px;
+                font-size: 11px;
+                color: #bbb;
+                background: transparent;
+                border: none;
+                border-right: 1px solid #3a3a3a;
+            }
+            .tpbi-mode-pill:last-child { border-right: none; }
+            .tpbi-mode-pill:hover { background: rgba(255, 255, 255, 0.06); color: #eee; }
+            .tpbi-mode-pill.active {
+                background: #284f22;
+                color: #fff;
+                font-weight: 600;
+            }
+            .tpbi-appearance-bar {
+                margin-top: 8px;
+                padding: 7px 8px 6px 8px;
+                background: rgba(255, 255, 255, 0.03);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 3px;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .tpbi-outline-row {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                flex-wrap: wrap;
+                padding-top: 5px;
+                border-top: 1px dashed rgba(255, 255, 255, 0.08);
+            }
+            .tpbi-val-badge {
+                font-family: monospace;
+                font-size: 10.5px;
+                color: #9fe0a6;
+                min-width: 34px;
+                text-align: right;
+            }
+            .tpbi-details {
+                margin-top: 6px;
+                border: 1px solid rgba(255, 255, 255, 0.09);
+                border-radius: 3px;
+                background: rgba(0, 0, 0, 0.18);
+                overflow: hidden;
+            }
+            .tpbi-details > summary {
+                cursor: pointer;
+                padding: 5px 8px;
+                font-size: 11px;
+                font-weight: 600;
+                color: #cfc8b2;
+                user-select: none;
+                list-style: none;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+            }
+            .tpbi-details > summary::-webkit-details-marker { display: none; }
+            .tpbi-details > summary::after {
+                content: '▸';
+                font-size: 10px;
+                color: #888;
+                transition: transform 0.12s ease;
+            }
+            .tpbi-details[open] > summary::after {
+                transform: rotate(90deg);
+            }
+            .tpbi-details[open] > summary {
+                border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+                background: rgba(255, 255, 255, 0.03);
+            }
+            .tpbi-details-body {
+                padding: 7px 8px;
+            }
         `;
         document.head.appendChild(styleEl);
         updateDynamicCssVars();
@@ -4616,9 +4782,15 @@
     function updateDynamicCssVars() {
         const size = Math.max(24, Math.min(44, Number(cfg.iconScale) || 31));
         const offset = Math.round((32 - size) / 2);
+        const oSize = Math.max(0.5, Math.min(2, Number(cfg.outlineSize) || 1));
+        const oColor = cfg.outlineColor || '#000000';
+        const oFilter = cfg.outlineEnabled
+            ? `drop-shadow(${oSize}px 0 0 ${oColor}) drop-shadow(-${oSize}px 0 0 ${oColor}) drop-shadow(0 ${oSize}px 0 ${oColor}) drop-shadow(0 -${oSize}px 0 ${oColor})`
+            : 'none';
         document.documentElement.style.setProperty('--tp-boss-icon-size', size + 'px');
         document.documentElement.style.setProperty('--tp-boss-icon-offset', (size > 32 ? Math.max(-2, offset) : offset) + 'px');
         document.documentElement.style.setProperty('--tpbi-ready-color', cfg.readyFrameColor || '#4ade80');
+        document.documentElement.style.setProperty('--tpbi-outline-filter', oFilter);
     }
 
     function applyStateOverlayClasses(el, isTeleport, hasCooldown) {
@@ -4650,7 +4822,10 @@
         const text = showText ? getRuleLabelText(rule) : '';
         const color = rule.textColor || '#ffffff';
         const st = cfg.visualStyle || 'vivid';
-        const sig = `${mode}|${showImg ? iconUrl : ''}|${text}|${color}|${st}`;
+        const hasOut = Boolean(cfg.outlineEnabled);
+        const ox = Math.max(-16, Math.min(16, Number(rule.offsetX) || 0));
+        const oy = Math.max(-16, Math.min(16, Number(rule.offsetY) || 0));
+        const sig = `${mode}|${showImg ? iconUrl : ''}|${text}|${color}|${st}|${hasOut ? 1 : 0}|${ox}|${oy}`;
 
         applyCooldownClasses(el, true);
         if (el.__tpbiSig === sig) return;
@@ -4658,6 +4833,7 @@
 
         el.classList.add('tp-boss-replaced');
         el.classList.toggle('tp-mode-both', mode === 'both' && showImg);
+        el.classList.toggle('tp-has-outline', hasOut);
         el.classList.remove('tp-style-vivid', 'tp-style-pixel', 'tp-style-normal', 'tp-style-dimmed', 'tp-style-silhouette');
         el.classList.add('tp-style-' + st);
 
@@ -4673,6 +4849,7 @@
                 else el.appendChild(img);
             }
             if (img.getAttribute('src') !== iconUrl) img.setAttribute('src', iconUrl);
+            img.style.transform = (ox || oy) ? `translate(${ox}px, ${oy}px)` : '';
         } else if (img) {
             img.remove();
         }
@@ -4701,6 +4878,7 @@
         el.classList.remove(
             'tp-boss-replaced',
             'tp-mode-both',
+            'tp-has-outline',
             'tp-style-vivid',
             'tp-style-pixel',
             'tp-style-normal',
@@ -4902,118 +5080,27 @@
     }
 
     function buildSettingsPaneHtml() {
+        const curScale = Math.max(24, Math.min(44, Number(cfg.iconScale) || 31));
+        const curOutSize = Math.max(0.5, Math.min(2, Number(cfg.outlineSize) || 1));
         return `
-            <div class="opt-header interface-element-header-3">Ustawienia wyglądu kamyków</div>
-            <div class="tpbi-card">
-                <label class="tpbi-check-row">
+            <div class="tpbi-card" style="margin-top:4px;margin-bottom:10px;">
+                <label class="tpbi-check-row" style="font-weight:600;color:#f0f0f0;">
                     <input type="checkbox" id="tpbi-chk-enabled" ${cfg.enabled ? 'checked' : ''}>
                     <span>Włącz podpisy i grafiki na kamykach</span>
                 </label>
-
-                <div class="tpbi-row" style="margin-top:8px;">
-                    <label class="tpbi-label">
-                        <span>Wygląd grafiki:</span>
-                        <select class="tpbi-select" id="tpbi-sel-style">
-                            <option value="vivid" ${cfg.visualStyle === 'vivid' ? 'selected' : ''}>Wyraźna z obrysem</option>
-                            <option value="pixel" ${cfg.visualStyle === 'pixel' ? 'selected' : ''}>Ostra (piksele)</option>
-                            <option value="normal" ${cfg.visualStyle === 'normal' ? 'selected' : ''}>Zwykła</option>
-                            <option value="dimmed" ${cfg.visualStyle === 'dimmed' ? 'selected' : ''}>Przyciemniona</option>
-                            <option value="silhouette" ${cfg.visualStyle === 'silhouette' ? 'selected' : ''}>Sylwetka</option>
-                        </select>
-                    </label>
-                    <label class="tpbi-label">
-                        <span>Powiększenie (24–44 px):</span>
-                        <input type="number" min="24" max="44" step="1" class="tpbi-input" id="tpbi-inp-scale" value="${Number(cfg.iconScale) || 31}" style="width:74px;">
-                    </label>
+                <div class="tpbi-hint">
+                    Otwórz EQ i kliknij kamyk (albo wybierz go z listy poniżej), ustaw grafikę lub tekst i kliknij <b>Zapisz</b>.
                 </div>
-
-                <div class="tpbi-row" style="margin-top:6px;">
-                    <label class="tpbi-label">
-                        <span>Liczba czasu odnowienia (cooldown):</span>
-                        <select class="tpbi-select" id="tpbi-sel-cd-pos">
-                            <option value="br" ${cfg.cooldownPos === 'br' ? 'selected' : ''}>Mała — prawy dolny róg</option>
-                            <option value="tr" ${cfg.cooldownPos === 'tr' ? 'selected' : ''}>Mała — prawy górny róg</option>
-                            <option value="tl" ${cfg.cooldownPos === 'tl' ? 'selected' : ''}>Mała — lewy górny róg</option>
-                            <option value="bl" ${cfg.cooldownPos === 'bl' ? 'selected' : ''}>Mała — lewy dolny róg</option>
-                            <option value="hide" ${cfg.cooldownPos === 'hide' ? 'selected' : ''}>Ukryta na ikonie (widoczna w dymku)</option>
-                            <option value="default" ${cfg.cooldownPos === 'default' ? 'selected' : ''}>Domyślna (duża na środku)</option>
-                        </select>
-                    </label>
-                </div>
-
-                <label class="tpbi-check-row" style="margin-top:4px;">
-                    <input type="checkbox" id="tpbi-chk-cd-all" ${cfg.cooldownAllTps ? 'checked' : ''}>
-                    <span>Zmniejsz cooldown do rogu też na pozostałych kamykach</span>
-                </label>
-
-                <label class="tpbi-check-row" style="margin-top:4px;">
+                <label class="tpbi-check-row" title="Działa tylko gdy ta zakładka Ustawień jest otwarta — kliknięty kamyk nie użyje się.">
                     <input type="checkbox" id="tpbi-chk-click-eq" ${cfg.clickEqToEdit ? 'checked' : ''}>
-                    <span>Kliknięcie kamyka w EQ otwiera go w edytorze (tylko gdy to okno jest otwarte — kamyk się wtedy nie użyje)</span>
+                    <span>Kliknięcie kamyka w EQ otwiera go w edytorze</span>
                 </label>
-
-                <label class="tpbi-check-row" style="margin-top:4px;">
-                    <input type="checkbox" id="tpbi-chk-tooltip-boss" ${cfg.tooltipBossIcon ? 'checked' : ''}>
-                    <span>Pokaż grafikę potwora/bossa z reguły wewnątrz dymku kamienia</span>
-                </label>
-
-                <label class="tpbi-check-row" style="margin-top:4px;">
-                    <input type="checkbox" id="tpbi-chk-ll-timers" ${cfg.lootlogTimers ? 'checked' : ''}>
-                    <span>Pokaż timer z Lootloga na kamykach TP i w dymku (dopasowanie po grafice)</span>
-                </label>
-
-                <label class="tpbi-check-row" style="margin-top:4px;">
-                    <input type="checkbox" id="tpbi-chk-ll-author" ${cfg.lootlogTimerAuthor ? 'checked' : ''}>
-                    <span>Pokaż w dymku „ostatnio zbity przez: nick | timer” (z Lootloga)</span>
-                </label>
-
-                <div class="tpbi-row" style="margin-top:4px;">
-                    <span style="font-size:11px;color:#ccc;">Licz do (E2):</span>
-                    <select class="tpbi-select" id="tpbi-sel-ll-e2-mode">
-                        <option value="min" ${cfg.lootlogTimerModeE2 !== 'max' ? 'selected' : ''}>Min</option>
-                        <option value="max" ${cfg.lootlogTimerModeE2 === 'max' ? 'selected' : ''}>Max</option>
-                    </select>
-                </div>
-
-                <label class="tpbi-check-row" style="margin-top:4px;">
-                    <input type="checkbox" id="tpbi-chk-cd-dim" ${cfg.dimCooldownTps ? 'checked' : ''}>
-                    <span>Lekko wyszarz KCS-y na cooldownie (niegotowe do użycia)</span>
-                </label>
-
-                <div class="tpbi-row" style="margin-top:4px;gap:8px;flex-wrap:nowrap;align-items:center;">
-                    <label class="tpbi-check-row" style="margin:0;flex:1;min-width:0;">
-                        <input type="checkbox" id="tpbi-chk-ready-frame" ${cfg.readyFrameTps ? 'checked' : ''}>
-                        <span>Delikatna ramka dla KCS-ów gotowych do użycia</span>
-                    </label>
-                    <input type="color" id="tpbi-inp-ready-color" class="rp-color" value="${cfg.readyFrameColor || '#4ade80'}" title="Kolor ramki gotowego KCS-a" style="flex:0 0 auto;">
-                </div>
-
-                <label class="tpbi-check-row" style="margin:2px 0 0 22px;">
-                    <input type="checkbox" id="tpbi-chk-ready-cd-only" ${cfg.readyFrameOnlyCooldown !== false ? 'checked' : ''}>
-                    <span>Tylko dla kamyków z czasem cooldownu (bez zwykłych zwojów)</span>
-                </label>
-
-                <div class="tpbi-row" style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(255,255,255,0.08);">
-                    <span style="font-size:11px;color:#bbb;">Ustaw wszędzie na zapisanych kamykach:</span>
-                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="icon">Grafika</button>
-                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="text">Tekst</button>
-                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="both">Grafika + tekst</button>
-                    <span class="tpbi-toast" id="tpbi-bulk-toast"></span>
-                </div>
-            </div>
-
-            <div class="opt-header interface-element-header-3">Twoje kamyki i zwoje w EQ / depozycie</div>
-            <div class="tpbi-card">
-                <div class="tpbi-row" style="justify-content:space-between;margin-bottom:6px;">
-                    <span style="font-size:11px;color:#aaa;">Kliknij „Wybierz” albo po prostu kliknij kamyk w EQ:</span>
-                    <input type="text" class="tpbi-input" id="tpbi-inp-eq-search" placeholder="Szukaj mapy / ID..." style="width:145px;padding:3px 6px;font-size:11px;">
-                </div>
-                <div class="tpbi-eq-list" id="tpbi-eq-tp-list"></div>
             </div>
 
             <div class="opt-header interface-element-header-3" id="tpbi-form-header">Edytor kamyka</div>
             <div class="tpbi-card">
-                <div class="tpbi-row" style="justify-content:space-between;padding-bottom:7px;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.08);">
-                    <span style="font-size:11.5px;">
+                <div class="tpbi-row" style="justify-content:space-between;padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.08);">
+                    <span style="font-size:11px;">
                         Obecna mapa: <span class="tpbi-badge muted" id="tpbi-cur-map-name">—</span>
                         <span class="tpbi-badge" id="tpbi-cur-map-id" style="margin-left:3px;">—</span>
                     </span>
@@ -5022,77 +5109,116 @@
                         <button type="button" class="tpbi-btn secondary" id="tpbi-btn-copy-id">Kopiuj ID</button>
                     </div>
                 </div>
-                <div class="tpbi-toast" id="tpbi-eq-pick-toast" style="margin:-3px 0 6px 0;min-height:0;"></div>
+                <div class="tpbi-toast" id="tpbi-eq-pick-toast" style="margin:-2px 0 5px 0;min-height:0;"></div>
+                <div class="tpbi-editor-status" id="tpbi-editor-status">Kliknij kamyk w EQ lub z listy poniżej, aby go skonfigurować.</div>
 
-                <div class="tpbi-row">
-                    <label class="tpbi-label" style="width:85px;">
-                        <span>ID mapy:</span>
-                        <input type="text" class="tpbi-input" id="tpbi-inp-mapid" placeholder="np. 3765">
-                    </label>
-                    <label class="tpbi-label" style="flex:1;min-width:135px;">
-                        <span>Nazwa mapy (pomocniczo):</span>
-                        <input type="text" class="tpbi-input" id="tpbi-inp-mapname" placeholder="np. Centaur Valley">
-                    </label>
-                    <label class="tpbi-label" style="width:135px;">
-                        <span>Pokazuj na kamyku:</span>
-                        <select class="tpbi-select" id="tpbi-sel-rule-mode">
-                            <option value="icon">Grafika</option>
-                            <option value="text">Tekst</option>
-                            <option value="both">Grafika + tekst</option>
-                        </select>
-                    </label>
-                </div>
-
-                <div class="tpbi-row" style="margin-top:6px;">
-                    <label class="tpbi-label" style="flex:1;min-width:140px;">
-                        <span>Tekst / nazwa (np. BERG, MAGUA):</span>
-                        <input type="text" class="tpbi-input" id="tpbi-inp-bossname" placeholder="np. BERG / Magua">
-                    </label>
-                    <label class="tpbi-label" style="width:74px;">
-                        <span>Kolor tekstu:</span>
-                        <input type="color" class="tpbi-input" id="tpbi-inp-textcolor" value="#ffffff" style="padding:1px 3px;height:26px;cursor:pointer;">
-                    </label>
-                </div>
-
-                <div class="tpbi-row" style="align-items:flex-end;margin-top:6px;">
-                    <div class="tpbi-slot-preview" id="tpbi-slot-preview-box" title="Podgląd slotu 32x32">
+                <div class="tpbi-editor-grid">
+                    <div class="tpbi-slot-preview is-editor tp-style-${escHtml(cfg.visualStyle || 'vivid')}${cfg.outlineEnabled ? ' tp-has-outline' : ''}" id="tpbi-slot-preview-box" title="Podgląd kamyka">
                         <img id="tpbi-img-preview" src="" alt="" style="display:none;">
                         <span class="tp-boss-label" id="tpbi-lbl-preview" style="display:none;"></span>
                     </div>
-                    <label class="tpbi-label" style="flex:1;min-width:180px;">
-                        <span>Link lub ścieżka grafiki (opcjonalne przy tekście):</span>
-                        <input type="text" class="tpbi-input" id="tpbi-inp-icon" placeholder="https://... lub e2/nazwa.gif">
-                    </label>
-                    <button type="button" class="tpbi-btn" id="tpbi-btn-save-rule">Zapisz</button>
-                    <button type="button" class="tpbi-btn secondary" id="tpbi-btn-new-rule" style="display:none;">+ Nowy</button>
-                    <button type="button" class="tpbi-btn danger" id="tpbi-btn-cancel-edit" style="display:none;">Cofnij</button>
+                    <div class="tpbi-editor-fields">
+                        <div class="tpbi-row" style="margin-bottom:0;justify-content:space-between;">
+                            <div class="tpbi-mode-pills" role="group" aria-label="Tryb wyświetlania">
+                                <button type="button" class="tpbi-mode-pill active" data-mode="icon">Grafika</button>
+                                <button type="button" class="tpbi-mode-pill" data-mode="text">Tekst</button>
+                                <button type="button" class="tpbi-mode-pill" data-mode="both">Oba</button>
+                            </div>
+                            <select id="tpbi-sel-rule-mode" style="display:none;">
+                                <option value="icon">Grafika</option>
+                                <option value="text">Tekst</option>
+                                <option value="both">Grafika + tekst</option>
+                            </select>
+                            <div style="display:flex;gap:5px;align-items:center;">
+                                <button type="button" class="tpbi-btn" id="tpbi-btn-save-rule">Zapisz</button>
+                                <button type="button" class="tpbi-btn secondary" id="tpbi-btn-new-rule" style="display:none;">+ Nowy</button>
+                                <button type="button" class="tpbi-btn danger" id="tpbi-btn-cancel-edit" style="display:none;">Cofnij</button>
+                            </div>
+                        </div>
+
+                        <div class="tpbi-row" style="margin-bottom:0;flex-wrap:nowrap;">
+                            <input type="text" class="tpbi-input" id="tpbi-inp-bossname" placeholder="Tekst / nazwa (np. BERG, Magua)" style="flex:1;min-width:0;">
+                            <input type="color" class="tpbi-input" id="tpbi-inp-textcolor" value="#ffffff" title="Kolor tekstu na kamyku" style="padding:1px 3px;width:36px;height:26px;cursor:pointer;flex:0 0 auto;">
+                        </div>
+
+                        <div class="tpbi-row" style="margin-bottom:0;gap:6px;align-items:center;font-size:11px;color:#bbb;">
+                            <label style="display:flex;align-items:center;gap:4px;flex:1;min-width:0;">
+                                <span>X:</span>
+                                <input type="range" min="-16" max="16" step="1" id="tpbi-rng-ox" value="0" style="width:100%;max-width:74px;cursor:pointer;accent-color:#4e8c42;">
+                                <span class="tpbi-val-badge" id="tpbi-ox-val" style="min-width:26px;">0</span>
+                            </label>
+                            <label style="display:flex;align-items:center;gap:4px;flex:1;min-width:0;">
+                                <span>Y:</span>
+                                <input type="range" min="-16" max="16" step="1" id="tpbi-rng-oy" value="0" style="width:100%;max-width:74px;cursor:pointer;accent-color:#4e8c42;">
+                                <span class="tpbi-val-badge" id="tpbi-oy-val" style="min-width:26px;">0</span>
+                            </label>
+                            <button type="button" class="tpbi-btn secondary" id="tpbi-btn-reset-pos" title="Wyzeruj pozycję grafiki tego kamyka" style="padding:2px 6px;font-size:10.5px;">Reset</button>
+                        </div>
+                    </div>
                 </div>
 
-                <div class="tpbi-row" style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(255,255,255,0.08);">
-                    <label class="tpbi-label" style="flex:1;min-width:155px;">
-                        <span>Wygląd grafiki (zmiana na żywo):</span>
-                        <select class="tpbi-select" id="tpbi-sel-style-quick">
-                            <option value="vivid" ${cfg.visualStyle === 'vivid' ? 'selected' : ''}>Wyraźna z obrysem</option>
-                            <option value="pixel" ${cfg.visualStyle === 'pixel' ? 'selected' : ''}>Ostra (piksele)</option>
-                            <option value="normal" ${cfg.visualStyle === 'normal' ? 'selected' : ''}>Zwykła</option>
-                            <option value="dimmed" ${cfg.visualStyle === 'dimmed' ? 'selected' : ''}>Przyciemniona</option>
-                            <option value="silhouette" ${cfg.visualStyle === 'silhouette' ? 'selected' : ''}>Sylwetka</option>
-                        </select>
-                    </label>
-                    <label class="tpbi-label" style="width:120px;">
-                        <span>Powiększenie:</span>
-                        <input type="range" min="24" max="44" step="1" id="tpbi-rng-scale-quick" value="${Number(cfg.iconScale) || 31}" style="cursor:pointer;accent-color:#4e8c42;">
-                    </label>
-                </div>
-
-                <div class="tpbi-row" style="margin-top:3px;min-height:15px;">
+                <div class="tpbi-row" style="margin-top:4px;margin-bottom:0;min-height:14px;">
                     <span class="tpbi-toast" id="tpbi-save-toast" style="margin-left:0;"></span>
                 </div>
 
+                <div class="tpbi-appearance-bar">
+                    <div class="tpbi-row" style="margin-bottom:0;justify-content:space-between;">
+                        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#ccc;">
+                            <span>Styl:</span>
+                            <select class="tpbi-select" id="tpbi-sel-style" style="padding:2px 6px;font-size:11px;">
+                                <option value="vivid" ${cfg.visualStyle === 'vivid' ? 'selected' : ''}>Wyraźna z obrysem</option>
+                                <option value="pixel" ${cfg.visualStyle === 'pixel' ? 'selected' : ''}>Ostra (piksele)</option>
+                                <option value="normal" ${cfg.visualStyle === 'normal' ? 'selected' : ''}>Zwykła</option>
+                                <option value="dimmed" ${cfg.visualStyle === 'dimmed' ? 'selected' : ''}>Przyciemniona</option>
+                                <option value="silhouette" ${cfg.visualStyle === 'silhouette' ? 'selected' : ''}>Sylwetka</option>
+                            </select>
+                        </label>
+                        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#ccc;">
+                            <span>Rozmiar:</span>
+                            <input type="range" min="24" max="44" step="1" id="tpbi-rng-scale-quick" value="${curScale}" style="width:92px;cursor:pointer;accent-color:#4e8c42;">
+                            <span class="tpbi-val-badge" id="tpbi-scale-val">${curScale} px</span>
+                        </label>
+                    </div>
+                    <div class="tpbi-outline-row">
+                        <label class="tpbi-check-row" style="padding:0;font-size:11px;gap:5px;">
+                            <input type="checkbox" id="tpbi-chk-outline" ${cfg.outlineEnabled ? 'checked' : ''}>
+                            <span>Własny kontur</span>
+                        </label>
+                        <input type="color" id="tpbi-inp-outline-color" class="rp-color" value="${cfg.outlineColor || '#000000'}" title="Kolor konturu wokół grafiki mobka" style="flex:0 0 auto;">
+                        <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:#bbb;">
+                            <span>Grubość:</span>
+                            <input type="range" min="0.5" max="2" step="0.5" id="tpbi-rng-outline-size" value="${curOutSize}" style="width:68px;cursor:pointer;accent-color:#4e8c42;">
+                            <span class="tpbi-val-badge" id="tpbi-outline-size-val">${curOutSize} px</span>
+                        </label>
+                    </div>
+                </div>
+
+                <details class="tpbi-details" id="tpbi-manual-details">
+                    <summary>Ręczne ID mapy / własny link grafiki</summary>
+                    <div class="tpbi-details-body">
+                        <div class="tpbi-row">
+                            <label class="tpbi-label" style="width:90px;">
+                                <span>ID mapy:</span>
+                                <input type="text" class="tpbi-input" id="tpbi-inp-mapid" placeholder="np. 3765">
+                            </label>
+                            <label class="tpbi-label" style="flex:1;min-width:140px;">
+                                <span>Nazwa mapy (pomocniczo):</span>
+                                <input type="text" class="tpbi-input" id="tpbi-inp-mapname" placeholder="np. Centaur Valley">
+                            </label>
+                        </div>
+                        <div class="tpbi-row" style="margin-bottom:0;">
+                            <label class="tpbi-label" style="flex:1;min-width:180px;">
+                                <span>Link lub ścieżka grafiki:</span>
+                                <input type="text" class="tpbi-input" id="tpbi-inp-icon" placeholder="https://... lub e2/nazwa.gif">
+                            </label>
+                        </div>
+                    </div>
+                </details>
+
                 <div style="margin-top:8px;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;">
                     <div class="tpbi-row" style="justify-content:space-between;">
-                        <span style="font-size:11px;color:#bbb;font-weight:600;">Wybierz grafikę bossa (szukaj po lvl, np. 204 lub 190-210, albo nazwie):</span>
-                        <input type="text" class="tpbi-input" id="tpbi-inp-picker-search" placeholder="Lvl (np. 204) lub nazwa..." style="width:165px;padding:3px 6px;font-size:11px;">
+                        <span style="font-size:11px;color:#bbb;font-weight:600;">Wybierz grafikę mobka:</span>
+                        <input type="text" class="tpbi-input" id="tpbi-inp-picker-search" placeholder="Lvl (np. 204, 190-210) lub nazwa..." style="flex:1;min-width:160px;max-width:225px;padding:3px 6px;font-size:11px;">
                     </div>
                     <div class="tpbi-tabs-bar">
                         <button type="button" class="tpbi-tab-btn active" data-src="Tytan">Tytani (11)</button>
@@ -5105,10 +5231,92 @@
                 </div>
             </div>
 
+            <div class="opt-header interface-element-header-3">Twoje kamyki i zwoje w EQ / depozycie</div>
+            <div class="tpbi-card">
+                <div class="tpbi-row" style="justify-content:space-between;margin-bottom:6px;">
+                    <span style="font-size:11px;color:#aaa;">Kliknij „Wybierz” albo kliknij kamyk bezpośrednio w EQ:</span>
+                    <input type="text" class="tpbi-input" id="tpbi-inp-eq-search" placeholder="Szukaj mapy / ID..." style="width:145px;padding:3px 6px;font-size:11px;">
+                </div>
+                <div class="tpbi-eq-list" id="tpbi-eq-tp-list"></div>
+            </div>
+
+            <div class="opt-header interface-element-header-3">Dodatkowe opcje</div>
+            <div class="tpbi-card">
+                <details class="tpbi-details" style="margin-top:0;">
+                    <summary>Cooldown i ramki KCS</summary>
+                    <div class="tpbi-details-body">
+                        <div class="tpbi-row">
+                            <label class="tpbi-label" style="flex:1;">
+                                <span>Liczba czasu odnowienia (cooldown):</span>
+                                <select class="tpbi-select" id="tpbi-sel-cd-pos">
+                                    <option value="br" ${cfg.cooldownPos === 'br' ? 'selected' : ''}>Mała — prawy dolny róg</option>
+                                    <option value="tr" ${cfg.cooldownPos === 'tr' ? 'selected' : ''}>Mała — prawy górny róg</option>
+                                    <option value="tl" ${cfg.cooldownPos === 'tl' ? 'selected' : ''}>Mała — lewy górny róg</option>
+                                    <option value="bl" ${cfg.cooldownPos === 'bl' ? 'selected' : ''}>Mała — lewy dolny róg</option>
+                                    <option value="hide" ${cfg.cooldownPos === 'hide' ? 'selected' : ''}>Ukryta na ikonie (widoczna w dymku)</option>
+                                    <option value="default" ${cfg.cooldownPos === 'default' ? 'selected' : ''}>Domyślna (duża na środku)</option>
+                                </select>
+                            </label>
+                        </div>
+                        <label class="tpbi-check-row">
+                            <input type="checkbox" id="tpbi-chk-cd-all" ${cfg.cooldownAllTps ? 'checked' : ''}>
+                            <span>Zmniejsz cooldown do rogu też na pozostałych kamykach</span>
+                        </label>
+                        <label class="tpbi-check-row">
+                            <input type="checkbox" id="tpbi-chk-cd-dim" ${cfg.dimCooldownTps ? 'checked' : ''}>
+                            <span>Lekko wyszarz KCS-y na cooldownie</span>
+                        </label>
+                        <div class="tpbi-row" style="margin-top:2px;gap:8px;flex-wrap:nowrap;align-items:center;">
+                            <label class="tpbi-check-row" style="margin:0;flex:1;min-width:0;">
+                                <input type="checkbox" id="tpbi-chk-ready-frame" ${cfg.readyFrameTps ? 'checked' : ''}>
+                                <span>Delikatna ramka dla KCS-ów gotowych do użycia</span>
+                            </label>
+                            <input type="color" id="tpbi-inp-ready-color" class="rp-color" value="${cfg.readyFrameColor || '#4ade80'}" title="Kolor ramki gotowego KCS-a" style="flex:0 0 auto;">
+                        </div>
+                        <label class="tpbi-check-row" style="margin:2px 0 0 22px;">
+                            <input type="checkbox" id="tpbi-chk-ready-cd-only" ${cfg.readyFrameOnlyCooldown !== false ? 'checked' : ''}>
+                            <span>Tylko dla kamyków z czasem cooldownu (bez zwykłych zwojów)</span>
+                        </label>
+                    </div>
+                </details>
+
+                <details class="tpbi-details">
+                    <summary>Dymek i Lootlog</summary>
+                    <div class="tpbi-details-body">
+                        <label class="tpbi-check-row">
+                            <input type="checkbox" id="tpbi-chk-tooltip-boss" ${cfg.tooltipBossIcon ? 'checked' : ''}>
+                            <span>Pokaż grafikę mobka wewnątrz dymku kamienia</span>
+                        </label>
+                        <label class="tpbi-check-row">
+                            <input type="checkbox" id="tpbi-chk-ll-timers" ${cfg.lootlogTimers ? 'checked' : ''}>
+                            <span>Pokaż timer z Lootloga na kamykach TP i w dymku</span>
+                        </label>
+                        <label class="tpbi-check-row">
+                            <input type="checkbox" id="tpbi-chk-ll-author" ${cfg.lootlogTimerAuthor ? 'checked' : ''}>
+                            <span>Pokaż w dymku „ostatnio zbity przez: nick | timer”</span>
+                        </label>
+                        <div class="tpbi-row" style="margin-top:4px;margin-bottom:0;">
+                            <span style="font-size:11px;color:#ccc;">Licz do (E2):</span>
+                            <select class="tpbi-select" id="tpbi-sel-ll-e2-mode">
+                                <option value="min" ${cfg.lootlogTimerModeE2 !== 'max' ? 'selected' : ''}>Min</option>
+                                <option value="max" ${cfg.lootlogTimerModeE2 === 'max' ? 'selected' : ''}>Max</option>
+                            </select>
+                        </div>
+                    </div>
+                </details>
+            </div>
+
             <div class="opt-header interface-element-header-3">Zapisane kamyki (<span id="tpbi-rules-count">0</span>)</div>
             <div class="tpbi-card">
                 <div class="tpbi-rules-list" id="tpbi-rules-list"></div>
-                <div class="tpbi-row" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);">
+                <div class="tpbi-row" style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(255,255,255,0.08);">
+                    <span style="font-size:11px;color:#bbb;">Ustaw wszędzie:</span>
+                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="icon">Grafika</button>
+                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="text">Tekst</button>
+                    <button type="button" class="tpbi-btn secondary tpbi-bulk-mode" data-mode="both">Grafika + tekst</button>
+                    <span class="tpbi-toast" id="tpbi-bulk-toast"></span>
+                </div>
+                <div class="tpbi-row" style="margin-top:6px;padding-top:7px;border-top:1px solid rgba(255,255,255,0.08);">
                     <button type="button" class="tpbi-btn secondary" id="tpbi-btn-export">Eksportuj JSON</button>
                     <button type="button" class="tpbi-btn secondary" id="tpbi-btn-import">Importuj JSON</button>
                     <span class="tpbi-toast" id="tpbi-io-toast"></span>
@@ -5126,9 +5334,12 @@
         const text = getRuleLabelText(rule);
         const fSize = computeLabelFontSize(text, mode === 'both' && showImg);
         const color = rule.textColor || '#ffffff';
+        const ox = Math.max(-16, Math.min(16, Number(rule.offsetX) || 0));
+        const oy = Math.max(-16, Math.min(16, Number(rule.offsetY) || 0));
+        const imgTf = (ox || oy) ? ` style="transform:translate(${ox}px,${oy}px);"` : '';
 
         return `
-            ${showImg ? `<img src="${escHtml(url)}" loading="lazy" decoding="async" alt="">` : ''}
+            ${showImg ? `<img src="${escHtml(url)}" loading="lazy" decoding="async" alt=""${imgTf}>` : ''}
             ${showText ? `<span class="tp-boss-label" style="color:${escHtml(color)};font-size:${fSize};${mode === 'both' && showImg ? 'bottom:auto;max-height:14px;background:rgba(0,0,0,0.48);' : ''}">${escHtml(text)}</span>` : ''}
         `;
     }
@@ -5229,6 +5440,8 @@
         const icon = paneEl.querySelector('#tpbi-inp-icon').value.trim();
         const rawMode = paneEl.querySelector('#tpbi-sel-rule-mode').value || 'icon';
         const textColor = paneEl.querySelector('#tpbi-inp-textcolor').value || '#ffffff';
+        const offsetX = Math.max(-16, Math.min(16, Number(paneEl.querySelector('#tpbi-rng-ox')?.value) || 0));
+        const offsetY = Math.max(-16, Math.min(16, Number(paneEl.querySelector('#tpbi-rng-oy')?.value) || 0));
         const displayMode = (!icon && rawMode !== 'text') ? 'text' : rawMode;
         const finalBossName = bossName || mapName || ('Mapa #' + mapId);
 
@@ -5238,7 +5451,9 @@
             bossName: finalBossName,
             icon,
             displayMode,
-            textColor
+            textColor,
+            offsetX,
+            offsetY
         });
         rebuildRulesIndex();
         refreshAllItems();
@@ -5263,15 +5478,43 @@
         const showImg = (effective === 'icon' || effective === 'both') && Boolean(url);
         const showText = effective === 'text' || effective === 'both';
         const text = (inpBoss?.value || inpMapName?.value || (inpMapId?.value ? '#' + inpMapId.value : '') || '').trim();
+        const st = cfg.visualStyle || 'vivid';
 
         box.classList.toggle('tp-mode-both', effective === 'both' && showImg);
+        box.classList.toggle('tp-has-outline', Boolean(cfg.outlineEnabled));
+        box.classList.remove('tp-style-vivid', 'tp-style-pixel', 'tp-style-normal', 'tp-style-dimmed', 'tp-style-silhouette');
+        box.classList.add('tp-style-' + st);
+
+        paneEl.querySelectorAll('.tpbi-mode-pill').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.mode === modeVal);
+        });
+
+        const statusEl = paneEl.querySelector('#tpbi-editor-status');
+        if (statusEl) {
+            const mId = (inpMapId?.value || '').trim();
+            const mName = (inpMapName?.value || '').trim();
+            if (mId) {
+                statusEl.textContent = mName ? `Wybrano: ${mName} (ID: ${mId})` : `Wybrano mapę: ID ${mId}`;
+            } else {
+                statusEl.textContent = 'Kliknij kamyk w EQ lub z listy poniżej, aby go skonfigurować.';
+            }
+        }
+
+        const ox = Math.max(-16, Math.min(16, Number(paneEl.querySelector('#tpbi-rng-ox')?.value) || 0));
+        const oy = Math.max(-16, Math.min(16, Number(paneEl.querySelector('#tpbi-rng-oy')?.value) || 0));
+        const oxVal = paneEl.querySelector('#tpbi-ox-val');
+        const oyVal = paneEl.querySelector('#tpbi-oy-val');
+        if (oxVal) oxVal.textContent = String(ox);
+        if (oyVal) oyVal.textContent = String(oy);
 
         if (showImg) {
             img.src = url;
             img.style.display = 'block';
+            img.style.transform = (ox || oy) ? `translate(${ox}px, ${oy}px)` : '';
         } else {
             img.removeAttribute('src');
             img.style.display = 'none';
+            img.style.transform = '';
         }
 
         if (showText && text) {
@@ -5321,6 +5564,10 @@
         paneEl.querySelector('#tpbi-inp-icon').value = rule.icon || '';
         paneEl.querySelector('#tpbi-sel-rule-mode').value = rule.displayMode || (rule.icon ? 'icon' : 'text');
         paneEl.querySelector('#tpbi-inp-textcolor').value = rule.textColor || '#ffffff';
+        const oxInp = paneEl.querySelector('#tpbi-rng-ox');
+        const oyInp = paneEl.querySelector('#tpbi-rng-oy');
+        if (oxInp) oxInp.value = String(Math.max(-16, Math.min(16, Number(rule.offsetX) || 0)));
+        if (oyInp) oyInp.value = String(Math.max(-16, Math.min(16, Number(rule.offsetY) || 0)));
         paneEl.querySelector('#tpbi-form-header').textContent = `Edytor kamyka — ${getRuleLabelText(rule) || ('ID ' + rule.mapId)}`;
         paneEl.querySelector('#tpbi-btn-save-rule').textContent = 'Zapisz zmiany';
         paneEl.querySelector('#tpbi-btn-new-rule').style.display = '';
@@ -5349,6 +5596,10 @@
         paneEl.querySelector('#tpbi-inp-icon').value = '';
         paneEl.querySelector('#tpbi-sel-rule-mode').value = 'icon';
         paneEl.querySelector('#tpbi-inp-textcolor').value = '#ffffff';
+        const oxInp = paneEl.querySelector('#tpbi-rng-ox');
+        const oyInp = paneEl.querySelector('#tpbi-rng-oy');
+        if (oxInp) oxInp.value = '0';
+        if (oyInp) oyInp.value = '0';
         paneEl.querySelector('#tpbi-form-header').textContent = 'Edytor kamyka';
         paneEl.querySelector('#tpbi-btn-save-rule').textContent = 'Zapisz';
         paneEl.querySelector('#tpbi-btn-new-rule').style.display = 'none';
@@ -5589,31 +5840,64 @@
             });
         });
 
-        // Synchronizacja wyglądu i powiększenia między górą a edytorem
+        // Synchronizacja wyglądu, powiększenia i własnego konturu
         const syncStyle = (val) => {
             cfg.visualStyle = val;
             const s1 = paneEl.querySelector('#tpbi-sel-style');
-            const s2 = paneEl.querySelector('#tpbi-sel-style-quick');
             if (s1) s1.value = val;
-            if (s2) s2.value = val;
             saveCfg();
+            updateFormPreview();
             refreshAllItems();
         };
         paneEl.querySelector('#tpbi-sel-style')?.addEventListener('change', (e) => syncStyle(e.target.value));
-        paneEl.querySelector('#tpbi-sel-style-quick')?.addEventListener('change', (e) => syncStyle(e.target.value));
 
         const syncScale = (rawVal) => {
             const val = Math.max(24, Math.min(44, Number(rawVal) || 31));
-            const i1 = paneEl.querySelector('#tpbi-inp-scale');
             const r2 = paneEl.querySelector('#tpbi-rng-scale-quick');
-            if (i1) i1.value = String(val);
+            const badge = paneEl.querySelector('#tpbi-scale-val');
             if (r2) r2.value = String(val);
+            if (badge) badge.textContent = val + ' px';
             cfg.iconScale = val;
             saveCfg();
             refreshAllItems();
         };
-        paneEl.querySelector('#tpbi-inp-scale')?.addEventListener('change', (e) => syncScale(e.target.value));
         paneEl.querySelector('#tpbi-rng-scale-quick')?.addEventListener('input', (e) => syncScale(e.target.value));
+
+        paneEl.querySelector('#tpbi-chk-outline')?.addEventListener('change', (e) => {
+            cfg.outlineEnabled = e.currentTarget.checked;
+            saveCfg();
+            updateDynamicCssVars();
+            updateFormPreview();
+            refreshAllItems();
+        });
+        paneEl.querySelector('#tpbi-inp-outline-color')?.addEventListener('input', (e) => {
+            cfg.outlineColor = e.currentTarget.value || '#000000';
+            saveCfg();
+            updateDynamicCssVars();
+        });
+        paneEl.querySelector('#tpbi-rng-outline-size')?.addEventListener('input', (e) => {
+            const val = Math.max(0.5, Math.min(2, Number(e.currentTarget.value) || 1));
+            cfg.outlineSize = val;
+            const badge = paneEl.querySelector('#tpbi-outline-size-val');
+            if (badge) badge.textContent = val + ' px';
+            saveCfg();
+            updateDynamicCssVars();
+        });
+
+        // Przyciski trybu wyświetlania w edytorze (Grafika / Tekst / Oba)
+        paneEl.querySelectorAll('.tpbi-mode-pill').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.dataset.mode || 'icon';
+                const sel = paneEl.querySelector('#tpbi-sel-rule-mode');
+                if (sel) sel.value = mode;
+                updateFormPreview();
+            });
+        });
+
+        // Aktualizacja scrollbara Margonem po rozwinięciu/zwinięciu sekcji <details>
+        paneEl.querySelectorAll('details.tpbi-details').forEach(det => {
+            det.addEventListener('toggle', () => notifyRightScrollUpdate());
+        });
 
         paneEl.querySelector('#tpbi-sel-cd-pos').addEventListener('change', (e) => {
             cfg.cooldownPos = e.target.value;
@@ -5624,8 +5908,15 @@
         paneEl.querySelector('#tpbi-inp-eq-search')?.addEventListener('input', refreshEqTeleportsList);
 
         // Podgląd na żywo w formularzu i w EQ
-        ['#tpbi-inp-icon', '#tpbi-inp-bossname', '#tpbi-inp-mapname', '#tpbi-inp-mapid', '#tpbi-inp-textcolor'].forEach(sel => {
+        ['#tpbi-inp-icon', '#tpbi-inp-bossname', '#tpbi-inp-mapname', '#tpbi-inp-mapid', '#tpbi-inp-textcolor', '#tpbi-rng-ox', '#tpbi-rng-oy'].forEach(sel => {
             paneEl.querySelector(sel)?.addEventListener('input', updateFormPreview);
+        });
+        paneEl.querySelector('#tpbi-btn-reset-pos')?.addEventListener('click', () => {
+            const oxInp = paneEl.querySelector('#tpbi-rng-ox');
+            const oyInp = paneEl.querySelector('#tpbi-rng-oy');
+            if (oxInp) oxInp.value = '0';
+            if (oyInp) oyInp.value = '0';
+            updateFormPreview();
         });
         paneEl.querySelector('#tpbi-sel-rule-mode')?.addEventListener('change', updateFormPreview);
 
@@ -5650,6 +5941,8 @@
             const icon = paneEl.querySelector('#tpbi-inp-icon').value.trim();
             const rawMode = paneEl.querySelector('#tpbi-sel-rule-mode').value || 'icon';
             const textColor = paneEl.querySelector('#tpbi-inp-textcolor').value || '#ffffff';
+            const offsetX = Math.max(-16, Math.min(16, Number(paneEl.querySelector('#tpbi-rng-ox')?.value) || 0));
+            const offsetY = Math.max(-16, Math.min(16, Number(paneEl.querySelector('#tpbi-rng-oy')?.value) || 0));
 
             if (!mapId) {
                 if (uw.message) uw.message('Podaj ID mapy (lub kliknij Wybierz przy kamyku / Wstaw obecną mapę)!');
@@ -5667,7 +5960,7 @@
             }
 
             const finalBossName = bossName || mapName || ('#' + mapId);
-            const rulePayload = { mapId, mapName, bossName: finalBossName, icon, displayMode, textColor };
+            const rulePayload = { mapId, mapName, bossName: finalBossName, icon, displayMode, textColor, offsetX, offsetY };
 
             let savedRule = null;
             if (editingRuleId) {
@@ -5699,6 +5992,7 @@
                 paneEl.querySelector('#tpbi-btn-save-rule').textContent = 'Zapisz zmiany';
                 paneEl.querySelector('#tpbi-btn-new-rule').style.display = '';
                 paneEl.querySelector('#tpbi-btn-cancel-edit').style.display = '';
+                updateFormPreview();
             }
             refreshRulesList();
             refreshEqTeleportsList();
@@ -5741,7 +6035,9 @@
                     if (!ic && !bName) return;
                     const dMode = item.displayMode || (ic ? 'icon' : 'text');
                     const tColor = String(item.textColor || '#ffffff').trim();
-                    const payload = { mapId: mId, mapName: mName, bossName: bName, icon: ic, displayMode: dMode, textColor: tColor };
+                    const oX = Math.max(-16, Math.min(16, Number(item.offsetX) || 0));
+                    const oY = Math.max(-16, Math.min(16, Number(item.offsetY) || 0));
+                    const payload = { mapId: mId, mapName: mName, bossName: bName, icon: ic, displayMode: dMode, textColor: tColor, offsetX: oX, offsetY: oY };
 
                     const existingIdx = rules.findIndex(r => String(r.mapId) === mId);
                     if (existingIdx !== -1) {
