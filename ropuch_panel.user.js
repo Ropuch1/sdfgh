@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.162
+// @version      1.9.175
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.162';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.175';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.162 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.175 aktywny.');
 
     // Wspólny hub obserwacji DOM: 1 współdzielony MutationObserver na document.body zamiast wielu osobnych
     (function initDomHub() {
@@ -19774,19 +19774,43 @@
 	W.__RP_MAP_LL_TIMER_LOADED__ = true;
 
 	const STORAGE_KEY = 'rp_map_ll_timer_cfg_v1';
+	const EXPIRED_HEROES_STORAGE_KEY = 'rp_map_ll_expired_heroes_v1';
+	const NATIVE_ALL_CACHE_KEY = 'rp_map_ll_native_timers_v1';
+	const SHARED_NATIVE_E2_KEY = 'rp-relog-e2-last-native-v1';
+	const SHARED_LAST_MAP_KEY = 'rp-relog-char-last-map-v1';
+	const EXPIRED_DEFAULT_GRACE_MS = 30000;
+	const MAX_STALE_MS = 24 * 3600 * 1000;
 	const DEFAULT_CFG = {
 		enabled: false,
 		showHudBar: true,
 		showMapTip: true,
+		showElite: true,
 		showElite2: true,
 		showTitan: true,
 		showColossus: true,
 		showHero: true,
+		keepExpiredHeroes: true,
+		readNativeTimer: true,
+		pinNativeElite: true,
+		pinNativeElite2: true,
+		pinNativeHero: true,
+		pinNativeTitan: true,
+		dblClickRelog: true,
 		e2CountdownMode: 'min',
-		customMapsText: ''
+		customMapsText: '',
+		pinnedAllText: '',
+		pinnedByHero: {},
+		customNames: {},
+		collapsed: false
 	};
 
 	let customHeroMaps = new Map();
+	let pinnedAllNames = [];
+	let pinnedHeroNames = [];
+	let pinnedAllSet = new Set();
+	let pinnedHeroSet = new Set();
+	let cachedHeroKey = '';
+	let pinnedListsBuilt = false;
 
 	function rebuildCustomHeroMaps() {
 		customHeroMaps.clear();
@@ -19810,12 +19834,71 @@
 		}
 	}
 
+	function getHeroKey() {
+		try {
+			const d = W.Engine?.hero?.d;
+			if (d && d.id != null && String(d.id).trim() !== '') return String(d.id).trim();
+			if (d && d.nick) {
+				const nk = normMapKey(d.nick);
+				if (nk) return `nick:${nk}`;
+			}
+		} catch (_) {}
+		return '';
+	}
+
+	function getHeroDisplayName() {
+		try {
+			const nick = W.Engine?.hero?.d?.nick;
+			if (nick) return String(nick);
+		} catch (_) {}
+		return '';
+	}
+
+	function parsePinnedNames(text) {
+		const out = [];
+		const seen = new Set();
+		const rawLines = String(text || '').split(/\r?\n/);
+		for (let i = 0; i < rawLines.length; i++) {
+			const rawLine = rawLines[i].trim();
+			if (!rawLine || rawLine.startsWith('//')) continue;
+			const parts = rawLine.split(',');
+			for (let j = 0; j < parts.length; j++) {
+				const k = normMapKey(parts[j]);
+				if (!k || seen.has(k)) continue;
+				seen.add(k);
+				out.push(k);
+			}
+		}
+		return out;
+	}
+
+	function rebuildPinnedLists(force = false) {
+		const hk = getHeroKey();
+		if (!force && pinnedListsBuilt && hk === cachedHeroKey) return;
+		cachedHeroKey = hk;
+		pinnedListsBuilt = true;
+		pinnedAllNames = parsePinnedNames(cfg.pinnedAllText);
+		const heroMap = (cfg.pinnedByHero && typeof cfg.pinnedByHero === 'object') ? cfg.pinnedByHero : {};
+		pinnedHeroNames = hk ? parsePinnedNames(heroMap[hk] || '') : [];
+		pinnedAllSet = new Set(pinnedAllNames);
+		pinnedHeroSet = new Set(pinnedHeroNames);
+	}
+
 	let cfg = Object.assign({}, DEFAULT_CFG);
 	try {
 		const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
 		if (raw && typeof raw === 'object') cfg = Object.assign(cfg, raw);
 	} catch (_) {}
+	if (!cfg.pinnedByHero || typeof cfg.pinnedByHero !== 'object') cfg.pinnedByHero = {};
+	if (!cfg.customNames || typeof cfg.customNames !== 'object' || Array.isArray(cfg.customNames)) cfg.customNames = {};
 	rebuildCustomHeroMaps();
+	rebuildPinnedLists(true);
+
+	function getDisplayName(rawName) {
+		const k = normMapKey(rawName);
+		const custom = k && cfg.customNames ? cfg.customNames[k] : '';
+		return custom ? String(custom) : String(rawName || '');
+	}
 
 	function saveCfg() {
 		try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (_) {}
@@ -19854,14 +19937,351 @@
 		return '';
 	}
 
+	let cachedHeroesByName = new Map();
+	let cachedHeroesWorld = '';
+
+	function loadCachedHeroes() {
+		cachedHeroesByName.clear();
+		const world = getWorld();
+		cachedHeroesWorld = world;
+		if (!world) return;
+		const now = Date.now();
+		try {
+			const all = JSON.parse(localStorage.getItem(EXPIRED_HEROES_STORAGE_KEY) || '{}');
+			const worldMap = all && typeof all === 'object' ? all[world] : null;
+			if (!worldMap || typeof worldMap !== 'object') return;
+			const keys = Object.keys(worldMap);
+			for (let i = 0; i < keys.length; i++) {
+				const k = keys[i];
+				const e = worldMap[k];
+				if (!e || typeof e !== 'object') continue;
+				if (!Number.isFinite(e.minMs) || !Number.isFinite(e.maxMs)) continue;
+				if (now - e.maxMs > MAX_STALE_MS) continue;
+				cachedHeroesByName.set(k, {
+					name: String(e.name || ''),
+					lvl: e.lvl ? String(e.lvl) : '',
+					prof: e.prof ? String(e.prof) : '',
+					type: String(e.type || 'HERO'),
+					location: e.location ? String(e.location) : '',
+					isPending: false,
+					entranceClosesMs: 0,
+					minMs: e.minMs,
+					maxMs: e.maxMs,
+					iconSub: e.iconSub ? String(e.iconSub) : '',
+					iconBase: e.iconBase ? String(e.iconBase) : ''
+				});
+			}
+		} catch (_) {}
+	}
+
+	function saveCachedHeroes() {
+		const world = cachedHeroesWorld || getWorld();
+		if (!world) return;
+		try {
+			const raw = JSON.parse(localStorage.getItem(EXPIRED_HEROES_STORAGE_KEY) || '{}');
+			const all = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+			const out = {};
+			cachedHeroesByName.forEach((e, k) => {
+				out[k] = {
+					name: e.name,
+					lvl: e.lvl,
+					prof: e.prof,
+					type: e.type,
+					location: e.location,
+					minMs: e.minMs,
+					maxMs: e.maxMs,
+					iconSub: e.iconSub || '',
+					iconBase: e.iconBase || ''
+				};
+			});
+			all[world] = out;
+			localStorage.setItem(EXPIRED_HEROES_STORAGE_KEY, JSON.stringify(all));
+		} catch (_) {}
+	}
+
+	function isHeroType(rawType) {
+		const t = String(rawType || '').toUpperCase();
+		return t === 'HERO' || t === 'H' || t === 'EVENT_HERO' || t === 'HERO_EVENT' || t === 'EVENT' || t.includes('HERO');
+	}
+
 	function isTypeAllowed(rawType) {
 		const t = String(rawType || '').toUpperCase();
+		if (t === 'ELITE' || t === 'E') return Boolean(cfg.showElite);
 		if (t === 'ELITE2' || t === 'E2') return Boolean(cfg.showElite2);
 		if (t === 'TITAN' || t === 'T') return Boolean(cfg.showTitan);
 		if (t === 'COLOSSUS' || t === 'C') return Boolean(cfg.showColossus);
-		if (t === 'HERO' || t === 'H' || t === 'EVENT_HERO' || t === 'HERO_EVENT' || t === 'EVENT' || t.includes('HERO')) return Boolean(cfg.showHero);
+		if (isHeroType(t)) return Boolean(cfg.showHero);
 		return false;
 	}
+
+	function isNativePinAllowed(rawType) {
+		const t = String(rawType || '').toUpperCase();
+		if (t === 'ELITE' || t === 'E') return Boolean(cfg.pinNativeElite);
+		if (t === 'ELITE2' || t === 'E2') return Boolean(cfg.pinNativeElite2);
+		if (isHeroType(t)) return Boolean(cfg.pinNativeHero);
+		if (t === 'TITAN' || t === 'T' || t === 'COLOSSUS' || t === 'C') return Boolean(cfg.pinNativeTitan);
+		return false;
+	}
+
+	loadCachedHeroes();
+
+	const nativeTimersByName = new Map();
+	const nativeCharByBossName = new Map();
+	let nativeCacheWorld = '';
+	let nativeLastScanAt = 0;
+	let lastMapByCharCache = {};
+	let lastMapLoadedAt = 0;
+
+	function loadLastMapByCharCached(force = false) {
+		const now = Date.now();
+		if (!force && now - lastMapLoadedAt < 5000) return lastMapByCharCache;
+		lastMapLoadedAt = now;
+		try {
+			const parsed = JSON.parse(localStorage.getItem(SHARED_LAST_MAP_KEY) || '{}');
+			lastMapByCharCache = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+		} catch (_) {
+			lastMapByCharCache = {};
+		}
+		return lastMapByCharCache;
+	}
+
+	function parseNativeDateTimeMs(str) {
+		const m = String(str || '').match(/(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})/);
+		if (!m) return NaN;
+		return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4]), Number(m[5]), Number(m[6])).getTime();
+	}
+
+	function stripHtmlBasic(html) {
+		return String(html || '')
+			.replace(/<br\s*\/?>/gi, '\n')
+			.replace(/<\/(div|p|tr|li|h\d)>/gi, '\n')
+			.replace(/<[^>]+>/g, '')
+			.replace(/&nbsp;/gi, ' ')
+			.replace(/&#39;|&apos;/gi, "'")
+			.replace(/&quot;/gi, '"')
+			.replace(/&amp;/gi, '&');
+	}
+
+	function getElTipHtml(el) {
+		if (!el) return '';
+		try {
+			if (typeof W.$ === 'function') {
+				const $el = W.$(el);
+				if (typeof $el.getTipData === 'function') {
+					const data = $el.getTipData();
+					if (typeof data === 'string' && data) return data;
+				}
+				const d = $el.data?.('tip');
+				if (typeof d === 'string' && d) return d;
+				const a = $el.attr?.('tip');
+				if (typeof a === 'string' && a) return a;
+			}
+		} catch (_) {}
+		return el.getAttribute?.('tip') || el.getAttribute?.('data-tip') || '';
+	}
+
+	function parseNativeTypeAndName(raw) {
+		const s = String(raw || '').trim();
+		const m = s.match(/^\[([^\]]+)\]\s*(.+)$/);
+		if (!m) return { type: 'ELITE2', name: s };
+		const tag = m[1].trim().toUpperCase();
+		const name = m[2].trim();
+		if (tag === 'E' || tag === 'ELITE') return { type: 'ELITE', name };
+		if (tag === 'E2' || tag === 'ELITE2') return { type: 'ELITE2', name };
+		if (tag === 'H' || tag === 'HE' || tag === 'HERO' || tag === 'EVENT_HERO') return { type: 'HERO', name };
+		if (tag === 'T' || tag === 'TITAN') return { type: 'TITAN', name };
+		if (tag === 'K' || tag === 'C' || tag === 'COLOSSUS') return { type: 'COLOSSUS', name };
+		return { type: 'ELITE2', name };
+	}
+
+	function upsertNativeTimer(nKey, entry) {
+		if (!nKey || !entry) return false;
+		if (entry.charNick) nativeCharByBossName.set(nKey, entry.charNick);
+		let list = nativeTimersByName.get(nKey);
+		if (!list) {
+			list = [];
+			nativeTimersByName.set(nKey, list);
+		}
+		for (let i = 0; i < list.length; i++) {
+			const prev = list[i];
+			if (prev.charNick === entry.charNick || (!prev.charNick && !entry.charNick)) {
+				if (entry.maxMs > prev.maxMs || (entry.maxMs === prev.maxMs && (entry.minMs !== prev.minMs || entry.charNick !== prev.charNick || entry.type !== prev.type || (entry.location && entry.location !== prev.location)))) {
+					list[i] = entry;
+					return true;
+				}
+				return false;
+			}
+		}
+		list.push(entry);
+		return true;
+	}
+
+	function loadNativeCaches() {
+		nativeTimersByName.clear();
+		nativeCharByBossName.clear();
+		const world = getWorld();
+		nativeCacheWorld = world;
+		if (!world) return;
+		const now = Date.now();
+
+		try {
+			const shared = JSON.parse(localStorage.getItem(SHARED_NATIVE_E2_KEY) || '{}');
+			if (shared && typeof shared === 'object') {
+				const prefix = `${world}::`;
+				Object.keys(shared).forEach((ck) => {
+					if (!ck.startsWith(prefix)) return;
+					const charNickRaw = ck.slice(prefix.length);
+					const bucket = shared[ck];
+					if (!bucket || typeof bucket !== 'object') return;
+					Object.keys(bucket).forEach((nk) => {
+						const item = bucket[nk];
+						if (!item || !Number.isFinite(item.minMs) || !Number.isFinite(item.maxMs)) return;
+						if (now - item.maxMs > MAX_STALE_MS) return;
+						const nameStr = String(item.name || nk);
+						const nKey = normMapKey(nameStr);
+						if (!nKey) return;
+						upsertNativeTimer(nKey, {
+							name: nameStr,
+							lvl: '',
+							prof: '',
+							type: 'ELITE2',
+							location: '',
+							isPending: false,
+							entranceClosesMs: 0,
+							minMs: item.minMs,
+							maxMs: item.maxMs,
+							charNick: charNickRaw,
+							source: 'native'
+						});
+					});
+				});
+			}
+		} catch (_) {}
+
+		try {
+			const all = JSON.parse(localStorage.getItem(NATIVE_ALL_CACHE_KEY) || '{}');
+			const list = all && typeof all === 'object' ? all[world] : null;
+			if (Array.isArray(list)) {
+				for (let i = 0; i < list.length; i++) {
+					const e = list[i];
+					if (!e || !Number.isFinite(e.minMs) || !Number.isFinite(e.maxMs)) continue;
+					if (now - e.maxMs > MAX_STALE_MS) continue;
+					const nameStr = String(e.name || '');
+					const nKey = normMapKey(nameStr);
+					if (!nKey) continue;
+					upsertNativeTimer(nKey, {
+						name: nameStr,
+						lvl: e.lvl ? String(e.lvl) : '',
+						prof: e.prof ? String(e.prof) : '',
+						type: String(e.type || 'ELITE2'),
+						location: e.location ? String(e.location) : '',
+						isPending: false,
+						entranceClosesMs: 0,
+						minMs: e.minMs,
+						maxMs: e.maxMs,
+						charNick: e.charNick ? String(e.charNick) : '',
+						source: 'native'
+					});
+				}
+			}
+		} catch (_) {}
+	}
+
+	function saveNativeAllCache() {
+		const world = nativeCacheWorld || getWorld();
+		if (!world) return;
+		try {
+			const raw = JSON.parse(localStorage.getItem(NATIVE_ALL_CACHE_KEY) || '{}');
+			const all = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+			const arr = [];
+			nativeTimersByName.forEach((list) => {
+				for (let i = 0; i < list.length; i++) {
+					const e = list[i];
+					arr.push({
+						name: e.name,
+						lvl: e.lvl,
+						prof: e.prof,
+						type: e.type,
+						location: e.location,
+						minMs: e.minMs,
+						maxMs: e.maxMs,
+						charNick: e.charNick || ''
+					});
+				}
+			});
+			all[world] = arr;
+			localStorage.setItem(NATIVE_ALL_CACHE_KEY, JSON.stringify(all));
+		} catch (_) {}
+	}
+
+	function scanNativeTimerWindow(force = false) {
+		if (!cfg.readNativeTimer) return false;
+		const now = Date.now();
+		if (!force && now - nativeLastScanAt < 2500) return false;
+		nativeLastScanAt = now;
+
+		const rows = document.querySelectorAll('.elite-timer .elite-timer-wnd .npc-list .row, .elite-timer-wnd .npc-list .row');
+		if (!rows.length) return false;
+
+		const curWorld = getWorld();
+		let dirty = false;
+		for (let i = 0; i < rows.length; i++) {
+			const row = rows[i];
+			const nameEl = row.querySelector('.name-val');
+			if (!nameEl) continue;
+			const rawName = String(nameEl.textContent || '').trim();
+			if (!rawName) continue;
+			const { type, name } = parseNativeTypeAndName(rawName);
+			const nKey = normMapKey(name);
+			if (!nKey) continue;
+
+			const tipEl = row.querySelector('[tip-id]');
+			const cell = row.querySelector('.name.cell') || tipEl || row;
+			const tipHtml = getElTipHtml(cell) || getElTipHtml(tipEl) || getElTipHtml(nameEl) || getElTipHtml(row);
+			if (!tipHtml) continue;
+			const text = stripHtmlBasic(tipHtml);
+			const minMatch = text.match(/Min:\s*([^\n\r]+)/i);
+			const maxMatch = text.match(/Max:\s*([^\n\r]+)/i);
+			const charMatch = text.match(/(?:Character|Posta[cć]):\s*([^\n\r]+)/i);
+			const worldMatch = text.match(/(?:World|[ŚS]wiat):\s*([^\n\r]+)/i);
+			const minMs = minMatch ? parseNativeDateTimeMs(minMatch[1]) : NaN;
+			const maxMs = maxMatch ? parseNativeDateTimeMs(maxMatch[1]) : NaN;
+			if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) continue;
+
+			const rowWorld = worldMatch ? worldMatch[1].trim().toLowerCase() : '';
+			if (curWorld && rowWorld && rowWorld !== curWorld) continue;
+
+			const rawChar = charMatch ? charMatch[1].trim() : '';
+			const cleanCharNick = rawChar.replace(/\s+\d+[a-z]?$/i, '').trim();
+			const tipLines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+			let location = '';
+			if (tipLines.length >= 3) {
+				const cand = tipLines[2];
+				if (!/^(respawn|czas|min:|max:|character:|posta[cć]:|world:|[śs]wiat:|double-click|kliknij)/i.test(cand)) {
+					location = cand;
+				}
+			}
+			const entry = {
+				name,
+				lvl: '',
+				prof: '',
+				type,
+				location,
+				isPending: false,
+				entranceClosesMs: 0,
+				minMs,
+				maxMs,
+				charNick: cleanCharNick,
+				source: 'native'
+			};
+			if (upsertNativeTimer(nKey, entry)) dirty = true;
+		}
+		if (dirty) saveNativeAllCache();
+		return dirty;
+	}
+
+	loadNativeCaches();
+	loadLastMapByCharCached(true);
 
 	function injectStyles() {
 		if (document.getElementById('rp-map-ll-timer-css')) return;
@@ -19897,6 +20317,24 @@
 			.hud-container .rp-map-ll-bar.visible {
 				display: inline-flex;
 			}
+			.hud-container .rp-map-ll-bar.collapsed {
+				padding: 1px 8px 2px 8px;
+			}
+			.hud-container .rp-map-ll-toggle {
+				display: inline-flex;
+				align-items: center;
+				gap: 4px;
+				font-size: 10px;
+				font-weight: 700;
+				line-height: 12px;
+				color: #c8bfb2;
+				cursor: pointer;
+				user-select: none;
+				padding: 0 2px;
+			}
+			.hud-container .rp-map-ll-toggle:hover {
+				color: #f5e6c8;
+			}
 			.hud-container .rp-map-ll-bar-line {
 				max-width: 308px;
 				overflow: hidden;
@@ -19925,6 +20363,72 @@
 				color: #b8b8b8;
 				white-space: nowrap;
 				margin-bottom: 2px;
+			}
+			.hud-container .rp-map-ll-bar-line.rp-reloggable {
+				cursor: pointer;
+			}
+			.hud-container .rp-map-ll-bar-line.rp-reloggable:hover {
+				text-decoration: underline;
+			}
+			.rp-map-ll-alias-search {
+				width: 100%;
+				box-sizing: border-box;
+				margin-bottom: 6px;
+				background: #14100d;
+				color: #f0e6d6;
+				border: 1px solid #524437;
+				border-radius: 3px;
+				padding: 4px 7px;
+				font-size: 11px;
+			}
+			.rp-map-ll-alias-list {
+				max-height: 165px;
+				overflow-y: auto;
+				display: flex;
+				flex-direction: column;
+				gap: 4px;
+				margin-bottom: 7px;
+				padding-right: 4px;
+				scrollbar-width: thin;
+				scrollbar-color: #6c6966 #1d1713;
+			}
+			.rp-map-ll-alias-list::-webkit-scrollbar {
+				width: 7px;
+			}
+			.rp-map-ll-alias-list::-webkit-scrollbar-track {
+				background: #1d1713;
+				border-radius: 3px;
+			}
+			.rp-map-ll-alias-list::-webkit-scrollbar-thumb {
+				background: #6c6966;
+				border: 1px solid #3a3735;
+				border-radius: 3px;
+			}
+			.rp-map-ll-alias-list::-webkit-scrollbar-thumb:hover {
+				background: #85817d;
+			}
+			.rp-map-ll-alias-row {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 8px;
+			}
+			.rp-map-ll-alias-name {
+				font-size: 11px;
+				color: #e6dfd5;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+			.rp-map-ll-alias-inp {
+				width: 115px;
+				flex-shrink: 0;
+				background: #14100d;
+				color: #f0e6d6;
+				border: 1px solid #524437;
+				border-radius: 3px;
+				padding: 3px 6px;
+				font-size: 11px;
 			}
 		`;
 		(document.head || document.documentElement).appendChild(st);
@@ -20013,11 +20517,37 @@
 		return s[0];
 	}
 
+	function indexEntry(entry, nKey, iconSub, iconBase) {
+		if (entry.location) {
+			const mKey = normMapKey(entry.location);
+			if (mKey) {
+				if (!timersByMap.has(mKey)) timersByMap.set(mKey, []);
+				timersByMap.get(mKey).push(entry);
+			}
+		}
+		if (nKey) {
+			if (!timersByName.has(nKey)) timersByName.set(nKey, []);
+			timersByName.get(nKey).push(entry);
+		}
+		if (iconSub) {
+			if (!timersByIconSub.has(iconSub)) timersByIconSub.set(iconSub, []);
+			timersByIconSub.get(iconSub).push(entry);
+		}
+		if (iconBase) {
+			if (!timersByIconBase.has(iconBase)) timersByIconBase.set(iconBase, []);
+			timersByIconBase.get(iconBase).push(entry);
+		}
+	}
+
 	function rebuildIndex() {
 		timersByMap.clear();
 		timersByName.clear();
 		timersByIconSub.clear();
 		timersByIconBase.clear();
+		const now = Date.now();
+		const liveMaxByHeroName = new Map();
+		let cacheDirty = false;
+
 		timersByGuild.forEach(list => {
 			if (!Array.isArray(list)) return;
 			for (let i = 0; i < list.length; i++) {
@@ -20030,6 +20560,7 @@
 				const rawTypeStr = t.npc.type
 					? String(t.npc.type).toUpperCase()
 					: (t.npc.isHeroFromEvent ? 'EVENT_HERO' : (String(t.npc.icon || '').toLowerCase().includes('/hev/') ? 'EVENT_HERO' : ''));
+				const { subpath: iconSub, base: iconBase } = t.npc.icon ? normIconKeys(t.npc.icon) : { subpath: '', base: '' };
 				const entry = {
 					name: nameStr,
 					lvl: t.npc.lvl != null ? String(t.npc.lvl) : '',
@@ -20039,33 +20570,75 @@
 					isPending: Boolean(t.isPending),
 					entranceClosesMs: t.entranceClosesAt ? Date.parse(t.entranceClosesAt) : 0,
 					minMs,
-					maxMs
+					maxMs,
+					iconSub,
+					iconBase
 				};
-				if (t.npc.location) {
-					const mKey = normMapKey(t.npc.location);
-					if (mKey) {
-						if (!timersByMap.has(mKey)) timersByMap.set(mKey, []);
-						timersByMap.get(mKey).push(entry);
-					}
-				}
 				const nKey = normMapKey(nameStr);
-				if (nKey) {
-					if (!timersByName.has(nKey)) timersByName.set(nKey, []);
-					timersByName.get(nKey).push(entry);
-				}
-				if (t.npc.icon) {
-					const { subpath, base } = normIconKeys(t.npc.icon);
-					if (subpath) {
-						if (!timersByIconSub.has(subpath)) timersByIconSub.set(subpath, []);
-						timersByIconSub.get(subpath).push(entry);
+				indexEntry(entry, nKey, iconSub, iconBase);
+
+				if (nKey && isHeroType(rawTypeStr) && now - maxMs <= MAX_STALE_MS) {
+					const prevLiveMax = liveMaxByHeroName.get(nKey);
+					if (prevLiveMax === undefined || maxMs > prevLiveMax) {
+						liveMaxByHeroName.set(nKey, maxMs);
 					}
-					if (base) {
-						if (!timersByIconBase.has(base)) timersByIconBase.set(base, []);
-						timersByIconBase.get(base).push(entry);
+					const prevCached = cachedHeroesByName.get(nKey);
+					if (!prevCached || maxMs > prevCached.maxMs || (maxMs === prevCached.maxMs && (minMs !== prevCached.minMs || entry.location !== prevCached.location))) {
+						cachedHeroesByName.set(nKey, {
+							name: entry.name,
+							lvl: entry.lvl,
+							prof: entry.prof,
+							type: entry.type,
+							location: entry.location,
+							isPending: false,
+							entranceClosesMs: 0,
+							minMs: entry.minMs,
+							maxMs: entry.maxMs,
+							iconSub,
+							iconBase
+						});
+						cacheDirty = true;
 					}
 				}
 			}
 		});
+
+		cachedHeroesByName.forEach((cached, nKey) => {
+			if (now - cached.maxMs > MAX_STALE_MS) {
+				cachedHeroesByName.delete(nKey);
+				cacheDirty = true;
+			}
+		});
+		if (cacheDirty) saveCachedHeroes();
+
+		if (cfg.keepExpiredHeroes) {
+			cachedHeroesByName.forEach((cached, nKey) => {
+				if (now - cached.maxMs > MAX_STALE_MS) return;
+				const liveMax = liveMaxByHeroName.get(nKey);
+				if (liveMax !== undefined && liveMax >= cached.maxMs) return;
+				indexEntry(cached, nKey, cached.iconSub, cached.iconBase);
+			});
+		}
+
+		if (cfg.readNativeTimer) {
+			nativeTimersByName.forEach((list, nKey) => {
+				const existing = timersByName.get(nKey);
+				for (let i = 0; i < list.length; i++) {
+					const ne = list[i];
+					if (now - ne.maxMs > MAX_STALE_MS) continue;
+					let hasBetter = false;
+					if (existing && existing.length) {
+						for (let j = 0; j < existing.length; j++) {
+							if (existing[j].maxMs >= ne.maxMs) {
+								hasBetter = true;
+								break;
+							}
+						}
+					}
+					if (!hasBetter) indexEntry(ne, nKey, '', '');
+				}
+			});
+		}
 	}
 
 	function timerScore(t, now) {
@@ -20075,14 +20648,12 @@
 	}
 
 	function getMatchingTimersForCurrentMap(now) {
+		rebuildPinnedLists(false);
 		const mapKey = normMapKey(getCurrentMapName());
-		if (!mapKey) return [];
+		const hasNativePinned = Boolean(cfg.readNativeTimer && nativeTimersByName.size > 0);
+		if (!mapKey && !pinnedAllNames.length && !pinnedHeroNames.length && !hasNativePinned) return [];
 
 		const combined = [];
-		const byLoc = timersByMap.get(mapKey);
-		if (byLoc && byLoc.length) {
-			for (let i = 0; i < byLoc.length; i++) combined.push(byLoc[i]);
-		}
 		const pushByNameList = (namesList) => {
 			if (!Array.isArray(namesList)) return;
 			for (let i = 0; i < namesList.length; i++) {
@@ -20092,34 +20663,62 @@
 				}
 			}
 		};
-		pushByNameList(BASE_HERO_MAPS[mapKey]);
-		pushByNameList(customHeroMaps.get(mapKey));
-		// Automatyczny odczyt z minimapy gry (herosi, herosi eventowi, tytani, kolosy)
-		const mmEntries = getMiniMapRespEntries();
-		for (let i = 0; i < mmEntries.length; i++) {
-			const m = mmEntries[i];
-			const byName = m.nKey ? timersByName.get(m.nKey) : null;
-			if (byName && byName.length) {
-				for (let j = 0; j < byName.length; j++) combined.push(byName[j]);
-				continue;
+		if (mapKey) {
+			const byLoc = timersByMap.get(mapKey);
+			if (byLoc && byLoc.length) {
+				for (let i = 0; i < byLoc.length; i++) combined.push(byLoc[i]);
 			}
-			const byIcon = (m.iconSub && timersByIconSub.get(m.iconSub))
-				|| (m.iconBase && timersByIconBase.get(m.iconBase))
-				|| null;
-			if (byIcon && byIcon.length) {
-				for (let j = 0; j < byIcon.length; j++) combined.push(byIcon[j]);
+			pushByNameList(BASE_HERO_MAPS[mapKey]);
+			pushByNameList(customHeroMaps.get(mapKey));
+			// Automatyczny odczyt z minimapy gry (herosi, herosi eventowi, tytani, kolosy)
+			const mmEntries = getMiniMapRespEntries();
+			for (let i = 0; i < mmEntries.length; i++) {
+				const m = mmEntries[i];
+				const byName = m.nKey ? timersByName.get(m.nKey) : null;
+				if (byName && byName.length) {
+					for (let j = 0; j < byName.length; j++) combined.push(byName[j]);
+					continue;
+				}
+				const byIcon = (m.iconSub && timersByIconSub.get(m.iconSub))
+					|| (m.iconBase && timersByIconBase.get(m.iconBase))
+					|| null;
+				if (byIcon && byIcon.length) {
+					for (let j = 0; j < byIcon.length; j++) combined.push(byIcon[j]);
+				}
 			}
+		}
+		pushByNameList(pinnedAllNames);
+		pushByNameList(pinnedHeroNames);
+		if (hasNativePinned) {
+			nativeTimersByName.forEach((list, nKey) => {
+				let allowed = false;
+				for (let j = 0; j < list.length; j++) {
+					if (isNativePinAllowed(list[j].type)) {
+						allowed = true;
+						combined.push(list[j]);
+					}
+				}
+				if (allowed) {
+					const byName = timersByName.get(nKey);
+					if (byName && byName.length) {
+						for (let j = 0; j < byName.length; j++) combined.push(byName[j]);
+					}
+				}
+			});
 		}
 		if (!combined.length) return [];
 
 		const bestByName = new Map();
-		const MAX_STALE_MS = 24 * 3600 * 1000;
 		for (let i = 0; i < combined.length; i++) {
 			const t = combined[i];
-			if (!isTypeAllowed(t.type)) continue;
-			if (now - t.maxMs > MAX_STALE_MS) continue;
 			const nameKey = normMapKey(t.name);
 			if (!nameKey) continue;
+			const isPinned = pinnedAllSet.has(nameKey) || pinnedHeroSet.has(nameKey);
+			if (!isPinned && !isTypeAllowed(t.type)) continue;
+			const maxExpiredMs = isHeroType(t.type)
+				? (cfg.keepExpiredHeroes ? MAX_STALE_MS : EXPIRED_DEFAULT_GRACE_MS)
+				: MAX_STALE_MS;
+			if (now - t.maxMs > maxExpiredMs) continue;
 			const prev = bestByName.get(nameKey);
 			if (!prev) {
 				bestByName.set(nameKey, t);
@@ -20157,29 +20756,93 @@
 	}
 
 	function describeTimer(t, now) {
-		const lvlTag = t.lvl ? ` (${t.lvl}${t.prof})` : '';
+		const dispName = getDisplayName(t.name);
 		const hasOpenEntrance = Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now;
 		if (t.isPending || hasOpenEntrance) {
 			const hereKey = normMapKey(getCurrentMapName());
 			const locKey = normMapKey(t.location);
 			if (t.location && locKey && locKey !== hereKey) {
-				return { cls: 'rp-map-ll-found', label: `${t.name}${lvlTag}: stoi na ${t.location}` };
+				return { cls: 'rp-map-ll-found', label: `${dispName}: stoi na ${t.location}` };
 			}
 			const left = hasOpenEntrance ? ` (${formatTime((t.entranceClosesMs - now) / 1000)})` : '';
-			return { cls: 'rp-map-ll-found', label: `${t.name}${lvlTag}: STOI${left}` };
+			return { cls: 'rp-map-ll-found', label: `${dispName}: STOI${left}` };
 		}
 		if (now < t.minMs) {
 			const isE2 = t.type === 'ELITE2' || t.type === 'E2';
 			const targetMs = (isE2 && cfg.e2CountdownMode === 'max') ? t.maxMs : t.minMs;
-			return { cls: 'rp-map-ll-wait', label: `${t.name}${lvlTag}: ${formatTime((targetMs - now) / 1000)}` };
+			return { cls: 'rp-map-ll-wait', label: `${dispName}: ${formatTime((targetMs - now) / 1000)}` };
 		}
 		if (now <= t.maxMs) {
 			const pct = t.maxMs > t.minMs
 				? Math.max(0, Math.min(100, Math.round(((now - t.minMs) / (t.maxMs - t.minMs)) * 100)))
 				: 0;
-			return { cls: 'rp-map-ll-window', label: `${t.name}${lvlTag}: ${formatTime((t.maxMs - now) / 1000)} (${pct}%)` };
+			return { cls: 'rp-map-ll-window', label: `${dispName}: ${formatTime((t.maxMs - now) / 1000)} (${pct}%)` };
 		}
-		return { cls: 'rp-map-ll-expired', label: `${t.name}${lvlTag}: -${formatTime((now - t.maxMs) / 1000)}` };
+		return { cls: 'rp-map-ll-expired', label: `${dispName}: -${formatTime((now - t.maxMs) / 1000)}` };
+	}
+
+	function findRelogCharForTimer(t) {
+		if (!t) return null;
+		const world = getWorld();
+		const list = W.Engine?.characterList?.getList?.();
+		if (!world || !Array.isArray(list) || !list.length) return null;
+		const currentId = W.Engine?.hero?.d?.id != null ? String(W.Engine.hero.d.id) : '';
+		const worldChars = list.filter(c => c && String(c.world || '').toLowerCase() === world);
+		if (!worldChars.length) return null;
+
+		const nameKey = normMapKey(t.name);
+		const nickHint = String(t.charNick || (nameKey ? nativeCharByBossName.get(nameKey) : '') || '').trim().toLowerCase();
+		if (nickHint) {
+			for (let i = 0; i < worldChars.length; i++) {
+				const c = worldChars[i];
+				if (String(c.nick || '').trim().toLowerCase() === nickHint) {
+					return { id: c.id, nick: c.nick, lvl: c.lvl, prof: shortProf(c.prof), isCurrent: String(c.id) === currentId };
+				}
+			}
+		}
+
+		const lastMaps = loadLastMapByCharCached(false);
+		const locKey = normMapKey(t.location);
+		for (let i = 0; i < worldChars.length; i++) {
+			const c = worldChars[i];
+			const savedMap = lastMaps[`${world}::${c.id}`];
+			if (!savedMap) continue;
+			const mKey = normMapKey(savedMap);
+			if (!mKey) continue;
+			let match = Boolean(locKey && mKey === locKey);
+			if (!match && nameKey) {
+				const baseArr = BASE_HERO_MAPS[mKey];
+				const customArr = customHeroMaps.get(mKey);
+				if ((Array.isArray(baseArr) && baseArr.includes(nameKey)) || (Array.isArray(customArr) && customArr.includes(nameKey))) {
+					match = true;
+				}
+			}
+			if (match) {
+				return { id: c.id, nick: c.nick, lvl: c.lvl, prof: shortProf(c.prof), isCurrent: String(c.id) === currentId };
+			}
+		}
+		return null;
+	}
+
+	function relogToTimerChar(t) {
+		const target = findRelogCharForTimer(t);
+		if (!target) {
+			if (typeof W.message === 'function') W.message('Nie znaleziono postaci dla tego timera.');
+			return;
+		}
+		if (target.isCurrent) {
+			if (typeof W.message === 'function') W.message('Jesteś już na tej postaci.');
+			return;
+		}
+		const E = W.Engine;
+		if (!E) return;
+		if (!E.changePlayer && typeof E.interface?.initChangePlayer === 'function') {
+			E.interface.initChangePlayer();
+			E.changePlayer?.closePanel?.();
+		}
+		if (typeof E.changePlayer?.changePlayer === 'function') {
+			E.changePlayer.changePlayer(target.id);
+		}
 	}
 
 	function ensureHudBar() {
@@ -20188,6 +20851,27 @@
 		if (!hud) return null;
 		hudBarEl = document.createElement('div');
 		hudBarEl.className = 'rp-map-ll-bar';
+		hudBarEl.addEventListener('dblclick', (e) => {
+			if (!cfg.enabled || !cfg.dblClickRelog) return;
+			const line = e.target && typeof e.target.closest === 'function'
+				? e.target.closest('.rp-map-ll-bar-line')
+				: null;
+			if (!line || !line.__rpTimer) return;
+			e.preventDefault();
+			e.stopPropagation();
+			relogToTimerChar(line.__rpTimer);
+		});
+		const toggle = document.createElement('div');
+		toggle.className = 'rp-map-ll-toggle';
+		toggle.addEventListener('click', (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			cfg.collapsed = !cfg.collapsed;
+			saveCfg();
+			refreshNow();
+		});
+		hudBarEl.appendChild(toggle);
+		hudBarEl.__rpToggle = toggle;
 		hud.appendChild(hudBarEl);
 		return hudBarEl;
 	}
@@ -20197,20 +20881,34 @@
 	}
 
 	function setLineTip(el, t, now) {
+		const dispName = getDisplayName(t.name);
 		const lvlTag = t.lvl ? ` (${t.lvl}${t.prof})` : '';
 		const hasOpenEntrance = Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now;
 		const statusStr = (t.isPending || hasOpenEntrance)
 			? (t.location ? `stoi na ${t.location}` : 'STOI')
 			: '';
-		const tipSig = `${t.name}|${lvlTag}|${t.minMs}|${t.maxMs}|${statusStr}`;
+		const target = cfg.dblClickRelog ? findRelogCharForTimer(t) : null;
+		const relogId = (target && !target.isCurrent) ? String(target.id) : '';
+		const tipSig = `${t.name}|${dispName}|${lvlTag}|${t.minMs}|${t.maxMs}|${statusStr}|${relogId}`;
 		if (el.__rpTipSig === tipSig) return;
 		el.__rpTipSig = tipSig;
 		const minStr = formatDateTime(t.minMs);
 		const maxStr = formatDateTime(t.maxMs);
-		const html = `<b>${escapeTipHtml(t.name)}</b>${escapeTipHtml(lvlTag)}`
+		const charTag = (target && target.lvl) ? ` (${target.lvl}${target.prof || ''})` : '';
+		const relogHtml = (target && !target.isCurrent)
+			? `<br><span style="color:#93c5fd;">Przeloguj na ${escapeTipHtml(target.nick)}${escapeTipHtml(charTag)}</span>`
+			: '';
+		const relogTxt = (target && !target.isCurrent)
+			? `\nPrzeloguj na ${target.nick}${charTag}`
+			: '';
+		const headerHtml = dispName !== t.name
+			? `<b>${escapeTipHtml(dispName)}</b> <span style="color:#9e9b97;">(${escapeTipHtml(t.name)})</span>`
+			: `<b>${escapeTipHtml(t.name)}</b>`;
+		const html = `${headerHtml}${escapeTipHtml(lvlTag)}`
 			+ (statusStr ? `<br><span style="color:#34d399;font-weight:700;">${escapeTipHtml(statusStr)}</span>` : '')
 			+ `<br><span style="color:#b8b8b8;">Min:</span> ${escapeTipHtml(minStr)}`
-			+ `<br><span style="color:#b8b8b8;">Max:</span> ${escapeTipHtml(maxStr)}`;
+			+ `<br><span style="color:#b8b8b8;">Max:</span> ${escapeTipHtml(maxStr)}`
+			+ relogHtml;
 		if (W.$ && typeof W.$(el).tip === 'function') {
 			try {
 				W.$(el).tip(html);
@@ -20218,7 +20916,8 @@
 				return;
 			} catch (_) {}
 		}
-		el.title = `${t.name}${lvlTag}${statusStr ? ` — ${statusStr}` : ''}\nMin: ${minStr}\nMax: ${maxStr}`;
+		const headerTxt = dispName !== t.name ? `${dispName} (${t.name})` : t.name;
+		el.title = `${headerTxt}${lvlTag}${statusStr ? ` — ${statusStr}` : ''}\nMin: ${minStr}\nMax: ${maxStr}${relogTxt}`;
 	}
 
 	function updateHudBar(matches, now) {
@@ -20228,11 +20927,49 @@
 		}
 		const bar = ensureHudBar();
 		if (!bar) return false;
-		bar.className = 'rp-map-ll-bar visible';
 		bar.removeAttribute('title');
-		const slice = matches.slice(0, 4);
 		if (!Array.isArray(bar.__rpLines)) bar.__rpLines = [];
 		const lines = bar.__rpLines;
+		const toggle = bar.__rpToggle;
+
+		if (cfg.collapsed) {
+			bar.className = 'rp-map-ll-bar visible collapsed';
+			let hasFound = false;
+			let hasWindow = false;
+			for (let i = 0; i < matches.length; i++) {
+				const t = matches[i];
+				const hasOpenEntrance = Number.isFinite(t.entranceClosesMs) && t.entranceClosesMs > now;
+				if (t.isPending || hasOpenEntrance) {
+					hasFound = true;
+					break;
+				}
+				if (now >= t.minMs && now <= t.maxMs) hasWindow = true;
+			}
+			if (toggle) {
+				const statusCls = hasFound ? ' rp-map-ll-found' : (hasWindow ? ' rp-map-ll-window' : '');
+				const tCls = `rp-map-ll-toggle${statusCls}`;
+				if (toggle.className !== tCls) toggle.className = tCls;
+				const tTxt = `Timery (${matches.length}) ▾`;
+				if (toggle.textContent !== tTxt) toggle.textContent = tTxt;
+				if (toggle.title !== 'Rozwiń listę timerów') toggle.title = 'Rozwiń listę timerów';
+			}
+			for (let i = 0; i < lines.length; i++) {
+				if (lines[i].style.display !== 'none') lines[i].style.display = 'none';
+			}
+			if (bar.__rpMore && bar.__rpMore.style.display !== 'none') {
+				bar.__rpMore.style.display = 'none';
+			}
+			return false;
+		}
+
+		bar.className = 'rp-map-ll-bar visible';
+		if (toggle) {
+			if (toggle.className !== 'rp-map-ll-toggle') toggle.className = 'rp-map-ll-toggle';
+			const tTxt = `▴ Zwiń (${matches.length})`;
+			if (toggle.textContent !== tTxt) toggle.textContent = tTxt;
+			if (toggle.title !== 'Zwiń listę timerów') toggle.title = 'Zwiń listę timerów';
+		}
+		const slice = matches.slice(0, 8);
 		while (lines.length < slice.length) {
 			const line = document.createElement('div');
 			bar.appendChild(line);
@@ -20243,13 +20980,17 @@
 			if (i < slice.length) {
 				const t = slice[i];
 				const info = describeTimer(t, now);
-				const cls = `rp-map-ll-bar-line ${info.cls}`;
+				const relogTarget = cfg.dblClickRelog ? findRelogCharForTimer(t) : null;
+				const relogCls = (relogTarget && !relogTarget.isCurrent) ? ' rp-reloggable' : '';
+				const cls = `rp-map-ll-bar-line ${info.cls}${relogCls}`;
+				line.__rpTimer = t;
 				if (line.className !== cls) line.className = cls;
 				if (line.textContent !== info.label) line.textContent = info.label;
 				if (line.style.display !== '') line.style.display = '';
 				setLineTip(line, t, now);
-			} else if (line.style.display !== 'none') {
-				line.style.display = 'none';
+			} else {
+				line.__rpTimer = null;
+				if (line.style.display !== 'none') line.style.display = 'none';
 			}
 		}
 		if (matches.length > slice.length) {
@@ -20266,6 +21007,7 @@
 		} else if (bar.__rpMore && bar.__rpMore.style.display !== 'none') {
 			bar.__rpMore.style.display = 'none';
 		}
+		if (toggle && bar.lastChild !== toggle) bar.appendChild(toggle);
 		return true;
 	}
 
@@ -20319,6 +21061,7 @@
 			return;
 		}
 		if (document.hidden) return;
+		if (cfg.readNativeTimer && scanNativeTimerWindow(false)) rebuildIndex();
 		const now = Date.now();
 		const matches = getMatchingTimersForCurrentMap(now);
 		const barActive = updateHudBar(matches, now);
@@ -20345,16 +21088,25 @@
 			clearTipBox();
 			return;
 		}
+		rebuildPinnedLists(false);
+		if (cfg.readNativeTimer && scanNativeTimerWindow(false)) rebuildIndex();
 		injectStyles();
 		initBridge();
 		tick();
-		if (getMatchingTimersForCurrentMap(Date.now()).length > 0) ensureTick();
+		const needBarTick = cfg.showHudBar && !cfg.collapsed;
+		if ((needBarTick || tipHovered) && getMatchingTimersForCurrentMap(Date.now()).length > 0) {
+			ensureTick();
+		} else {
+			stopTick();
+		}
 	}
 
 	function attachApi(api) {
 		if (llSubscribed || !api || api.apiVersion !== 2) return;
 		llSubscribed = true;
 		const world = getWorld();
+		if (world && world !== cachedHeroesWorld) loadCachedHeroes();
+		if (world && world !== nativeCacheWorld) loadNativeCaches();
 
 		if (world && typeof api.getTimers === 'function') {
 			try {
@@ -20367,8 +21119,8 @@
 						if (!timersByGuild.has(gid)) timersByGuild.set(gid, []);
 						timersByGuild.get(gid).push(t);
 					}
-					rebuildIndex();
 				}
+				rebuildIndex();
 			} catch (_) {}
 		}
 
@@ -20479,6 +21231,7 @@
 	}
 
 	function renderSettingsPane(container) {
+		injectStyles();
 		container.innerHTML = '';
 
 		const hdrMain = document.createElement('div');
@@ -20509,7 +21262,81 @@
 
 		addCheck('enabled', 'Włącz timer przy mapie (z window.lootlogGameClientApi)');
 		addCheck('showHudBar', 'Pokazuj pasek z najbliższym timerem pod górną belką mapy');
+		addCheck('collapsed', 'Zwiń listę timerów pod mapą (oszczędza CPU i nie zasłania ekranu)');
 		addCheck('showMapTip', 'Pokazuj listę timerów w dymku po najechaniu na nazwę mapy');
+
+		const nativeRow = document.createElement('label');
+		nativeRow.className = 'rp-check-row';
+		const nativeCb = document.createElement('input');
+		nativeCb.type = 'checkbox';
+		nativeCb.checked = Boolean(cfg.readNativeTimer);
+		nativeCb.addEventListener('change', () => {
+			cfg.readNativeTimer = nativeCb.checked;
+			saveCfg();
+			if (cfg.readNativeTimer) {
+				loadNativeCaches();
+				scanNativeTimerWindow(true);
+			}
+			rebuildIndex();
+			refreshNow();
+		});
+		const nativeSpan = document.createElement('span');
+		nativeSpan.textContent = 'Zczytuj i przypinaj timery z natywnego minutnika gry (także bez Lootloga)';
+		nativeRow.appendChild(nativeCb);
+		nativeRow.appendChild(nativeSpan);
+		card.appendChild(nativeRow);
+
+		const pinTypesRow = document.createElement('div');
+		pinTypesRow.style.display = 'flex';
+		pinTypesRow.style.flexWrap = 'wrap';
+		pinTypesRow.style.alignItems = 'center';
+		pinTypesRow.style.gap = '10px';
+		pinTypesRow.style.paddingLeft = '18px';
+		pinTypesRow.style.margin = '2px 0 6px 0';
+		pinTypesRow.style.fontSize = '11px';
+		pinTypesRow.style.color = '#ccc';
+
+		const pinLbl = document.createElement('span');
+		pinLbl.textContent = 'Przypinaj z minutnika:';
+		pinTypesRow.appendChild(pinLbl);
+
+		const pinCbs = [];
+		const addPinType = (key, labelText) => {
+			const lbl = document.createElement('label');
+			lbl.style.display = 'inline-flex';
+			lbl.style.alignItems = 'center';
+			lbl.style.gap = '4px';
+			lbl.style.cursor = 'pointer';
+			const cb = document.createElement('input');
+			cb.type = 'checkbox';
+			cb.checked = Boolean(cfg[key]);
+			cb.addEventListener('change', () => {
+				cfg[key] = cb.checked;
+				saveCfg();
+				refreshNow();
+			});
+			const sp = document.createElement('span');
+			sp.textContent = labelText;
+			lbl.appendChild(cb);
+			lbl.appendChild(sp);
+			pinTypesRow.appendChild(lbl);
+			pinCbs.push(cb);
+		};
+		addPinType('pinNativeElite', 'Elity');
+		addPinType('pinNativeElite2', 'E2');
+		addPinType('pinNativeHero', 'Herosi');
+		addPinType('pinNativeTitan', 'Tytani');
+
+		const syncPinTypesState = () => {
+			const active = Boolean(cfg.readNativeTimer);
+			pinTypesRow.style.opacity = active ? '1' : '0.45';
+			for (let i = 0; i < pinCbs.length; i++) pinCbs[i].disabled = !active;
+		};
+		syncPinTypesState();
+		nativeCb.addEventListener('change', syncPinTypesState);
+		card.appendChild(pinTypesRow);
+
+		addCheck('dblClickRelog', 'Dwuklik na timerze przelogowuje na postać (z minutnika / ostatniej mapy)');
 		container.appendChild(card);
 
 		const hdrTypes = document.createElement('div');
@@ -20536,10 +21363,28 @@
 			row.appendChild(span);
 			cardTypes.appendChild(row);
 		};
+		addTypeCheck('showElite', 'Elity (E)');
 		addTypeCheck('showElite2', 'Elity II (E2)');
 		addTypeCheck('showTitan', 'Tytani');
 		addTypeCheck('showColossus', 'Kolosy');
 		addTypeCheck('showHero', 'Herosi');
+
+		const keepRow = document.createElement('label');
+		keepRow.className = 'rp-check-row';
+		const keepCb = document.createElement('input');
+		keepCb.type = 'checkbox';
+		keepCb.checked = Boolean(cfg.keepExpiredHeroes);
+		keepCb.addEventListener('change', () => {
+			cfg.keepExpiredHeroes = keepCb.checked;
+			saveCfg();
+			rebuildIndex();
+			refreshNow();
+		});
+		const keepSpan = document.createElement('span');
+		keepSpan.textContent = 'Zostaw herosów po wymaxowaniu (do 24h, nawet jeśli znikną z LL)';
+		keepRow.appendChild(keepCb);
+		keepRow.appendChild(keepSpan);
+		cardTypes.appendChild(keepRow);
 		const modeRow = document.createElement('div');
 		modeRow.className = 'rp-row';
 		modeRow.style.marginTop = '6px';
@@ -20562,6 +21407,252 @@
 		modeRow.appendChild(modeSel);
 		cardTypes.appendChild(modeRow);
 		container.appendChild(cardTypes);
+
+		const hdrPinned = document.createElement('div');
+		hdrPinned.className = 'opt-header interface-element-header-3';
+		hdrPinned.textContent = 'Przypięte timery (zawsze widoczne)';
+		container.appendChild(hdrPinned);
+
+		const cardPinned = document.createElement('div');
+		cardPinned.className = 'rp-card';
+
+		const pinnedHint = document.createElement('div');
+		pinnedHint.style.fontSize = '11px';
+		pinnedHint.style.color = '#9e9b97';
+		pinnedHint.style.marginBottom = '6px';
+		pinnedHint.textContent = 'Wpisz nazwy bossów (po jednej w linii lub po przecinku), aby ich timery były widoczne cały czas na każdej mapie.';
+		cardPinned.appendChild(pinnedHint);
+
+		const styleTextarea = (el) => {
+			el.rows = 2;
+			el.style.width = '100%';
+			el.style.background = '#14100d';
+			el.style.color = '#f0e6d6';
+			el.style.border = '1px solid #524437';
+			el.style.borderRadius = '3px';
+			el.style.padding = '5px 7px';
+			el.style.fontSize = '11px';
+			el.style.resize = 'vertical';
+		};
+
+		const lblAll = document.createElement('div');
+		lblAll.style.fontSize = '11px';
+		lblAll.style.color = '#ddd';
+		lblAll.style.marginBottom = '3px';
+		lblAll.textContent = 'Na wszystkich postaciach (ten świat):';
+		cardPinned.appendChild(lblAll);
+
+		const taAll = document.createElement('textarea');
+		styleTextarea(taAll);
+		taAll.placeholder = 'Tanroth, Barbatos Smoczy Strażnik';
+		taAll.value = String(cfg.pinnedAllText || '');
+		taAll.style.marginBottom = '7px';
+		taAll.addEventListener('change', () => {
+			cfg.pinnedAllText = taAll.value;
+			saveCfg();
+			rebuildPinnedLists(true);
+			refreshNow();
+		});
+		cardPinned.appendChild(taAll);
+
+		const heroKey = getHeroKey();
+		const heroName = getHeroDisplayName();
+		const heroLabelSuffix = heroName ? heroName : (heroKey ? `ID ${heroKey}` : 'brak danych postaci');
+
+		const lblHero = document.createElement('div');
+		lblHero.style.fontSize = '11px';
+		lblHero.style.color = '#ddd';
+		lblHero.style.marginBottom = '3px';
+		lblHero.textContent = `Tylko na tej postaci (${heroLabelSuffix}):`;
+		cardPinned.appendChild(lblHero);
+
+		const taHero = document.createElement('textarea');
+		styleTextarea(taHero);
+		taHero.placeholder = 'Młody Smok, Opętany Paladyn';
+		taHero.value = heroKey && cfg.pinnedByHero && typeof cfg.pinnedByHero === 'object'
+			? String(cfg.pinnedByHero[heroKey] || '')
+			: '';
+		if (!heroKey) taHero.disabled = true;
+		taHero.addEventListener('change', () => {
+			const hk = getHeroKey();
+			if (!hk) return;
+			if (!cfg.pinnedByHero || typeof cfg.pinnedByHero !== 'object') cfg.pinnedByHero = {};
+			const val = taHero.value.trim();
+			if (val) cfg.pinnedByHero[hk] = taHero.value;
+			else delete cfg.pinnedByHero[hk];
+			saveCfg();
+			rebuildPinnedLists(true);
+			refreshNow();
+		});
+		cardPinned.appendChild(taHero);
+		container.appendChild(cardPinned);
+
+		const hdrAliases = document.createElement('div');
+		hdrAliases.className = 'opt-header interface-element-header-3';
+		hdrAliases.textContent = 'Własne nazwy bossów (aliasy)';
+		container.appendChild(hdrAliases);
+
+		const cardAliases = document.createElement('div');
+		cardAliases.className = 'rp-card';
+
+		const aliasHint = document.createElement('div');
+		aliasHint.style.fontSize = '11px';
+		aliasHint.style.color = '#9e9b97';
+		aliasHint.style.marginBottom = '6px';
+		aliasHint.textContent = 'Kliknij pole obok aktywnego bossa i wpisz własną krótką nazwę (np. 215 zamiast Hypothermia). Puste pole przywraca oryginalną nazwę.';
+		cardAliases.appendChild(aliasHint);
+
+		const searchAliasInp = document.createElement('input');
+		searchAliasInp.type = 'search';
+		searchAliasInp.className = 'rp-map-ll-alias-search';
+		searchAliasInp.placeholder = 'Szukaj bossa lub aliasu...';
+		cardAliases.appendChild(searchAliasInp);
+
+		const knownBosses = new Map();
+		const addKnown = (k, rawName) => {
+			if (!k) return;
+			const clean = String(rawName || '').trim() || k;
+			if (!knownBosses.has(k)) knownBosses.set(k, clean);
+		};
+		timersByName.forEach((list, k) => {
+			if (Array.isArray(list) && list.length && list[0]?.name) addKnown(k, list[0].name);
+		});
+		nativeTimersByName.forEach((list, k) => {
+			if (Array.isArray(list) && list.length && list[0]?.name) addKnown(k, list[0].name);
+		});
+		cachedHeroesByName.forEach((e, k) => {
+			if (e?.name) addKnown(k, e.name);
+		});
+		if (cfg.customNames && typeof cfg.customNames === 'object') {
+			Object.keys(cfg.customNames).forEach((k) => {
+				if (cfg.customNames[k]) addKnown(k, k);
+			});
+		}
+
+		const aliasListWrap = document.createElement('div');
+		aliasListWrap.className = 'rp-map-ll-alias-list';
+
+		const styleSmallInput = (inp) => {
+			inp.style.background = '#14100d';
+			inp.style.color = '#f0e6d6';
+			inp.style.border = '1px solid #524437';
+			inp.style.borderRadius = '3px';
+			inp.style.padding = '3px 6px';
+			inp.style.fontSize = '11px';
+		};
+
+		if (knownBosses.size === 0) {
+			searchAliasInp.style.display = 'none';
+			const emptyMsg = document.createElement('div');
+			emptyMsg.style.fontSize = '11px';
+			emptyMsg.style.color = '#7f7a73';
+			emptyMsg.textContent = 'Brak aktywnych timerów — pojawią się tutaj automatycznie, gdy będą na liście.';
+			aliasListWrap.appendChild(emptyMsg);
+		} else {
+			const sortedEntries = Array.from(knownBosses.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+			const frag = document.createDocumentFragment();
+			for (let i = 0; i < sortedEntries.length; i++) {
+				const [bKey, bOrig] = sortedEntries[i];
+				const aliasVal = (cfg.customNames && cfg.customNames[bKey]) ? String(cfg.customNames[bKey]) : '';
+				const row = document.createElement('div');
+				row.className = 'rp-map-ll-alias-row';
+				row.dataset.searchKey = aliasVal ? `${bKey} ${normMapKey(aliasVal)}` : bKey;
+
+				const lbl = document.createElement('span');
+				lbl.className = 'rp-map-ll-alias-name';
+				lbl.textContent = bOrig;
+				lbl.title = bOrig;
+
+				const inp = document.createElement('input');
+				inp.type = 'text';
+				inp.className = 'rp-map-ll-alias-inp';
+				inp.placeholder = 'np. 215';
+				inp.value = aliasVal;
+				inp.dataset.bossKey = bKey;
+
+				row.appendChild(lbl);
+				row.appendChild(inp);
+				frag.appendChild(row);
+			}
+			aliasListWrap.appendChild(frag);
+
+			aliasListWrap.addEventListener('change', (e) => {
+				const inp = e.target;
+				const bKey = inp?.dataset?.bossKey;
+				if (!bKey) return;
+				if (!cfg.customNames || typeof cfg.customNames !== 'object') cfg.customNames = {};
+				const val = inp.value.trim();
+				if (val) cfg.customNames[bKey] = val;
+				else delete cfg.customNames[bKey];
+				const row = inp.parentElement;
+				if (row) row.dataset.searchKey = val ? `${bKey} ${normMapKey(val)}` : bKey;
+				saveCfg();
+				refreshNow();
+			});
+
+			aliasListWrap.addEventListener('keydown', (e) => {
+				if (e.key === 'Enter' && e.target?.dataset?.bossKey) e.target.blur();
+			});
+
+			searchAliasInp.addEventListener('input', () => {
+				const q = normMapKey(searchAliasInp.value);
+				const rows = aliasListWrap.children;
+				for (let i = 0; i < rows.length; i++) {
+					const r = rows[i];
+					const sk = r.dataset.searchKey;
+					if (!sk) continue;
+					const show = !q || sk.includes(q);
+					if ((r.style.display === 'none') === show) {
+						r.style.display = show ? '' : 'none';
+					}
+				}
+			});
+		}
+		cardAliases.appendChild(aliasListWrap);
+
+		const addAliasRow = document.createElement('div');
+		addAliasRow.style.display = 'flex';
+		addAliasRow.style.alignItems = 'center';
+		addAliasRow.style.gap = '6px';
+		addAliasRow.style.paddingTop = '6px';
+		addAliasRow.style.borderTop = '1px solid rgba(255,255,255,0.08)';
+
+		const inpOrig = document.createElement('input');
+		inpOrig.type = 'text';
+		styleSmallInput(inpOrig);
+		inpOrig.style.flex = '1';
+		inpOrig.style.minWidth = '0';
+		inpOrig.placeholder = 'Oryginalna nazwa';
+
+		const inpAlias = document.createElement('input');
+		inpAlias.type = 'text';
+		styleSmallInput(inpAlias);
+		inpAlias.style.width = '90px';
+		inpAlias.placeholder = 'Alias (np. 215)';
+
+		const btnAddAlias = document.createElement('button');
+		btnAddAlias.type = 'button';
+		btnAddAlias.className = 'rp-btn';
+		btnAddAlias.textContent = 'Dodaj';
+		btnAddAlias.style.padding = '3px 8px';
+		btnAddAlias.style.fontSize = '11px';
+		btnAddAlias.addEventListener('click', () => {
+			const k = normMapKey(inpOrig.value);
+			const val = inpAlias.value.trim();
+			if (!k) return;
+			if (!cfg.customNames || typeof cfg.customNames !== 'object') cfg.customNames = {};
+			if (val) cfg.customNames[k] = val;
+			else delete cfg.customNames[k];
+			saveCfg();
+			refreshNow();
+			renderSettingsPane(container);
+		});
+
+		addAliasRow.appendChild(inpOrig);
+		addAliasRow.appendChild(inpAlias);
+		addAliasRow.appendChild(btnAddAlias);
+		cardAliases.appendChild(addAliasRow);
+		container.appendChild(cardAliases);
 
 		const hdrCustom = document.createElement('div');
 		hdrCustom.className = 'opt-header interface-element-header-3';
@@ -20605,6 +21696,13 @@
 		const eng = W.Engine;
 		if (!eng || !eng.allInit) return;
 		clearInterval(bootTimer);
+		rebuildPinnedLists(true);
+		loadCachedHeroes();
+		if (cfg.readNativeTimer) {
+			loadNativeCaches();
+			scanNativeTimerWindow(true);
+		}
+		rebuildIndex();
 		injectStyles();
 		installHooks();
 		if (cfg.enabled) refreshNow();
