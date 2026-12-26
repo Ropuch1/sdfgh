@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.175
+// @version      1.9.176
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.175';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.176';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.175 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.176 aktywny.');
 
     // Wspólny hub obserwacji DOM: 1 współdzielony MutationObserver na document.body zamiast wielu osobnych
     (function initDomHub() {
@@ -10266,38 +10266,86 @@
         applyRelogE2Outline(avatar, matchedE2[0] || null, Date.now(), cfgObj);
     }
 
-    function getTopbarRelogXBounds() {
-        const content = document.querySelector('.top.positioner .content');
-        const hud = content?.querySelector('.hud-container');
-        if (content && hud) {
-            const contentRect = content.getBoundingClientRect();
+    function getTopbarRelogAnchor(content, bar) {
+        if (!content) return null;
+        const contentRect = content.getBoundingClientRect();
+        if (!contentRect.width) return null;
+        const zoom = Number(W.Engine?.zoomFactor) || (content.offsetWidth ? contentRect.width / content.offsetWidth : 1) || 1;
+        const contentWidth = content.offsetWidth || (contentRect.width / zoom);
+        const contentHeight = content.offsetHeight || (contentRect.height / zoom);
+        const barWidth = (bar?.offsetWidth) || document.querySelector('.rp-topbar-relog')?.offsetWidth || 100;
+        const barHeight = (bar?.offsetHeight) || document.querySelector('.rp-topbar-relog')?.offsetHeight || 26;
+
+        const hud = content.querySelector('.hud-container');
+        if (hud) {
+            const hudCs = getComputedStyle(hud);
             const hudRect = hud.getBoundingClientRect();
-            if (contentRect.width && hudRect.width) {
-                const zoom = Number(W.Engine?.zoomFactor) || (content.offsetWidth ? contentRect.width / content.offsetWidth : 1) || 1;
-                const baseLeft = (hudRect.right - contentRect.left) / zoom + 10;
-                const contentWidth = content.offsetWidth || (contentRect.width / zoom);
-                const barWidth = document.querySelector('.rp-topbar-relog')?.offsetWidth || 100;
+            const hudVisible = hudCs.display !== 'none'
+                && hudCs.visibility !== 'hidden'
+                && hudRect.width > 40
+                && hudRect.height > 10
+                && hudRect.top < contentRect.bottom + 40
+                && hudRect.right < contentRect.right - 60
+                && hudRect.left > contentRect.left + 60;
+            if (hudVisible) {
                 return {
-                    minX: -Math.round(baseLeft),
-                    maxX: Math.max(200, Math.round(contentWidth - baseLeft - barWidth))
+                    baseLeft: (hudRect.right - contentRect.left) / zoom + 10,
+                    baseTop: DEFAULT_TOPBAR_TOP,
+                    contentWidth,
+                    barWidth
                 };
             }
+        }
+
+        let safeMin = 8;
+        let safeMax = Math.max(8, contentWidth - 8);
+        const topLeftBar = content.querySelector('.main-buttons-container.top-left');
+        if (topLeftBar) {
+            const csL = getComputedStyle(topLeftBar);
+            const rL = topLeftBar.getBoundingClientRect();
+            if (csL.display !== 'none' && csL.visibility !== 'hidden' && rL.width > 0) {
+                safeMin = Math.max(safeMin, (rL.right - contentRect.left) / zoom + 8);
+            }
+        }
+        const topRightBar = content.querySelector('.main-buttons-container.top-right');
+        if (topRightBar) {
+            const csR = getComputedStyle(topRightBar);
+            const rR = topRightBar.getBoundingClientRect();
+            if (csR.display !== 'none' && csR.visibility !== 'hidden' && rR.width > 0) {
+                safeMax = Math.min(safeMax, (rR.left - contentRect.left) / zoom - 8);
+            }
+        }
+        const centered = Math.round((safeMin + safeMax - barWidth) / 2);
+        const baseLeft = Math.max(8, Math.min(Math.max(8, contentWidth - barWidth - 8), Math.max(safeMin, centered)));
+        const baseTop = (contentHeight > 0 && contentHeight <= 54)
+            ? Math.max(2, Math.round((contentHeight - barHeight) / 2))
+            : DEFAULT_TOPBAR_TOP;
+        return { baseLeft, baseTop, contentWidth, barWidth };
+    }
+
+    function getTopbarRelogXBounds() {
+        const content = document.querySelector('.top.positioner .content');
+        const anchor = getTopbarRelogAnchor(content, document.querySelector('.rp-topbar-relog'));
+        if (anchor) {
+            return {
+                minX: -Math.round(anchor.baseLeft),
+                maxX: Math.max(200, Math.round(anchor.contentWidth - anchor.baseLeft - anchor.barWidth))
+            };
         }
         return { minX: -1600, maxX: 1600 };
     }
 
     function positionTopbarRelog(bar) {
         const pos = loadTopbarRelogPos();
-        bar.style.top = `${DEFAULT_TOPBAR_TOP + pos.y}px`;
-        const content = bar.parentElement;
-        const hud = content?.querySelector('.hud-container');
-        if (!content || !hud) return;
-        const contentRect = content.getBoundingClientRect();
-        const hudRect = hud.getBoundingClientRect();
-        if (!contentRect.width || !hudRect.width) return;
-        const zoom = Number(W.Engine?.zoomFactor) || (content.offsetWidth ? contentRect.width / content.offsetWidth : 1) || 1;
-        const left = (hudRect.right - contentRect.left) / zoom + 10 + pos.x;
-        bar.style.left = `${Math.round(left)}px`;
+        const anchor = getTopbarRelogAnchor(bar?.parentElement, bar);
+        if (!anchor) {
+            bar.style.top = `${DEFAULT_TOPBAR_TOP + pos.y}px`;
+            return;
+        }
+        bar.style.top = `${anchor.baseTop + pos.y}px`;
+        const maxLeft = Math.max(0, anchor.contentWidth - Math.min(anchor.barWidth, 48));
+        const left = Math.max(0, Math.min(maxLeft, Math.round(anchor.baseLeft + pos.x)));
+        bar.style.left = `${left}px`;
     }
 
     function refreshTopbarRelog() {
@@ -20288,7 +20336,7 @@
 		const st = document.createElement('style');
 		st.id = 'rp-map-ll-timer-css';
 		st.textContent = `
-			.hud-container .rp-map-ll-bar {
+			.rp-map-ll-bar {
 				position: absolute;
 				top: 63px;
 				left: 50%;
@@ -20314,13 +20362,17 @@
 				cursor: default;
 				text-shadow: 0 1px 2px #000;
 			}
-			.hud-container .rp-map-ll-bar.visible {
+			.rp-map-ll-bar.rp-hud-fallback {
+				top: 100%;
+				z-index: 45;
+			}
+			.rp-map-ll-bar.visible {
 				display: inline-flex;
 			}
-			.hud-container .rp-map-ll-bar.collapsed {
+			.rp-map-ll-bar.collapsed {
 				padding: 1px 8px 2px 8px;
 			}
-			.hud-container .rp-map-ll-toggle {
+			.rp-map-ll-toggle {
 				display: inline-flex;
 				align-items: center;
 				gap: 4px;
@@ -20332,10 +20384,10 @@
 				user-select: none;
 				padding: 0 2px;
 			}
-			.hud-container .rp-map-ll-toggle:hover {
+			.rp-map-ll-toggle:hover {
 				color: #f5e6c8;
 			}
-			.hud-container .rp-map-ll-bar-line {
+			.rp-map-ll-bar-line {
 				max-width: 308px;
 				overflow: hidden;
 				text-overflow: ellipsis;
@@ -20364,10 +20416,10 @@
 				white-space: nowrap;
 				margin-bottom: 2px;
 			}
-			.hud-container .rp-map-ll-bar-line.rp-reloggable {
+			.rp-map-ll-bar-line.rp-reloggable {
 				cursor: pointer;
 			}
-			.hud-container .rp-map-ll-bar-line.rp-reloggable:hover {
+			.rp-map-ll-bar-line.rp-reloggable:hover {
 				text-decoration: underline;
 			}
 			.rp-map-ll-alias-search {
@@ -20845,12 +20897,31 @@
 		}
 	}
 
-	function ensureHudBar() {
-		if (hudBarEl && hudBarEl.isConnected) return hudBarEl;
+	function getHudBarHost() {
 		const hud = document.querySelector('.hud-container');
-		if (!hud) return null;
+		if (hud) {
+			const cs = getComputedStyle(hud);
+			const r = hud.getBoundingClientRect();
+			if (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0' && r.width > 40 && r.height > 10 && r.top < 120) {
+				return { host: hud, fallback: false };
+			}
+		}
+		const fallbackHost = document.querySelector('.top.positioner .content') || document.querySelector('.interface-layer') || document.body;
+		return fallbackHost ? { host: fallbackHost, fallback: true } : null;
+	}
+
+	function ensureHudBar() {
+		const target = getHudBarHost();
+		if (!target) return null;
+		if (hudBarEl && hudBarEl.isConnected) {
+			if (hudBarEl.parentElement !== target.host) target.host.appendChild(hudBarEl);
+			hudBarEl.__rpFallback = Boolean(target.fallback);
+			hudBarEl.classList.toggle('rp-hud-fallback', hudBarEl.__rpFallback);
+			return hudBarEl;
+		}
 		hudBarEl = document.createElement('div');
-		hudBarEl.className = 'rp-map-ll-bar';
+		hudBarEl.className = 'rp-map-ll-bar' + (target.fallback ? ' rp-hud-fallback' : '');
+		hudBarEl.__rpFallback = Boolean(target.fallback);
 		hudBarEl.addEventListener('dblclick', (e) => {
 			if (!cfg.enabled || !cfg.dblClickRelog) return;
 			const line = e.target && typeof e.target.closest === 'function'
@@ -20872,7 +20943,7 @@
 		});
 		hudBarEl.appendChild(toggle);
 		hudBarEl.__rpToggle = toggle;
-		hud.appendChild(hudBarEl);
+		target.host.appendChild(hudBarEl);
 		return hudBarEl;
 	}
 
@@ -20932,8 +21003,10 @@
 		const lines = bar.__rpLines;
 		const toggle = bar.__rpToggle;
 
+		const fbCls = bar.__rpFallback ? ' rp-hud-fallback' : '';
+
 		if (cfg.collapsed) {
-			bar.className = 'rp-map-ll-bar visible collapsed';
+			bar.className = 'rp-map-ll-bar visible collapsed' + fbCls;
 			let hasFound = false;
 			let hasWindow = false;
 			for (let i = 0; i < matches.length; i++) {
@@ -20962,7 +21035,7 @@
 			return false;
 		}
 
-		bar.className = 'rp-map-ll-bar visible';
+		bar.className = 'rp-map-ll-bar visible' + fbCls;
 		if (toggle) {
 			if (toggle.className !== 'rp-map-ll-toggle') toggle.className = 'rp-map-ll-toggle';
 			const tTxt = `▴ Zwiń (${matches.length})`;
