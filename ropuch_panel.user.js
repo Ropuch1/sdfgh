@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.160
+// @version      1.9.162
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,80 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.160';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.162';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.160 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.162 aktywny.');
+
+    // Wspólny hub obserwacji DOM: 1 współdzielony MutationObserver na document.body zamiast wielu osobnych
+    (function initDomHub() {
+        const subscribers = new Map();
+        let hubObserver = null;
+        let rafScheduled = false;
+
+        const isIgnoredHotTarget = (node) => {
+            const el = node && node.nodeType === 1 ? node : node?.parentElement;
+            if (!el || typeof el.closest !== 'function') return false;
+            return Boolean(el.closest('.new-chat-window, .chat-layer, .tips-layer, .battle-window, .battle-controller, .loot-window, .bags-navigation, .bottom-panel, .top-panel, #ll-chat-box'));
+        };
+
+        const flush = () => {
+            rafScheduled = false;
+            subscribers.forEach(sub => {
+                try {
+                    if (sub.isActive()) sub.onTick();
+                } catch (_) {}
+            });
+        };
+
+        const sync = () => {
+            if (W.__ROPUCH_ACCESS_BLOCKED__) {
+                if (hubObserver) { hubObserver.disconnect(); hubObserver = null; }
+                return;
+            }
+            let anyActive = false;
+            subscribers.forEach(sub => {
+                try {
+                    if (sub.isActive()) anyActive = true;
+                } catch (_) {}
+            });
+            const root = document.body || document.documentElement;
+            if (!anyActive || !root || typeof MutationObserver !== 'function') {
+                if (hubObserver) { hubObserver.disconnect(); hubObserver = null; }
+                return;
+            }
+            if (!hubObserver) {
+                hubObserver = new MutationObserver((mutations) => {
+                    if (rafScheduled) return;
+                    let relevant = false;
+                    for (let i = 0; i < mutations.length; i++) {
+                        const mut = mutations[i];
+                        const added = mut.addedNodes;
+                        if (!added || added.length === 0) continue;
+                        let hasElem = false;
+                        for (let j = 0; j < added.length; j++) {
+                            if (added[j].nodeType === 1) { hasElem = true; break; }
+                        }
+                        if (!hasElem) continue;
+                        if (isIgnoredHotTarget(mut.target)) continue;
+                        relevant = true;
+                        break;
+                    }
+                    if (!relevant) return;
+                    rafScheduled = true;
+                    requestAnimationFrame(flush);
+                });
+                hubObserver.observe(root, { childList: true, subtree: true });
+            }
+        };
+
+        W.__ROPUCH_DOM_HUB__ = {
+            register(id, sub) {
+                subscribers.set(id, sub);
+                sync();
+            },
+            sync
+        };
+    })();
 
     try {
         const __blkCached = JSON.parse(localStorage.getItem('rp_access_block_v1') || 'null');
@@ -2999,6 +3070,9 @@
         settings[key] = value;
         saveSettings();
         (SETTING_EFFECTS[key] || rebuildAllMirrors)();
+        if ((key === 'enabled' || key === 'dockWindowInTab') && value && typeof scheduleMainTick === 'function') {
+            scheduleMainTick(50);
+        }
     }
 
     function onSettingsChange(ev) {
@@ -3621,6 +3695,19 @@
     let lastAutoOpenAttempt = 0;
     let tickCount = 0;
     let fastPollTimer = null;
+    let mainTickTimer = null;
+
+    function scheduleMainTick(delayMs) {
+        if (mainTickTimer) {
+            clearTimeout(mainTickTimer);
+            mainTickTimer = null;
+        }
+        if (!settings.enabled && !settings.dockWindowInTab) return;
+        mainTickTimer = setTimeout(() => {
+            mainTickTimer = null;
+            tick();
+        }, delayMs);
+    }
 
     function onHeroRelog() {
         cachedLL = null;
@@ -3654,9 +3741,13 @@
     }
 
     function tick() {
-        if (document.hidden) return;
         if (!settings.enabled && !settings.dockWindowInTab) {
             if (llObserver) { llObserver.disconnect(); llObserver = null; observedEl = null; }
+            if (mainTickTimer) { clearTimeout(mainTickTimer); mainTickTimer = null; }
+            return;
+        }
+        if (document.hidden) {
+            scheduleMainTick(10000);
             return;
         }
         tickCount++;
@@ -3666,7 +3757,7 @@
         let llReady = false;
         try { llReady = setupLootlogObserver(); } catch (e) {}
 
-        if (chatReady && entries.size) {
+        if (chatReady && entries.size && tickCount % 5 === 0) {
             const targets = getTargetWrappers();
             const t = targets.CLAN || targets.GENERAL;
             if (t && !t.querySelector('.ll-mirrored-message')) {
@@ -3685,7 +3776,7 @@
         }
 
         if (chatReady && llReady && tickCount % 15 === 0) scheduleScan();
-        if (settings.dockWindowInTab && isLLTabActive) scheduleLayout();
+        scheduleMainTick(chatReady && llReady ? 10000 : 1500);
     }
 
     function init() {
@@ -3700,7 +3791,6 @@
             }
         }, { passive: true, capture: true });
         try { tick(); } catch (e) {}
-        setInterval(tick, 1000);
         startFastPolling();
     }
 
@@ -9870,10 +9960,18 @@
     }
 
     function refreshRelogE2Only() {
+        if (document.hidden) return;
+        const avatars = document.querySelectorAll('.rp-topbar-relog .rp-topbar-char, .relogger-window .relogger__one-character');
+        if (avatars.length === 0) {
+            if (relogE2TickTimer) {
+                clearInterval(relogE2TickTimer);
+                relogE2TickTimer = null;
+            }
+            return;
+        }
         const cfgObj = loadActivityCfg();
         const now = Date.now();
         if (cfgObj.e2RelogEnabled) scanNativeEliteTimerWindow(false);
-        const avatars = document.querySelectorAll('.rp-topbar-relog .rp-topbar-char, .relogger-window .relogger__one-character');
         let hasActiveE2 = false;
         avatars.forEach(avatar => {
             const charData = getRelogCharacter(avatar);
@@ -11253,7 +11351,7 @@
             clearInterval(hookTimer);
             monitorLoggedInCharacter();
             scheduleActivityStateRefresh();
-            setInterval(() => { if (!document.hidden) installActivityHook(); }, 2000);
+            setInterval(() => { if (!document.hidden) installActivityHook(); }, 10000);
         }
     }, 350);
 })();
@@ -11431,6 +11529,9 @@
         if (!E.communication.parseJSON.__rpFogLightHooked) {
             const origParse = E.communication.parseJSON;
             const wrappedParse = function (data) {
+                if (!cfg.enabled || !data || (!data.town && !data.npcs_del && !data.h)) {
+                    return origParse.apply(this, arguments);
+                }
                 try {
                     const curMapId = E.map?.d?.id || lastMapId;
                     isMapChanging = Boolean(data && data.town && data.town.id && data.town.id !== curMapId);
@@ -11461,6 +11562,7 @@
 
         const origDel = E.npcs.updateData_npcs_del;
         const wrappedDel = function (packet) {
+            if (!cfg.enabled) return origDel.apply(this, arguments);
             const filtered = filterNpcsDelPacket(packet, null);
             const isEmpty = Array.isArray(filtered)
                 ? filtered.length === 0
@@ -13116,14 +13218,59 @@
         }
     }
 
+    let reminderDebounceTimer = null;
+    let reminderScheduledTimer = null;
+
+    function scheduleReminderUpdate(delayMs = 120) {
+        if (reminderDebounceTimer) clearTimeout(reminderDebounceTimer);
+        reminderDebounceTimer = setTimeout(() => {
+            reminderDebounceTimer = null;
+            updateReminderWindow();
+        }, delayMs);
+    }
+
+    function getNextReminderWakeDelayMs() {
+        const nowMs = Date.now();
+        const nextMidnight = new Date(nowMs);
+        nextMidnight.setHours(24, 0, 2, 0);
+        let minDelay = Math.max(60000, nextMidnight.getTime() - nowMs);
+        const E = W.Engine;
+        if (cfg.showExpired && E?.heroEquipment?.getHItems) {
+            const items = Object.values(E.heroEquipment.getHItems() || {});
+            const nowTs = typeof W.ts === 'function' ? Number(W.ts()) : Math.floor(nowMs / 1000);
+            for (let i = 0; i < items.length; i++) {
+                const exp = Number(items[i]?._cachedStats?.expires || 0);
+                if (exp > nowTs) {
+                    const d = Math.max(1000, (exp - nowTs + 2) * 1000);
+                    if (d < minDelay) minDelay = d;
+                }
+            }
+        }
+        return Math.min(minDelay, 2147000000);
+    }
+
+    function scheduleNextReminderCheck() {
+        if (reminderScheduledTimer) {
+            clearTimeout(reminderScheduledTimer);
+            reminderScheduledTimer = null;
+        }
+        if (!cfg.enabled || dismissedForSession) return;
+        reminderScheduledTimer = setTimeout(() => {
+            reminderScheduledTimer = null;
+            updateReminderWindow();
+        }, getNextReminderWakeDelayMs());
+    }
+
     function updateReminderWindow() {
         if (document.hidden) return;
         const E = W.Engine;
         if (!cfg.enabled || dismissedForSession || !E?.allInit || !document.body) {
             if (widgetEl) widgetEl.style.display = 'none';
             lastRenderKey = '';
+            if (reminderScheduledTimer) { clearTimeout(reminderScheduledTimer); reminderScheduledTimer = null; }
             return;
         }
+        scheduleNextReminderCheck();
 
         const currentDayKey = getTodayKey();
         if (currentDayKey !== lastCheckedDayKey) {
@@ -13271,6 +13418,9 @@
         if (E?.communication?.parseJSON && !E.communication.parseJSON.__rpReminderHooked) {
             const origParse = E.communication.parseJSON;
             const wrappedParse = function (data) {
+                if (!data || typeof data !== 'object' || (!data.promotions && !data.rewards_calendar && !data.notices && !data.promotion_changed && !data.item && !(data.h && data.h.lvl !== undefined))) {
+                    return origParse.apply(this, arguments);
+                }
                 let suppressedNews = false;
                 let suppressedCalendar = false;
                 try {
@@ -13333,6 +13483,9 @@
                 } catch (_) {}
 
                 const res = origParse.apply(this, arguments);
+                if (cfg.enabled && !dismissedForSession && (data.item || (data.h && data.h.lvl !== undefined))) {
+                    scheduleReminderUpdate(150);
+                }
                 try {
                     if (data && typeof data === 'object') {
                         if (Array.isArray(data.notices)) {
@@ -13514,7 +13667,11 @@
         clearInterval(initTimer);
         hookWidgetNotices();
         updateReminderWindow();
-        setInterval(updateReminderWindow, 3000);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && cfg.enabled && !dismissedForSession && getTodayKey() !== lastCheckedDayKey) {
+                updateReminderWindow();
+            }
+        });
     }, 150);
 })();
 
@@ -14319,6 +14476,25 @@
 			}
 		};
 
+		if (W.__ROPUCH_PERF_OPT__ && W.__ROPUCH_DOM_HUB__) {
+			W.__ROPUCH_DOM_HUB__.register('hydraulik', {
+				isActive: () => Boolean(cfg.enabled),
+				onTick: checkPipesPresence
+			});
+			syncRootObserver = () => {
+				if (!cfg.enabled) {
+					if (arrayObserver) { arrayObserver.disconnect(); arrayObserver = null; }
+					currentArrayEl = null;
+				} else {
+					const initialArray = document.querySelector('#pipes .gameWrapper .array');
+					if (initialArray) attachToArray(initialArray);
+				}
+				W.__ROPUCH_DOM_HUB__.sync();
+			};
+			syncRootObserver();
+			return;
+		}
+
 		const rootObserver = new MutationObserver(() => {
 			if (!W.__ROPUCH_PERF_OPT__) {
 				checkPipesPresence();
@@ -14609,7 +14785,7 @@
 			paneClass: 'rp-pane-shop-hotkeys',
 			keywords: ['quick', 'szop', 'sklep', 'shop', 'sprzedaj', 'uzupelnij', 'accept', 'merchamp', 'kupiec', 'skrot', 'hotkey', 'dodatki', 'addons'],
 			getEnabled: () => Boolean(cfg.enabled),
-			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); },
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); W.__ROPUCH_DOM_HUB__?.sync(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -15005,7 +15181,19 @@
 		document.querySelectorAll('.dialogue-window .answers').forEach(reorderDialogueAnswers);
 	}
 
+	function isDialogueFeatureActive() {
+		return Boolean(cfg.enabled && (cfg.prioritizeQuestAnswers || cfg.useCommunityDb || String(cfg.customPhrases || '').trim()));
+	}
+
 	function installDialogueObserver() {
+		if (W.__ROPUCH_PERF_OPT__ && W.__ROPUCH_DOM_HUB__) {
+			W.__ROPUCH_DOM_HUB__.register('quest-nav-dialogue', {
+				isActive: isDialogueFeatureActive,
+				onTick: scanDialogueWindows
+			});
+			if (isDialogueFeatureActive()) scanDialogueWindows();
+			return;
+		}
 		if (dialogueObserver || typeof MutationObserver !== 'function') return;
 		const root = document.body || document.documentElement;
 		if (!root) {
@@ -15285,12 +15473,13 @@
 			}
 		};
 
-		chkEnabled.addEventListener('change', () => { cfg.enabled = chkEnabled.checked; saveCfg(cfg); });
+		chkEnabled.addEventListener('change', () => { cfg.enabled = chkEnabled.checked; saveCfg(cfg); W.__ROPUCH_DOM_HUB__?.sync(); });
 		chkPreferLocal.addEventListener('change', () => { cfg.preferLocalTargets = chkPreferLocal.checked; saveCfg(cfg); });
 		chkAvoidElite2.addEventListener('change', () => { cfg.avoidElite2 = chkAvoidElite2.checked; saveCfg(cfg); });
 		chkPrioritize.addEventListener('change', () => {
 			cfg.prioritizeQuestAnswers = chkPrioritize.checked;
 			saveCfg(cfg);
+			W.__ROPUCH_DOM_HUB__?.sync();
 			if (cfg.prioritizeQuestAnswers) scanDialogueWindows();
 		});
 		const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -15346,6 +15535,7 @@
 		chkCommunity.addEventListener('change', () => {
 			cfg.useCommunityDb = chkCommunity.checked;
 			saveCfg(cfg);
+			W.__ROPUCH_DOM_HUB__?.sync();
 			if (cfg.useCommunityDb) {
 				syncCommunityDb(false).then(() => {
 					refreshCommunityInfo();
@@ -15367,6 +15557,7 @@
 		btnSavePhrases.addEventListener('click', () => {
 			cfg.customPhrases = txtPhrases.value;
 			saveCfg(cfg);
+			W.__ROPUCH_DOM_HUB__?.sync();
 			scanDialogueWindows();
 			setPhrasesStatus('Zapisano');
 		});
@@ -15374,6 +15565,7 @@
 			txtPhrases.value = '';
 			cfg.customPhrases = '';
 			saveCfg(cfg);
+			W.__ROPUCH_DOM_HUB__?.sync();
 			setPhrasesStatus('Wyczyszczono');
 		});
 
@@ -15409,7 +15601,7 @@
 			paneClass: 'rp-pane-quest-navigation',
 			keywords: ['palowanie', 'quest', 'questy', 'nawigacja', 'podejdz', 'strzalka', 'sledzenie', 'tracking', 'skrot', 'hotkey', 'dialog', 'odpowiedzi', 'pogrubione', 'dodatki', 'addons'],
 			getEnabled: () => Boolean(cfg.enabled),
-			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); },
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); W.__ROPUCH_DOM_HUB__?.sync(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -15839,7 +16031,7 @@
 			paneClass: 'rp-pane-where-quests',
 			keywords: ['quest', 'questy', 'gdzie', 'minimapa', 'minimap', 'znak', 'pytajnik', 'wykrzyknik', 'npc', 'dodatki', 'addons'],
 			getEnabled: () => Boolean(cfg.enabled),
-			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); },
+			setEnabled: (v) => { cfg.enabled = Boolean(v); saveCfg(cfg); W.__ROPUCH_DOM_HUB__?.sync(); },
 			mount: (container) => renderSettingsPane(container),
 			onOpen: (container) => renderSettingsPane(container)
 		});
@@ -16740,6 +16932,22 @@
 				ensurePolling(false);
 			}
 		};
+		if (W.__ROPUCH_PERF_OPT__ && W.__ROPUCH_DOM_HUB__) {
+			W.__ROPUCH_DOM_HUB__.register('hidden-object', {
+				isActive: () => Boolean(cfg.enabled),
+				onTick: checkHiddenPresence
+			});
+			syncRootObserver = () => {
+				if (!cfg.enabled) {
+					ensurePolling(false);
+				} else {
+					checkHiddenPresence();
+				}
+				W.__ROPUCH_DOM_HUB__.sync();
+			};
+			syncRootObserver();
+			return;
+		}
 		const observer = new MutationObserver(() => {
 			if (!cfg.enabled || hoScheduled) return;
 			hoScheduled = true;
@@ -17415,6 +17623,19 @@
 		const target = document.querySelector('.alerts-layer') || document.body || document.documentElement;
 		if (!target) return;
 
+		if (W.__ROPUCH_PERF_OPT__ && W.__ROPUCH_DOM_HUB__) {
+			W.__ROPUCH_DOM_HUB__.register('memo-solver', {
+				isActive: () => Boolean(cfg.enabled),
+				onTick: () => { if (!isApplying) checkMemoPresence(); }
+			});
+			W.__rpMemoSyncRoot = () => {
+				if (cfg.enabled) checkMemoPresence();
+				W.__ROPUCH_DOM_HUB__.sync();
+			};
+			W.__rpMemoSyncRoot();
+			return;
+		}
+
 		let presenceScheduled = false;
 		const schedulePresence = () => {
 			if (presenceScheduled) return;
@@ -17978,6 +18199,19 @@
 	function startObservers() {
 		const target = document.querySelector('.alerts-layer') || document.body || document.documentElement;
 		if (!target) return;
+
+		if (W.__ROPUCH_PERF_OPT__ && W.__ROPUCH_DOM_HUB__) {
+			W.__ROPUCH_DOM_HUB__.register('saper-solver', {
+				isActive: () => Boolean(cfg.enabled),
+				onTick: () => { if (!isApplying) checkSaperPresence(); }
+			});
+			W.__rpSaperSyncRoot = () => {
+				if (cfg.enabled) checkSaperPresence();
+				W.__ROPUCH_DOM_HUB__.sync();
+			};
+			W.__rpSaperSyncRoot();
+			return;
+		}
 
 		let presenceScheduled = false;
 		const schedulePresence = () => {
@@ -18669,6 +18903,19 @@
 	function startObservers() {
 		const target = document.querySelector('.alerts-layer') || document.body || document.documentElement;
 		if (!target) return;
+
+		if (W.__ROPUCH_PERF_OPT__ && W.__ROPUCH_DOM_HUB__) {
+			W.__ROPUCH_DOM_HUB__.register('mastermind-solver', {
+				isActive: () => Boolean(cfg.enabled),
+				onTick: () => { if (!isApplying) checkPresence(); }
+			});
+			W.__rpMmSyncRoot = () => {
+				if (cfg.enabled) checkPresence();
+				W.__ROPUCH_DOM_HUB__.sync();
+			};
+			W.__rpMmSyncRoot();
+			return;
+		}
 
 		let presenceScheduled = false;
 		const schedulePresence = () => {
@@ -19399,6 +19646,23 @@
 	function startObservers() {
 		const target = document.body || document.documentElement;
 		if (!target) return;
+		if (W.__ROPUCH_PERF_OPT__ && W.__ROPUCH_DOM_HUB__) {
+			W.__ROPUCH_DOM_HUB__.register('puzzle-solver', {
+				isActive: () => Boolean(cfg.enabled),
+				onTick: () => { if (!isApplying) attachDialogueObserver(); }
+			});
+			W.__rpPsSyncRoot = () => {
+				if (!cfg.enabled) {
+					if (dialogueObserver) { dialogueObserver.disconnect(); dialogueObserver = null; }
+					observedDialogueEl = null;
+				} else {
+					attachDialogueObserver();
+				}
+				W.__ROPUCH_DOM_HUB__.sync();
+			};
+			W.__rpPsSyncRoot();
+			return;
+		}
 		let attachScheduled = false;
 		const rootObserver = new MutationObserver(() => {
 			if (isApplying) return;
@@ -20780,22 +21044,11 @@
 	}
 
 	function detachTipObserver() {
-		if (tipObs) {
-			tipObs.disconnect();
-			tipObs = null;
-		}
+		// Brak observera na .tips-layer (zoptymalizowane: działa wyłącznie przez filtrowany pointerover na .item)
 	}
 
 	function attachTipObserver() {
-		if (!cfg.enabled || tipObs || typeof MutationObserver !== 'function') return;
-		const tipsLayer = W.Engine?.interface?.get$tipsLayer?.()?.[0]
-			|| document.querySelector('.tips-layer');
-		if (!tipsLayer || tipsLayer === document.body || tipsLayer === document.documentElement) return;
-		tipObs = new MutationObserver(() => {
-			if (!cfg.enabled || isApplyingTip) return;
-			scheduleApply();
-		});
-		tipObs.observe(tipsLayer, { childList: true, subtree: true });
+		// Brak observera na .tips-layer (zoptymalizowane)
 	}
 
 	function renameBarterRows() {
@@ -20867,21 +21120,34 @@
 		W.__rpNuggetHooks = true;
 		window.addEventListener('pointerover', (e) => {
 			if (!cfg.enabled) return;
-			attachTipObserver();
-			scheduleApply();
-			if (cfg.renameBarterList && e.target?.closest?.('.barter-content')) {
-				renameBarterRows();
+			const t = e.target;
+			if (!t || typeof t.closest !== 'function') return;
+			const itemEl = t.closest('.item');
+			if (!itemEl) return;
+			const m = itemEl.className && itemEl.className.match(/\bitem-id-(\d+)\b/);
+			if (m) {
+				const item = W.Engine?.items?.getItemById?.(m[1]);
+				if (item) {
+					const tplMatch = item.tpl && byTpl.has(Number(item.tpl));
+					const nameMatch = item.name && byName.has(normName(item.name));
+					if (!tplMatch && !nameMatch) return;
+				}
+			} else if (!itemEl.closest('.barter-content, .shop-content, .auction-window')) {
+				return;
 			}
+			scheduleApply();
+			if (tipTimer) clearTimeout(tipTimer);
+			tipTimer = setTimeout(() => {
+				tipTimer = null;
+				applyToVisibleTips();
+			}, 65);
 		}, true);
 		window.addEventListener('pointerout', () => {
 			if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
 		}, true);
-		attachTipObserver();
 		hookBarterWindow();
 		const waitInit = setInterval(() => {
-			attachTipObserver();
-			const hooked = hookBarterWindow();
-			if (tipObs && hooked) clearInterval(waitInit);
+			if (hookBarterWindow()) clearInterval(waitInit);
 		}, 1000);
 		setTimeout(() => clearInterval(waitInit), 30000);
 	}
