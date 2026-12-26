@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.176
+// @version      1.9.178
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.176';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.178';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.176 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.178 aktywny.');
 
     // Wspólny hub obserwacji DOM: 1 współdzielony MutationObserver na document.body zamiast wielu osobnych
     (function initDomHub() {
@@ -8036,13 +8036,21 @@
         const now = Date.now();
         if (now - ts > WORLD_SCAN_FRESH_MS) return false;
         if (new Date(ts).toDateString() !== new Date(now).toDateString()) return false;
+        const trackedDefs = getTrackedDefinitions();
+        if (!trackedDefs.length) return true;
         const characters = getCharactersForWorld(W.Engine, world);
         const records = getRecords();
         const worldKey = String(world).toLowerCase();
         return characters.every(ch => {
-            if (!isActivityApplicable('goodDeed', ch?.lvl)) return true;
             const rec = records.find(r => String(r.id) === String(ch.id) && String(r.world).toLowerCase() === worldKey);
-            return rec && typeof rec.goodDeedDone === 'number' && typeof rec.goodDeedTotal === 'number';
+            return trackedDefs.every(def => {
+                if (!isActivityApplicable(def.key, ch?.lvl)) return true;
+                if (!rec) return false;
+                if (def.key === 'goodDeed') {
+                    return typeof rec.goodDeedDone === 'number' && typeof rec.goodDeedTotal === 'number';
+                }
+                return getEffectiveActivityStatus(rec, def.key, now) !== null;
+            });
         });
     }
 
@@ -8277,34 +8285,34 @@
     }
 
     function extractStatuses(data) {
+        const cfgObj = loadActivityCfg();
         const activities = Array.isArray(data.activities) ? data.activities : [];
         const categories = Array.isArray(data.categories) ? data.categories : [];
         const categoriesById = new Map(categories.map(category => [
             String(category.id),
             stripActivityTags(category.name)
         ]));
-        const calendarActivities = activities.filter(activity =>
-            CALENDAR_ACTIVITY_RE.test(normalizeText(activity.name))
-        );
-        const deedCategories = categories.filter(category =>
-            DEED_CATEGORY_RE.test(normalizeText(category.name))
-        );
+        const calendarActivities = cfgObj.trackCalendar
+            ? activities.filter(activity => CALENDAR_ACTIVITY_RE.test(normalizeText(activity.name)))
+            : [];
+        const deedCategories = cfgObj.trackGoodDeed
+            ? categories.filter(category => DEED_CATEGORY_RE.test(normalizeText(category.name)))
+            : [];
         const deedCategoryIds = deedCategories.map(category => String(category.id));
-        const deedActivities = activities.filter(activity =>
-            deedCategoryIds.includes(String(activity.category))
-        );
-        const elite3Activities = activities.filter(activity =>
-            ELITE3_ACTIVITY_RE.test(normalizeText(activity.name))
-        );
+        const deedActivities = cfgObj.trackGoodDeed
+            ? activities.filter(activity => deedCategoryIds.includes(String(activity.category)))
+            : [];
+        const elite3Activities = cfgObj.trackElite3
+            ? activities.filter(activity => ELITE3_ACTIVITY_RE.test(normalizeText(activity.name)))
+            : [];
 
-        const goodDeedDone = deedActivities.length
+        const goodDeedDone = (cfgObj.trackGoodDeed && deedActivities.length)
             ? deedActivities.filter(activity => activity.isDone === true).length
             : null;
-        const goodDeedTotal = deedActivities.length ? deedActivities.length : null;
+        const goodDeedTotal = (cfgObj.trackGoodDeed && deedActivities.length) ? deedActivities.length : null;
 
         saveDiscoveredActivities(activities, categoriesById);
 
-        const cfgObj = loadActivityCfg();
         const custom = {};
         (cfgObj.customActivities || []).forEach((rule) => {
             const keywords = String(rule.pattern || '')
@@ -8325,13 +8333,18 @@
         });
 
         const statuses = {
-            calendar: readStatus(calendarActivities, false),
-            goodDeed: readStatus(deedActivities, true),
+            calendar: cfgObj.trackCalendar ? readStatus(calendarActivities, false) : null,
+            goodDeed: cfgObj.trackGoodDeed ? readStatus(deedActivities, true) : null,
             goodDeedDone,
             goodDeedTotal,
-            elite3: readStatus(elite3Activities, false),
+            elite3: cfgObj.trackElite3 ? readStatus(elite3Activities, false) : null,
             custom
         };
+
+        const hasMissingTracked =
+            (cfgObj.trackCalendar && statuses.calendar === null) ||
+            (cfgObj.trackGoodDeed && statuses.goodDeed === null) ||
+            (cfgObj.trackElite3 && statuses.elite3 === null);
 
         return {
             ...statuses,
@@ -8345,7 +8358,7 @@
                 calendarMatches: calendarActivities.map(activity => summarizeMatchedActivity(activity, categoriesById)),
                 goodDeedMatches: deedActivities.map(activity => summarizeMatchedActivity(activity, categoriesById)),
                 elite3Matches: elite3Activities.map(activity => summarizeMatchedActivity(activity, categoriesById)),
-                unmatchedSample: (statuses.calendar === null || statuses.goodDeed === null || statuses.elite3 === null)
+                unmatchedSample: hasMissingTracked
                     ? activities.map(activity => ({
                         id: activity.id,
                         name: stripActivityTags(activity.name),
@@ -8388,14 +8401,14 @@
     }
 
     function hasAnyMissingRead(record, level) {
-        return ['calendar', 'goodDeed', 'elite3'].some(field =>
-            isActivityApplicable(field, level) && (!record || record[field] === null)
+        return getTrackedDefinitions().some(def =>
+            isActivityApplicable(def.key, level) && (!record || getEffectiveActivityStatus(record, def.key) === null)
         );
     }
 
     function hasAnyTodo(record, level) {
-        return ['calendar', 'goodDeed', 'elite3'].some(field =>
-            isFieldPending(record, field, level)
+        return getTrackedDefinitions().some(def =>
+            isFieldPending(record, def.key, level)
         );
     }
 
@@ -8552,12 +8565,29 @@
                     const base = `${formatConsoleBadge(val)} [${goodDeedDone}/${goodDeedTotal}]`;
                     return doneToday > 0 ? `${base} (dziś ${doneToday}/3)` : base;
                 }
+                if (field !== 'calendar' && field !== 'goodDeed' && field !== 'elite3') {
+                    const entry = record.custom && record.custom[field];
+                    if (entry && typeof entry.done === 'number' && typeof entry.total === 'number') {
+                        return `${formatConsoleBadge(val)} [${entry.done}/${entry.total}]`;
+                    }
+                }
                 return formatConsoleBadge(val);
             };
 
+            const cfgObj = loadActivityCfg();
+            const trackedDefs = getTrackedDefinitions(cfgObj);
+            const summaryText = trackedDefs.length
+                ? trackedDefs.map(def => `${def.shortLabel || def.label}: ${fmtField(def.key, getEffectiveActivityStatus(record, def.key, now))}`).join(', ')
+                : 'brak śledzonych';
+
+            const matchedObj = {};
+            if (cfgObj.trackCalendar) matchedObj.calendar = details.calendarMatches.map(m => `${m.name}=${m.isDone}`);
+            if (cfgObj.trackGoodDeed) matchedObj.goodDeed = details.goodDeedMatches.map(m => `${m.name}=${m.isDone}`);
+            if (cfgObj.trackElite3) matchedObj.elite3 = details.elite3Matches.map(m => `${m.name}=${m.isDone}`);
+
             console.info(
                 `[RopuchAddons][Aktywności][${timestamp}][${source}] ${record.name} (${record.world}, id=${record.id}) => ` +
-                `Kalendarz: ${fmtField('calendar', calendar)}, Uczynek: ${fmtField('goodDeed', goodDeed)}, Elita III: ${fmtField('elite3', elite3)}${timingText}`,
+                `${summaryText}${timingText}`,
                 hasUnknown ? details : {
                     timing: {
                         timestamp,
@@ -8565,11 +8595,7 @@
                         lastTriggerTimestamp: lastTriggerEvent.timestamp || null,
                         elapsedSinceTriggerMs: elapsedMs
                     },
-                    matched: {
-                        calendar: details.calendarMatches.map(m => `${m.name}=${m.isDone}`),
-                        goodDeed: details.goodDeedMatches.map(m => `${m.name}=${m.isDone}`),
-                        elite3: details.elite3Matches.map(m => `${m.name}=${m.isDone}`)
-                    }
+                    matched: matchedObj
                 }
             );
         }
@@ -19827,6 +19853,7 @@
 	const SHARED_NATIVE_E2_KEY = 'rp-relog-e2-last-native-v1';
 	const SHARED_LAST_MAP_KEY = 'rp-relog-char-last-map-v1';
 	const EXPIRED_DEFAULT_GRACE_MS = 30000;
+	const NATIVE_EXPIRED_GRACE_MS = EXPIRED_DEFAULT_GRACE_MS;
 	const MAX_STALE_MS = 24 * 3600 * 1000;
 	const DEFAULT_CFG = {
 		enabled: false,
@@ -20188,6 +20215,8 @@
 						const nameStr = String(item.name || nk);
 						const nKey = normMapKey(nameStr);
 						if (!nKey) return;
+						if (charNickRaw) nativeCharByBossName.set(nKey, charNickRaw);
+						if (now - item.maxMs > NATIVE_EXPIRED_GRACE_MS) return;
 						upsertNativeTimer(nKey, {
 							name: nameStr,
 							lvl: '',
@@ -20199,7 +20228,8 @@
 							minMs: item.minMs,
 							maxMs: item.maxMs,
 							charNick: charNickRaw,
-							source: 'native'
+							source: 'native',
+							inWindow: false
 						});
 					});
 				});
@@ -20217,6 +20247,9 @@
 					const nameStr = String(e.name || '');
 					const nKey = normMapKey(nameStr);
 					if (!nKey) continue;
+					const cNick = e.charNick ? String(e.charNick) : '';
+					if (cNick) nativeCharByBossName.set(nKey, cNick);
+					if (now - e.maxMs > NATIVE_EXPIRED_GRACE_MS) continue;
 					upsertNativeTimer(nKey, {
 						name: nameStr,
 						lvl: e.lvl ? String(e.lvl) : '',
@@ -20227,8 +20260,9 @@
 						entranceClosesMs: 0,
 						minMs: e.minMs,
 						maxMs: e.maxMs,
-						charNick: e.charNick ? String(e.charNick) : '',
-						source: 'native'
+						charNick: cNick,
+						source: 'native',
+						inWindow: false
 					});
 				}
 			}
@@ -20268,11 +20302,14 @@
 		if (!force && now - nativeLastScanAt < 2500) return false;
 		nativeLastScanAt = now;
 
-		const rows = document.querySelectorAll('.elite-timer .elite-timer-wnd .npc-list .row, .elite-timer-wnd .npc-list .row');
-		if (!rows.length) return false;
+		const wnd = document.querySelector('.elite-timer .elite-timer-wnd, .elite-timer-wnd');
+		if (!wnd) return false;
+		const listEl = wnd.querySelector('.npc-list');
+		if (!listEl) return false;
+		const rows = listEl.querySelectorAll('.row');
 
 		const curWorld = getWorld();
-		let dirty = false;
+		const nextByName = new Map();
 		for (let i = 0; i < rows.length; i++) {
 			const row = rows[i];
 			const nameEl = row.querySelector('.name-val');
@@ -20301,6 +20338,7 @@
 
 			const rawChar = charMatch ? charMatch[1].trim() : '';
 			const cleanCharNick = rawChar.replace(/\s+\d+[a-z]?$/i, '').trim();
+			if (cleanCharNick) nativeCharByBossName.set(nKey, cleanCharNick);
 			const tipLines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 			let location = '';
 			if (tipLines.length >= 3) {
@@ -20320,11 +20358,60 @@
 				minMs,
 				maxMs,
 				charNick: cleanCharNick,
-				source: 'native'
+				source: 'native',
+				inWindow: true
 			};
-			if (upsertNativeTimer(nKey, entry)) dirty = true;
+			let list = nextByName.get(nKey);
+			if (!list) {
+				list = [];
+				nextByName.set(nKey, list);
+			}
+			let merged = false;
+			for (let j = 0; j < list.length; j++) {
+				const prev = list[j];
+				if (prev.charNick === entry.charNick || (!prev.charNick && !entry.charNick)) {
+					if (entry.maxMs > prev.maxMs) list[j] = entry;
+					merged = true;
+					break;
+				}
+			}
+			if (!merged) list.push(entry);
 		}
-		if (dirty) saveNativeAllCache();
+
+		let dirty = nextByName.size !== nativeTimersByName.size;
+		if (!dirty) {
+			nextByName.forEach((nextList, nKey) => {
+				if (dirty) return;
+				const prevList = nativeTimersByName.get(nKey);
+				if (!prevList || prevList.length !== nextList.length) {
+					dirty = true;
+					return;
+				}
+				for (let i = 0; i < nextList.length; i++) {
+					const a = nextList[i];
+					const b = prevList[i];
+					if (
+						a.minMs !== b.minMs ||
+						a.maxMs !== b.maxMs ||
+						a.type !== b.type ||
+						a.location !== b.location ||
+						a.charNick !== b.charNick ||
+						Boolean(a.inWindow) !== Boolean(b.inWindow)
+					) {
+						dirty = true;
+						break;
+					}
+				}
+			});
+		}
+
+		if (dirty) {
+			nativeTimersByName.clear();
+			nextByName.forEach((list, nKey) => {
+				nativeTimersByName.set(nKey, list);
+			});
+			saveNativeAllCache();
+		}
 		return dirty;
 	}
 
@@ -20678,6 +20765,7 @@
 				for (let i = 0; i < list.length; i++) {
 					const ne = list[i];
 					if (now - ne.maxMs > MAX_STALE_MS) continue;
+					if (!ne.inWindow && now - ne.maxMs > NATIVE_EXPIRED_GRACE_MS) continue;
 					let hasBetter = false;
 					if (existing && existing.length) {
 						for (let j = 0; j < existing.length; j++) {
@@ -20745,9 +20833,10 @@
 			nativeTimersByName.forEach((list, nKey) => {
 				let allowed = false;
 				for (let j = 0; j < list.length; j++) {
-					if (isNativePinAllowed(list[j].type)) {
+					const ne = list[j];
+					if ((ne.inWindow || now - ne.maxMs <= NATIVE_EXPIRED_GRACE_MS) && isNativePinAllowed(ne.type)) {
 						allowed = true;
-						combined.push(list[j]);
+						combined.push(ne);
 					}
 				}
 				if (allowed) {
