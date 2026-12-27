@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.178
+// @version      1.9.179
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.178';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.179';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.178 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.179 aktywny.');
 
     // Wspólny hub obserwacji DOM: 1 współdzielony MutationObserver na document.body zamiast wielu osobnych
     (function initDomHub() {
@@ -5003,7 +5003,7 @@
             if (rule) decorateDomItemElement(item.$[0], fullUrl, rule);
             else cleanDomItemElement(item.$[0], keepCd);
             applyStateOverlayClasses(item.$[0], true, hasCd);
-            updateLlBadgeOnElement(item.$[0], ruleAny);
+            updateLlBadgeOnElement(item.$[0], ruleAny, tpInfo.mapName);
         }
 
         try {
@@ -5015,7 +5015,7 @@
                     if (rule) decorateDomItemElement(el, fullUrl, rule);
                     else cleanDomItemElement(el, keepCd);
                     applyStateOverlayClasses(el, true, hasCd);
-                    updateLlBadgeOnElement(el, ruleAny);
+                    updateLlBadgeOnElement(el, ruleAny, tpInfo.mapName);
                 }
             }
         } catch (_) {}
@@ -6345,6 +6345,7 @@
     // Podgląd grafiki bossa/potwora z reguły + timer z Lootloga wewnątrz natywnego dymku kamyka TP
     let activeTipBossUrl = '';
     let activeTipRule = null;
+    let activeTipMapName = '';
     let tipBossTimer = null;
     let tipBossRaf = 0;
 
@@ -6354,6 +6355,9 @@
     const llTimersByGuild = new Map();
     const llBySubpath = new Map();
     const llByBase = new Map();
+    const llByStem = new Map();
+    const llByName = new Map();
+    const llByLocation = new Map();
     const llBadgeEls = new Set();
     const llTipRowEls = new Set();
     let llSubscribed = false;
@@ -6378,9 +6382,17 @@
         return '';
     }
 
+    function llNormText(raw) {
+        return String(raw || '')
+            .replace(/[’‘‛ʼ`´]/g, "'")
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, ' ');
+    }
+
     function llIconKeys(rawIcon) {
         const s = String(rawIcon || '').trim().split(/[?#]/)[0].toLowerCase().replace(/\\/g, '/');
-        if (!s) return { subpath: '', base: '' };
+        if (!s) return { subpath: '', base: '', stem: '' };
         let subpath = '';
         const npcIdx = s.indexOf('/obrazki/npc/');
         if (npcIdx !== -1) {
@@ -6390,25 +6402,31 @@
         }
         const parts = subpath.split('/');
         const base = parts[parts.length - 1] || '';
-        return { subpath, base };
+        let stem = base.replace(/\.[^.]+$/, '').replace(/-\d+[a-z]?$/, '');
+        if (stem.length < 4 || /^\d+$/.test(stem)) stem = '';
+        return { subpath, base, stem };
     }
 
     function rebuildLlTimerIndex() {
         llBySubpath.clear();
         llByBase.clear();
+        llByStem.clear();
+        llByName.clear();
+        llByLocation.clear();
         llTimersByGuild.forEach(list => {
             if (!Array.isArray(list)) return;
             for (let i = 0; i < list.length; i++) {
                 const t = list[i];
-                if (!t || !t.npc || !t.npc.icon) continue;
+                if (!t || !t.npc) continue;
                 const minMs = Date.parse(t.minSpawnTime);
                 const maxMs = Date.parse(t.maxSpawnTime);
                 if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) continue;
-                const { subpath, base } = llIconKeys(t.npc.icon);
+                const { subpath, base, stem } = t.npc.icon ? llIconKeys(t.npc.icon) : { subpath: '', base: '', stem: '' };
                 const memberName = (t.member && t.member.name)
                     || (Array.isArray(t.members) && t.members[0] && t.members[0].name)
                     || '';
-                const entry = { minMs, maxMs, name: t.npc.name || '', type: String(t.npc.type || '').toUpperCase(), guildId: t.guildId || '', memberName: String(memberName || '').trim() };
+                const locationStr = t.npc.location ? String(t.npc.location).trim() : '';
+                const entry = { minMs, maxMs, name: t.npc.name || '', location: locationStr, type: String(t.npc.type || '').toUpperCase(), guildId: t.guildId || '', memberName: String(memberName || '').trim() };
                 if (subpath) {
                     if (!llBySubpath.has(subpath)) llBySubpath.set(subpath, []);
                     llBySubpath.get(subpath).push(entry);
@@ -6417,14 +6435,70 @@
                     if (!llByBase.has(base)) llByBase.set(base, []);
                     llByBase.get(base).push(entry);
                 }
+                if (stem) {
+                    if (!llByStem.has(stem)) llByStem.set(stem, []);
+                    llByStem.get(stem).push(entry);
+                }
+                const nameKey = llNormText(t.npc.name);
+                if (nameKey) {
+                    if (!llByName.has(nameKey)) llByName.set(nameKey, []);
+                    llByName.get(nameKey).push(entry);
+                }
+                const locKey = llNormText(locationStr);
+                if (locKey) {
+                    if (!llByLocation.has(locKey)) llByLocation.set(locKey, []);
+                    llByLocation.get(locKey).push(entry);
+                }
             }
         });
     }
 
-    function findBestLlTimer(rule, now) {
-        if (!rule || !rule.icon) return null;
-        const { subpath, base } = llIconKeys(rule.icon);
-        const list = (subpath && llBySubpath.get(subpath)) || (base && llByBase.get(base)) || null;
+    function findBestLlTimer(rule, now, tpMapName) {
+        if (!rule && !tpMapName) return null;
+        let list = null;
+
+        if (rule && rule.icon) {
+            const { subpath, base, stem } = llIconKeys(rule.icon);
+            list = (subpath && llBySubpath.get(subpath))
+                || (base && llByBase.get(base))
+                || (stem && llByStem.get(stem))
+                || null;
+        }
+
+        if ((!list || !list.length) && rule && rule.bossName) {
+            const parts = String(rule.bossName).split('/');
+            for (let i = 0; i < parts.length; i++) {
+                const nameKey = llNormText(parts[i]);
+                if (!nameKey) continue;
+                const byName = llByName.get(nameKey);
+                if (byName && byName.length) {
+                    list = byName;
+                    break;
+                }
+            }
+        }
+
+        if (!list || !list.length) {
+            const locKey = llNormText(tpMapName || (rule && rule.mapName) || '');
+            if (locKey) {
+                const byLoc = llByLocation.get(locKey);
+                if (byLoc && byLoc.length) {
+                    const iconLower = String((rule && rule.icon) || '').toLowerCase();
+                    const preferHero = iconLower.includes('raw.githubusercontent.com/ropuch1/sdfgh/') || iconLower.includes('/hev/');
+                    const staticEntries = [];
+                    const heroEntries = [];
+                    for (let i = 0; i < byLoc.length; i++) {
+                        const e = byLoc[i];
+                        if (e.type === 'HERO' || e.type === 'EVENT_HERO') heroEntries.push(e);
+                        else if (e.type === 'ELITE2' || e.type === 'E2' || e.type === 'TITAN' || e.type === 'COLOSSUS') staticEntries.push(e);
+                    }
+                    if (preferHero && heroEntries.length) list = heroEntries;
+                    else if (!preferHero && staticEntries.length) list = staticEntries;
+                    else list = byLoc;
+                }
+            }
+        }
+
         if (!list || !list.length) return null;
 
         let bestWindow = null;
@@ -6494,17 +6568,17 @@
         if (state) el.classList.add('tpbi-ll-' + state);
     }
 
-    function updateLlBadgeOnElement(el, rule) {
+    function updateLlBadgeOnElement(el, rule, tpMapName) {
         if (!el) return;
         const existing = el.querySelector(':scope > span.tpbi-ll-badge');
-        if (!cfg.lootlogTimers || !rule || !rule.icon) {
+        if (!cfg.lootlogTimers || !rule) {
             if (existing) {
                 llBadgeEls.delete(existing);
                 existing.remove();
             }
             return;
         }
-        const info = describeLlTimer(findBestLlTimer(rule, Date.now()), Date.now());
+        const info = describeLlTimer(findBestLlTimer(rule, Date.now(), tpMapName), Date.now());
         if (!info) {
             if (existing) {
                 llBadgeEls.delete(existing);
@@ -6519,25 +6593,26 @@
             el.appendChild(badge);
         }
         badge.__tpbiRule = rule;
+        badge.__tpbiMapName = tpMapName || '';
         if (badge.textContent !== info.short) badge.textContent = info.short;
         applyLlStateClass(badge, info.state);
         llBadgeEls.add(badge);
         ensureLlTickRunning();
     }
 
-    function updateLlTipRowInWrap(wrap, rule) {
+    function updateLlTipRowInWrap(wrap, rule, tpMapName) {
         if (!wrap) return;
         const contentEl = wrap.querySelector(':scope > .content');
         if (!contentEl) return;
         const existing = contentEl.querySelector('.tpbi-ll-tip-row');
-        if (!cfg.lootlogTimers || !rule || !rule.icon) {
+        if (!cfg.lootlogTimers || !rule) {
             if (existing) {
                 llTipRowEls.delete(existing);
                 existing.remove();
             }
             return;
         }
-        const info = describeLlTimer(findBestLlTimer(rule, Date.now()), Date.now());
+        const info = describeLlTimer(findBestLlTimer(rule, Date.now(), tpMapName), Date.now());
         if (!info) {
             if (existing) {
                 llTipRowEls.delete(existing);
@@ -6555,6 +6630,7 @@
             else contentEl.prepend(row);
         }
         row.__tpbiRule = rule;
+        row.__tpbiMapName = tpMapName || '';
         if (row.textContent !== info.tip) row.textContent = info.tip;
         applyLlStateClass(row, info.state);
         llTipRowEls.add(row);
@@ -6574,7 +6650,7 @@
                 llBadgeEls.delete(badge);
                 return;
             }
-            const info = describeLlTimer(findBestLlTimer(badge.__tpbiRule, now), now);
+            const info = describeLlTimer(findBestLlTimer(badge.__tpbiRule, now, badge.__tpbiMapName), now);
             if (!info) {
                 llBadgeEls.delete(badge);
                 badge.remove();
@@ -6590,7 +6666,7 @@
                 llTipRowEls.delete(row);
                 return;
             }
-            const info = describeLlTimer(findBestLlTimer(row.__tpbiRule, now), now);
+            const info = describeLlTimer(findBestLlTimer(row.__tpbiRule, now, row.__tpbiMapName), now);
             if (!info) {
                 llTipRowEls.delete(row);
                 row.remove();
@@ -6709,6 +6785,7 @@
     function clearTooltipBossPreview(includeSticky) {
         activeTipBossUrl = '';
         activeTipRule = null;
+        activeTipMapName = '';
         if (tipBossRaf) {
             cancelAnimationFrame(tipBossRaf);
             tipBossRaf = 0;
@@ -6730,7 +6807,7 @@
         document.querySelectorAll(tipRowSel).forEach(el => el.remove());
     }
 
-    function injectBossIntoTipWrap(wrap, iconUrl, rule) {
+    function injectBossIntoTipWrap(wrap, iconUrl, rule, tpMapName) {
         if (!wrap) return;
         const contentEl = wrap.querySelector(':scope > .content');
         if (!contentEl) return;
@@ -6746,7 +6823,7 @@
             if (img.src !== iconUrl) img.src = iconUrl;
         }
         if (cfg.lootlogTimers && rule) {
-            updateLlTipRowInWrap(wrap, rule);
+            updateLlTipRowInWrap(wrap, rule, tpMapName);
         }
     }
 
@@ -6766,7 +6843,7 @@
             if (!contentEl) continue;
             if (!wrap.dataset.type && !contentEl.querySelector('.item-head, .item-tip-section')) continue;
 
-            injectBossIntoTipWrap(wrap, activeTipBossUrl, activeTipRule);
+            injectBossIntoTipWrap(wrap, activeTipBossUrl, activeTipRule, activeTipMapName);
             break;
         }
     }
@@ -6806,12 +6883,13 @@
         }
         const rule = rulesByMapId.get(String(tpInfo.mapId)) || null;
         const iconUrl = rule && rule.icon ? resolveIconUrl(rule.icon) : '';
-        if (!rule || !iconUrl) {
+        if (!rule || (!iconUrl && !cfg.lootlogTimers)) {
             if (activeTipRule) clearTooltipBossPreview(false);
             return;
         }
         activeTipRule = rule;
         activeTipBossUrl = iconUrl;
+        activeTipMapName = tpInfo.mapName || '';
         scheduleTooltipBossPreview();
     }
 
@@ -6855,9 +6933,9 @@
                         const tpInfo = extractTeleportInfo(data);
                         const rule = tpInfo && tpInfo.mapId ? (rulesByMapId.get(String(tpInfo.mapId)) || null) : null;
                         const iconUrl = rule && rule.icon ? resolveIconUrl(rule.icon) : '';
-                        if (rule && iconUrl) {
+                        if (rule && (iconUrl || cfg.lootlogTimers)) {
                             const wrap = document.querySelector(`.sticky-tip-id-${data.id}`);
-                            if (wrap) injectBossIntoTipWrap(wrap, iconUrl, rule);
+                            if (wrap) injectBossIntoTipWrap(wrap, iconUrl, rule, tpInfo.mapName || '');
                         }
                     }
                 } catch (_) {}
@@ -6890,10 +6968,13 @@
                         const tpInfo = extractTeleportInfo(item);
                         if (tpInfo) {
                             const rule = findMatchingRule(tpInfo);
+                            const ruleAny = rulesByMapId.get(String(tpInfo.mapId)) || null;
                             const cloneEl = Array.isArray(viewData) && viewData[0] ? viewData[0][0] : null;
                             if (cloneEl) {
                                 if (rule) decorateDomItemElement(cloneEl, resolveIconUrl(rule.icon), rule);
                                 else cleanDomItemElement(cloneEl, Boolean(cfg.cooldownAllTps));
+                                applyStateOverlayClasses(cloneEl, true, Boolean(tpInfo.hasCooldown));
+                                updateLlBadgeOnElement(cloneEl, ruleAny, tpInfo.mapName);
                             }
                         }
                     }
