@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.181
+// @version      1.9.182
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.181';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.182';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.181 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.182 aktywny.');
 
     // Wspólny hub obserwacji DOM: 1 współdzielony MutationObserver na document.body zamiast wielu osobnych
     (function initDomHub() {
@@ -7114,6 +7114,7 @@
     }
 
     function saveCfg() {
+        rebuildNpcFrameRulesCache();
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
         } catch (e) {}
@@ -7136,32 +7137,49 @@
     }
 
     let cfg = loadCfg();
+    let compiledRules = [];
+    const nickRuleCache = new Map();
 
     function normalize(str) {
         return String(str || '').trim().toLowerCase();
     }
 
-    function findMatchingRule(npcNick) {
-        if (!cfg.enabled || !cfg.rules.length || !npcNick) return null;
-        const nickLower = normalize(npcNick);
+    function rebuildNpcFrameRulesCache() {
+        nickRuleCache.clear();
+        compiledRules = [];
+        if (!cfg || !Array.isArray(cfg.rules)) return;
         for (let i = 0; i < cfg.rules.length; i++) {
             const rule = cfg.rules[i];
-            if (!rule.enabled) continue;
+            if (!rule || !rule.enabled) continue;
             const target = normalize(rule.name);
             if (!target) continue;
-            if (rule.exact) {
-                if (nickLower === target) return rule;
+            compiledRules.push({ rule, target, exact: !!rule.exact });
+        }
+    }
+    rebuildNpcFrameRulesCache();
+
+    function findMatchingRule(npcNick) {
+        if (!cfg.enabled || !compiledRules.length || !npcNick) return null;
+        if (nickRuleCache.has(npcNick)) return nickRuleCache.get(npcNick);
+        const nickLower = normalize(npcNick);
+        let matched = null;
+        for (let i = 0; i < compiledRules.length; i++) {
+            const cr = compiledRules[i];
+            if (cr.exact) {
+                if (nickLower === cr.target) { matched = cr.rule; break; }
             } else {
-                if (nickLower.includes(target)) return rule;
+                if (nickLower.includes(cr.target)) { matched = cr.rule; break; }
             }
         }
-        return null;
+        if (nickRuleCache.size > 512) nickRuleCache.clear();
+        nickRuleCache.set(npcNick, matched);
+        return matched;
     }
 
     // =========================================================================
     // RYSOWANIE RAMKI NA CANVASIE MARGONEM NI
     // =========================================================================
-    function drawNpcFrame(ctx, npc, rule) {
+    function drawNpcFrame(ctx, npc, rule, frameCtx) {
         const Engine = W.Engine;
         if (!Engine || !Engine.map || !Engine.mapShift) return;
 
@@ -7171,12 +7189,22 @@
         const rx = typeof npc.rx === 'number' ? npc.rx : (npc.d ? npc.d.x : 0);
         const ry = typeof npc.ry === 'number' ? npc.ry : (npc.d ? npc.d.y : 0);
 
-        const mapShift = Engine.mapShift.getShift();
+        let offX, offY, shiftX, shiftY, now;
+        if (frameCtx) {
+            offX = frameCtx.offX; offY = frameCtx.offY;
+            shiftX = frameCtx.shiftX; shiftY = frameCtx.shiftY;
+            now = frameCtx.now;
+        } else {
+            const mapShift = Engine.mapShift.getShift();
+            offX = Engine.map.offset[0]; offY = Engine.map.offset[1];
+            shiftX = mapShift[0]; shiftY = mapShift[1];
+            now = performance.now();
+        }
         const ofsetX = typeof npc.ofsetX !== 'undefined' ? npc.ofsetX : 0;
         const leftPosMod = typeof npc.leftPosMod !== 'undefined' ? npc.leftPosMod : 0;
 
-        let left = Math.round(rx * 32 + 16 - halffw + ofsetX - Engine.map.offset[0] - mapShift[0] + leftPosMod);
-        let top = Math.round(ry * 32 - fh + 32 - Engine.map.offset[1] - mapShift[1]);
+        let left = Math.round(rx * 32 + 16 - halffw + ofsetX - offX - shiftX + leftPosMod);
+        let top = Math.round(ry * 32 - fh + 32 - offY - shiftY);
 
         const pad = Number(rule.padding) || 0;
         const x = left - pad + 0.5;
@@ -7186,6 +7214,7 @@
         const lineWidth = Math.max(1, Math.min(6, Number(rule.thickness) || 2));
         const color = rule.color || '#ff2a2a';
         const style = rule.style || 'solid';
+        const fastPerf = W.__ROPUCH_PERF_OPT__ !== false;
 
         ctx.save();
         ctx.strokeStyle = color;
@@ -7193,24 +7222,40 @@
         ctx.lineJoin = 'miter';
 
         if (style === 'glow') {
-            ctx.shadowColor = color;
-            ctx.shadowBlur = 10;
-            ctx.strokeRect(x, y, w, h);
+            if (fastPerf) {
+                ctx.globalAlpha = 0.25;
+                ctx.lineWidth = lineWidth + 6;
+                ctx.strokeRect(x, y, w, h);
+                ctx.globalAlpha = 1;
+                ctx.lineWidth = lineWidth;
+                ctx.strokeRect(x, y, w, h);
+            } else {
+                ctx.shadowColor = color;
+                ctx.shadowBlur = 10;
+                ctx.strokeRect(x, y, w, h);
+            }
         } else if (style === 'pulse') {
-            const t = (Math.sin(performance.now() / 220) + 1) / 2; // 0..1
-            ctx.globalAlpha = 0.45 + t * 0.55;
-            ctx.shadowColor = color;
-            ctx.shadowBlur = 4 + t * 10;
-            ctx.lineWidth = lineWidth + t * 1.2;
-            ctx.strokeRect(x, y, w, h);
+            const t = (Math.sin(now / 220) + 1) / 2; // 0..1
+            if (fastPerf) {
+                ctx.globalAlpha = 0.14 + t * 0.18;
+                ctx.lineWidth = lineWidth + 4 + t * 4;
+                ctx.strokeRect(x, y, w, h);
+                ctx.globalAlpha = 0.45 + t * 0.55;
+                ctx.lineWidth = lineWidth + t * 1.2;
+                ctx.strokeRect(x, y, w, h);
+            } else {
+                ctx.globalAlpha = 0.45 + t * 0.55;
+                ctx.shadowColor = color;
+                ctx.shadowBlur = 4 + t * 10;
+                ctx.lineWidth = lineWidth + t * 1.2;
+                ctx.strokeRect(x, y, w, h);
+            }
         } else if (style === 'dashed') {
             ctx.setLineDash([6, 4]);
-            ctx.lineDashOffset = -(performance.now() / 45) % 10;
+            ctx.lineDashOffset = -(now / 45) % 10;
             ctx.strokeRect(x, y, w, h);
         } else if (style === 'corners') {
             const cornerLen = Math.max(6, Math.min(14, Math.floor(Math.min(w, h) * 0.3)));
-            ctx.shadowColor = color;
-            ctx.shadowBlur = 4;
             ctx.beginPath();
             // Lewy górny
             ctx.moveTo(x, y + cornerLen);
@@ -7228,7 +7273,18 @@
             ctx.moveTo(x + cornerLen, y + h);
             ctx.lineTo(x, y + h);
             ctx.lineTo(x, y + h - cornerLen);
-            ctx.stroke();
+            if (fastPerf) {
+                ctx.globalAlpha = 0.26;
+                ctx.lineWidth = lineWidth + 4;
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+                ctx.lineWidth = lineWidth;
+                ctx.stroke();
+            } else {
+                ctx.shadowColor = color;
+                ctx.shadowBlur = 4;
+                ctx.stroke();
+            }
         } else {
             ctx.strokeRect(x, y, w, h);
         }
@@ -7239,6 +7295,18 @@
     // =========================================================================
     // HOOK NA ENGINE.NPCS.GETDRAWABLELIST
     // =========================================================================
+    const npcDrawableCache = new WeakMap();
+    const npcFrameCtx = { offX: 0, offY: 0, shiftX: 0, shiftY: 0, now: 0 };
+    function npcFrameAlwaysDraw() { return false; }
+    function npcFrameGetOrder() {
+        const obj = this._obj;
+        const base = typeof obj.getOrder === 'function' ? obj.getOrder() : (obj.ry || 0);
+        return base + 0.01;
+    }
+    function npcFrameDraw(ctx) {
+        drawNpcFrame(ctx, this._obj, this._rule, npcFrameCtx);
+    }
+
     function hookNpcManager() {
         const Engine = W.Engine;
         if (!Engine || !Engine.npcs || typeof Engine.npcs.getDrawableList !== 'function') {
@@ -7250,12 +7318,20 @@
         const origGetDrawableList = Engine.npcs.getDrawableList;
         Engine.npcs.getDrawableList = function () {
             const arr = origGetDrawableList.apply(this, arguments);
-            if (!cfg.enabled || !cfg.rules.length || !Array.isArray(arr)) {
+            if (!cfg.enabled || !compiledRules.length || !Array.isArray(arr) || !arr.length) {
                 return arr;
             }
 
-            const extras = [];
-            for (let i = 0; i < arr.length; i++) {
+            const baseLen = arr.length;
+            const mapShift = Engine.mapShift ? Engine.mapShift.getShift() : [0, 0];
+            const mapOff = Engine.map ? Engine.map.offset : [0, 0];
+            npcFrameCtx.offX = mapOff[0] || 0;
+            npcFrameCtx.offY = mapOff[1] || 0;
+            npcFrameCtx.shiftX = mapShift[0] || 0;
+            npcFrameCtx.shiftY = mapShift[1] || 0;
+            npcFrameCtx.now = performance.now();
+
+            for (let i = 0; i < baseLen; i++) {
                 const obj = arr[i];
                 if (!obj || !obj.d || !obj.d.nick) continue;
                 if (obj.canvasObjectType && obj.canvasObjectType !== 'NPC' && obj.canvasObjectType !== 'FAKE_NPC') continue;
@@ -7263,27 +7339,26 @@
                 const rule = findMatchingRule(obj.d.nick);
                 if (!rule) continue;
 
-                extras.push({
-                    rx: typeof obj.rx === 'number' ? obj.rx : (obj.d ? obj.d.x : 0),
-                    ry: typeof obj.ry === 'number' ? obj.ry : (obj.d ? obj.d.y : 0),
-                    getAlwaysDraw: function () {
-                        return false;
-                    },
-                    getOrder: function () {
-                        const base = typeof obj.getOrder === 'function' ? obj.getOrder() : (obj.ry || 0);
-                        return base + 0.01;
-                    },
-                    draw: function (ctx) {
-                        drawNpcFrame(ctx, obj, rule);
-                    }
-                });
+                let wrap = npcDrawableCache.get(obj);
+                if (!wrap) {
+                    wrap = {
+                        _obj: obj,
+                        _rule: rule,
+                        rx: 0,
+                        ry: 0,
+                        getAlwaysDraw: npcFrameAlwaysDraw,
+                        getOrder: npcFrameGetOrder,
+                        draw: npcFrameDraw
+                    };
+                    npcDrawableCache.set(obj, wrap);
+                } else {
+                    wrap._rule = rule;
+                }
+                wrap.rx = typeof obj.rx === 'number' ? obj.rx : (obj.d ? obj.d.x : 0);
+                wrap.ry = typeof obj.ry === 'number' ? obj.ry : (obj.d ? obj.d.y : 0);
+                arr.push(wrap);
             }
 
-            if (extras.length) {
-                for (let j = 0; j < extras.length; j++) {
-                    arr.push(extras[j]);
-                }
-            }
             return arr;
         };
 
