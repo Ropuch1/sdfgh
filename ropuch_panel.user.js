@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.179
+// @version      1.9.180
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.179';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.180';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.179 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.180 aktywny.');
 
     // Wspólny hub obserwacji DOM: 1 współdzielony MutationObserver na document.body zamiast wielu osobnych
     (function initDomHub() {
@@ -20185,6 +20185,9 @@
 	const nativeCharByBossName = new Map();
 	let nativeCacheWorld = '';
 	let nativeLastScanAt = 0;
+	let nativeListObserver = null;
+	let nativeListObservedEl = null;
+	let nativeObsDebounce = null;
 	let lastMapByCharCache = {};
 	let lastMapLoadedAt = 0;
 
@@ -20410,9 +20413,10 @@
 			const maxMatch = text.match(/Max:\s*([^\n\r]+)/i);
 			const charMatch = text.match(/(?:Character|Posta[cć]):\s*([^\n\r]+)/i);
 			const worldMatch = text.match(/(?:World|[ŚS]wiat):\s*([^\n\r]+)/i);
-			const minMs = minMatch ? parseNativeDateTimeMs(minMatch[1]) : NaN;
+			let minMs = minMatch ? parseNativeDateTimeMs(minMatch[1]) : NaN;
 			const maxMs = maxMatch ? parseNativeDateTimeMs(maxMatch[1]) : NaN;
-			if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) continue;
+			if (!Number.isFinite(maxMs)) continue;
+			if (!Number.isFinite(minMs)) minMs = Math.min(now, maxMs);
 
 			const rowWorld = worldMatch ? worldMatch[1].trim().toLowerCase() : '';
 			if (curWorld && rowWorld && rowWorld !== curWorld) continue;
@@ -20498,6 +20502,46 @@
 
 	loadNativeCaches();
 	loadLastMapByCharCached(true);
+
+	function disconnectNativeListObserver() {
+		if (nativeObsDebounce) {
+			clearTimeout(nativeObsDebounce);
+			nativeObsDebounce = null;
+		}
+		if (nativeListObserver) {
+			try { nativeListObserver.disconnect(); } catch (_) {}
+			nativeListObserver = null;
+		}
+		nativeListObservedEl = null;
+	}
+
+	function ensureNativeListObserver() {
+		if (!cfg.enabled || !cfg.readNativeTimer) {
+			disconnectNativeListObserver();
+			return;
+		}
+		const listEl = document.querySelector('.elite-timer .elite-timer-wnd .npc-list, .elite-timer-wnd .npc-list');
+		if (!listEl) {
+			if (nativeListObservedEl && !nativeListObservedEl.isConnected) disconnectNativeListObserver();
+			return;
+		}
+		if (nativeListObservedEl === listEl && nativeListObserver) return;
+		disconnectNativeListObserver();
+		nativeListObservedEl = listEl;
+		nativeListObserver = new MutationObserver(() => {
+			if (!cfg.enabled || !cfg.readNativeTimer) return;
+			if (nativeObsDebounce) clearTimeout(nativeObsDebounce);
+			nativeObsDebounce = setTimeout(() => {
+				nativeObsDebounce = null;
+				if (!cfg.enabled || !cfg.readNativeTimer) return;
+				if (scanNativeTimerWindow(true)) {
+					rebuildIndex();
+					refreshNow();
+				}
+			}, 250);
+		});
+		nativeListObserver.observe(listEl, { childList: true });
+	}
 
 	function injectStyles() {
 		if (document.getElementById('rp-map-ll-timer-css')) return;
@@ -21327,12 +21371,18 @@
 	function refreshNow() {
 		if (!cfg.enabled) {
 			stopTick();
+			disconnectNativeListObserver();
 			if (hudBarEl) hudBarEl.classList.remove('visible');
 			clearTipBox();
 			return;
 		}
 		rebuildPinnedLists(false);
-		if (cfg.readNativeTimer && scanNativeTimerWindow(false)) rebuildIndex();
+		if (cfg.readNativeTimer) {
+			ensureNativeListObserver();
+			if (scanNativeTimerWindow(false)) rebuildIndex();
+		} else {
+			disconnectNativeListObserver();
+		}
 		injectStyles();
 		initBridge();
 		tick();
@@ -21382,6 +21432,7 @@
 
 		window.addEventListener('pagehide', () => {
 			stopTick();
+			disconnectNativeListObserver();
 			if (llWaitTimer) { clearInterval(llWaitTimer); llWaitTimer = null; }
 			if (typeof llUnsub === 'function') {
 				try { llUnsub(); } catch (_) {}
@@ -21494,6 +21545,7 @@
 			cb.addEventListener('change', () => {
 				cfg[key] = cb.checked;
 				saveCfg();
+				if (cfg.readNativeTimer && scanNativeTimerWindow(true)) rebuildIndex();
 				refreshNow();
 			});
 			const span = document.createElement('span');
@@ -21519,6 +21571,9 @@
 			if (cfg.readNativeTimer) {
 				loadNativeCaches();
 				scanNativeTimerWindow(true);
+				ensureNativeListObserver();
+			} else {
+				disconnectNativeListObserver();
 			}
 			rebuildIndex();
 			refreshNow();
@@ -21556,6 +21611,7 @@
 			cb.addEventListener('change', () => {
 				cfg[key] = cb.checked;
 				saveCfg();
+				if (cfg.readNativeTimer && scanNativeTimerWindow(true)) rebuildIndex();
 				refreshNow();
 			});
 			const sp = document.createElement('span');
@@ -21598,6 +21654,7 @@
 			cb.addEventListener('change', () => {
 				cfg[key] = cb.checked;
 				saveCfg();
+				if (cfg.readNativeTimer && scanNativeTimerWindow(true)) rebuildIndex();
 				refreshNow();
 			});
 			const span = document.createElement('span');
@@ -21948,7 +22005,19 @@
 		rebuildIndex();
 		injectStyles();
 		installHooks();
-		if (cfg.enabled) refreshNow();
+		if (cfg.enabled) {
+			refreshNow();
+			if (cfg.readNativeTimer) {
+				setTimeout(() => {
+					if (!cfg.enabled || !cfg.readNativeTimer) return;
+					ensureNativeListObserver();
+					if (scanNativeTimerWindow(true)) {
+						rebuildIndex();
+						refreshNow();
+					}
+				}, 1500);
+			}
+		}
 	}, 400);
 
 	if (W.__ROPUCH_SETTINGS_HOST__) {
