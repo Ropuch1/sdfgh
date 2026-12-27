@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Ropuch] Panel Dodatków
 // @namespace    http://tampermonkey.net/
-// @version      1.9.180
+// @version      1.9.181
 // @description  Zintegrowany pakiet dodatków w natywnych Ustawieniach gry (sekcja Dodatki) ze wspólnym stylem NI, w tym tracker kalendarza, dobrych uczynków, E2 + lvle na zmianie postaci, Block & Roll, Minigra Memo, Saper, Mastermind i Układanki 3×3 (deski, obrazy).
 // @author       KMWTW
 // @downloadURL  https://github.com/Ropuch1/sdfgh/raw/refs/heads/main/ropuch_panel.user.js
@@ -28,9 +28,9 @@
     if (/^(www\.)?margonem\.(pl|com)$/i.test(location.hostname)) return;
     if (W.__ROPUCH_SETTINGS_HOST_LOADED__) return;
     W.__ROPUCH_SETTINGS_HOST_LOADED__ = true;
-    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.180';
+    W.__ROPUCH_SETTINGS_HOST_VERSION__ = '1.9.181';
     W.__ROPUCH_PERF_OPT__ = true; // false = wyłącza optymalizacje observerów (rAF) i mousemove
-    console.info('[RopuchAddons] Panel Dodatków v1.9.180 aktywny.');
+    console.info('[RopuchAddons] Panel Dodatków v1.9.181 aktywny.');
 
     // Wspólny hub obserwacji DOM: 1 współdzielony MutationObserver na document.body zamiast wielu osobnych
     (function initDomHub() {
@@ -20380,15 +20380,25 @@
 		} catch (_) {}
 	}
 
+	function getNativeTimerListEl() {
+		const lists = document.querySelectorAll('.elite-timer .elite-timer-wnd .npc-list, .elite-timer-wnd .npc-list');
+		let fallback = null;
+		for (let i = 0; i < lists.length; i++) {
+			const el = lists[i];
+			if (el.closest && el.closest('.rzab-pro-ui')) continue;
+			if (el.querySelector('.row')) return el;
+			if (!fallback) fallback = el;
+		}
+		return fallback;
+	}
+
 	function scanNativeTimerWindow(force = false) {
 		if (!cfg.readNativeTimer) return false;
 		const now = Date.now();
 		if (!force && now - nativeLastScanAt < 2500) return false;
 		nativeLastScanAt = now;
 
-		const wnd = document.querySelector('.elite-timer .elite-timer-wnd, .elite-timer-wnd');
-		if (!wnd) return false;
-		const listEl = wnd.querySelector('.npc-list');
+		const listEl = getNativeTimerListEl();
 		if (!listEl) return false;
 		const rows = listEl.querySelectorAll('.row');
 
@@ -20520,7 +20530,7 @@
 			disconnectNativeListObserver();
 			return;
 		}
-		const listEl = document.querySelector('.elite-timer .elite-timer-wnd .npc-list, .elite-timer-wnd .npc-list');
+		const listEl = getNativeTimerListEl();
 		if (!listEl) {
 			if (nativeListObservedEl && !nativeListObservedEl.isConnected) disconnectNativeListObserver();
 			return;
